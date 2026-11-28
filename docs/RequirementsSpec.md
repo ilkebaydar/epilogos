@@ -14,6 +14,15 @@
 
 ---
 
+## Change Log
+
+| Version | Date | Author(s) | Section(s) affected | Change type | Description of change |
+|---|---|---|---|---|---|
+| 1.0 | 2026-11-08 | 4 Bytes | All | Added | Initial Requirements Specification baseline. |
+| 2.0 | 2026-11-28 | 4 Bytes | Sections 1–3, 4, 5 | Updated / Added | Shortened SRS to meet word count limit; added User Interface Model and Flow Diagrams. |
+
+---
+
 ## 1. Introduction
 
 ### 1.1 Purpose
@@ -864,6 +873,51 @@ The user is logged in and owns, or has been shared, at least one meeting (an Adm
 
 **Post-condition(s):**  
 The user has read the transcript and, if the recording exists, listened to the selected part.
+
+---
+
+
+## 4. User Interface Model
+
+| Screen ID | Screen name | User story ID(s) | Project Plan component(s) | Related requirement or use case ID(s) |
+|---|---|---|---|---|
+| UI-01 | Login & Registration | US-01 | T-01 | FR-01, FR-02, UC-04 |
+| UI-02 | Meeting Dashboard | US-11, US-12 | T-11 | FR-37, FR-41, UC-07 |
+| UI-03 | Upload Recording Modal | US-03 | T-02 | FR-07, FR-08, FR-09, UC-01 |
+| UI-04 | Meeting Transcript & Playback | US-05, US-11 | T-11 | FR-19, FR-38, FR-39, FR-40, UC-07 |
+| UI-05 | Action Items & Decisions Review | US-08, US-10 | T-09, T-10 | FR-25 to FR-28, FR-31 to FR-34, UC-02 |
+| UI-06 | Share Meeting Modal | US-12 | T-01, T-11 | FR-41, UC-03 |
+| UI-07 | Jira Configuration (Admin) | US-09 | T-10 | FR-04, FR-29, FR-30, UC-06 |
+| UI-08 | User Role Management (Admin) | US-02 | T-01 | FR-03, UC-05 |
+
+### 4.1 UI-01 — Login & Registration
+*(To be completed with mockup and screen explanation)*
+
+---
+
+## 5. Flow Diagrams
+
+### 5.1 General Data Model
+*(To be completed with ERD diagram and entity descriptions)*
+
+### 5.2 Important Data Considerations
+
+| Interface or data exchange | Format or mechanism | Reason for choice | Validation or compatibility constraints |
+|---|---|---|---|
+| Client — Backend REST API | JSON over HTTPS | Standard lightweight payload format for web clients | Schema validated via Pydantic; Bearer JWT required |
+| Backend — Atlassian Jira Cloud | JSON (Jira REST API v3) | Official Jira Cloud integration protocol | Encrypted API token; strict issue/sub-task payload validation |
+| Backend — Cloud STT / LLM APIs | Multipart/form-data & JSON | OpenAI-compatible inference endpoints (cloud mode only) | Only masked transcript text sent to LLM (FR-21) |
+
+### 5.3 Data Flow Diagrams
+
+#### 5.3.1 Level 0
+*(To be completed with Context Diagram)*
+
+#### 5.3.2 Level 1
+*(To be completed with Level 1 DFD)*
+
+#### 5.3.3 Level 2
+*(To be completed with Level 2 DFD)*
 
 ---
 
