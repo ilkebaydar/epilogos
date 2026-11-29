@@ -225,146 +225,44 @@ WBS-3.1, 6.3, 8.0, 12.1–12.4 and 13.1–13.5 are internal or documentation act
 
 ### 3.3 Use Case Diagrams
 
-The diagrams use the UML use case notation in Mermaid. Actor names are the user types of Section 3.1 and use case names are those of Section 3.4.
+UML use case diagrams (drawn in Mermaid) use the actors of Section 3.1 and the use cases of Section 3.4.
 
 #### 3.3.1 Whole-System Use Case Diagram
 
-```mermaid
-flowchart LR
-    UT01["UT-01 Admin"]
-    UT02["UT-02 Member"]
-    UT03["UT-03 Viewer"]
-    UT04["UT-04 Jira Cloud"]
-    UT05["UT-05 Cloud speech-to-text and LLM services"]
-
-    subgraph System["Epilogos / system boundary"]
-        UC04(["UC-04: Register and log in"])
-        UC05(["UC-05: Manage user roles"])
-        UC01(["UC-01: Process a meeting recording"])
-        UC02(["UC-02: Review and export action items to Jira"])
-        UC06(["UC-06: Configure the Jira connection"])
-        UC07(["UC-07: Browse meetings, play back and rename speakers"])
-        UC03(["UC-03: Share a meeting and delete its recording"])
-    end
-
-    UT01 -.->|"can do everything a Member can"| UT02
-    UT01 --> UC05
-    UT01 --> UC06
-    UT02 --> UC04
-    UT03 --> UC04
-    UT02 --> UC01
-    UT02 --> UC02
-    UT02 --> UC07
-    UT03 --> UC07
-    UT02 --> UC03
-    UC01 --- UT05
-    UC02 --- UT04
-    UC06 --- UT04
-```
+![Whole-system use case diagram](images/uc-whole-system.png)
 
 **Whole-system diagram notes:**  
-The human actors are Admin, Member and Viewer; Admin can perform every Member use case in addition to UC-05 and UC-06. Processing a recording (UC-01) runs in the background after the upload and covers audio extraction, transcription, speaker labelling, masking and extraction. The external systems are secondary actors: Jira Cloud takes part in UC-02 and UC-06, and the cloud services take part in UC-01 only in cloud mode. Every planned user-facing feature (T-01 to T-11) is represented; T-12 and T-13 are not system features.
+Admin has every Member use case plus UC-05 and UC-06; Viewers use UC-04 and UC-07. Jira Cloud (UC-02, UC-06) and cloud STT/LLM (UC-01, cloud mode) are secondary actors. T-01–T-11 are all covered.
 
 #### 3.3.2 Functionality-Specific Use Case Diagram — Accounts and Access Control
 
-```mermaid
-flowchart LR
-    UT01["UT-01 Admin"]
-    UT02["UT-02 Member"]
-    UT03["UT-03 Viewer"]
+![Accounts and access control use case diagram](images/uc-accounts.png)
 
-    subgraph System["Accounts and access control / system boundary"]
-        UC04(["UC-04: Register and log in"])
-        UC05(["UC-05: Manage user roles"])
-    end
-
-    UT01 --> UC04
-    UT02 --> UC04
-    UT03 --> UC04
-    UT01 --> UC05
-```
-
-**Functionality covered:** T-01 / FR-01 to FR-06 / UC-04, UC-05  
-**Diagram notes:** Every human user registers and logs in the same way and starts as a Member; only the Admin changes roles. The role checks of FR-05, FR-06 and FR-44 apply to every other use case.
+**Diagram notes:** Users register as Members; only Admins change roles.
 
 #### 3.3.3 Functionality-Specific Use Case Diagram — Recording Processing
 
-```mermaid
-flowchart LR
-    UT02["UT-02 Member"]
-    UT05["UT-05 Cloud speech-to-text and LLM services"]
+![Recording processing use case diagram](images/uc-processing.png)
 
-    subgraph System["Recording processing / system boundary"]
-        UC01(["UC-01: Process a meeting recording"])
-    end
-
-    UT02 --> UC01
-    UC01 --- UT05
-```
-
-**Functionality covered:** T-02 to T-08 / FR-07 to FR-18, FR-20 to FR-24, FR-45, FR-46 / UC-01  
-**Diagram notes:** The Member uploads a recording and follows its job. The stages run in a fixed order: audio extraction, transcription, speaker labelling in local mode, masking and extraction. Masking always runs before any text reaches an LLM. The cloud services are used only in cloud mode.
+**Diagram notes:** Fixed-order pipeline; masking always precedes any LLM call.
 
 #### 3.3.4 Functionality-Specific Use Case Diagram — Review and Jira Export
 
-```mermaid
-flowchart LR
-    UT01["UT-01 Admin"]
-    UT02["UT-02 Member"]
-    UT04["UT-04 Jira Cloud"]
+![Review and Jira export use case diagram](images/uc-review-export.png)
 
-    subgraph System["Review and Jira export / system boundary"]
-        UC06(["UC-06: Configure the Jira connection"])
-        UC02(["UC-02: Review and export action items to Jira"])
-    end
-
-    UT01 --> UC06
-    UT02 --> UC02
-    UC06 --- UT04
-    UC02 --- UT04
-```
-
-**Functionality covered:** T-09, T-10 / FR-25 to FR-36 / UC-02, UC-06  
-**Diagram notes:** The Admin configures and tests the Jira connection once (UC-06); after that, Members review the extracted items and export the approved ones (UC-02).
+**Diagram notes:** The Admin sets up Jira once (UC-06); Members then review and export (UC-02).
 
 #### 3.3.5 Functionality-Specific Use Case Diagram — Meeting Dashboard and Playback
 
-```mermaid
-flowchart LR
-    UT02["UT-02 Member"]
-    UT03["UT-03 Viewer"]
+![Meeting dashboard and playback use case diagram](images/uc-dashboard.png)
 
-    subgraph System["Meeting dashboard and playback / system boundary"]
-        UC07(["UC-07: Browse meetings, play back and rename speakers"])
-    end
-
-    UT02 --> UC07
-    UT03 --> UC07
-```
-
-**Functionality covered:** T-11 / FR-19, FR-37 to FR-40 / UC-07  
-**Diagram notes:** Members and Viewers browse the meetings they can access and play recordings next to the transcript. Renaming speakers is available only to Members and Admins.
+**Diagram notes:** Only Members and Admins rename speakers.
 
 #### 3.3.6 Functionality-Specific Use Case Diagram — Meeting Sharing and Data Lifecycle
 
-```mermaid
-flowchart LR
-    UT01["UT-01 Admin"]
-    UT02["UT-02 Member (owner)"]
-    UT03["UT-03 Viewer"]
+![Meeting sharing and data lifecycle use case diagram](images/uc-sharing.png)
 
-    subgraph System["Meeting sharing and data lifecycle / system boundary"]
-        UC03(["UC-03: Share a meeting and delete its recording"])
-        UC07(["UC-07: Browse meetings, play back and rename speakers"])
-    end
-
-    UT02 --> UC03
-    UT01 --> UC03
-    UT03 --> UC07
-```
-
-**Functionality covered:** T-01, T-02, T-11 / FR-41 to FR-44 / UC-03  
-**Diagram notes:** The owner shares a meeting and deletes its recording or the whole meeting; an Admin can do the same. A user with whom a meeting is shared reads it through UC-07.
+**Diagram notes:** Shared users view meetings through UC-07.
 
 ### 3.4 Use Cases
 
