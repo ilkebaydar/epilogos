@@ -39,159 +39,60 @@
 
 ### 2.1 Functional Requirements
 
-Each requirement is linked to the matching task(s) and deliverable(s) of the Project Plan (Sections 1.2 and 1.3). Some tasks need several requirements.
-
-#### 2.1.1 Accounts and access control (T-01)
+Each requirement links to its Project Plan task(s) and deliverable(s).
 
 | Requirement ID | Related task ID(s) | Related deliverable ID(s) | Functional requirement (natural language) | Priority | Verification / acceptance condition |
 |---|---|---|---|---|---|
-| FR-01 | T-01 | D-06, D-01 | The system **shall** let anyone register with an e-mail address and a password, and log in with them. A newly registered user **shall** get the role Member. The first Admin **shall** be created during system setup, not through registration. | Must | A person registers with a new e-mail and a valid password and gets an account with the role Member; logging in with the same credentials returns an access token; a wrong password returns no token. (AC-01, AC-37, AC-44) |
-| FR-02 | T-01 | D-06, D-01 | After a successful login the system **shall** issue an access token that expires after 30 minutes and a refresh token that is valid for 7 days. With a valid refresh token the user **shall** get a new access token without logging in again. | Must | An expired access token is rejected with 401; a refresh token issued 2 days earlier returns a new access token without a new login. (AC-02, AC-50) |
-| FR-03 | T-01 | D-06, D-01 | Each user **shall** have exactly one role: Admin, Member or Viewer. Only an Admin **shall** be able to change the role of a user. | Must | A Member who tries to change a role gets 403; an Admin changes a Member to Viewer and the new role is stored. (AC-03, AC-45) |
-| FR-04 | T-01 | D-06, D-01 | Only an Admin **shall** be able to create or change the Jira connection. | Must | A Member who tries to save a Jira connection gets 403; an Admin can save it. (AC-04) |
-| FR-05 | T-01 | D-06, D-01 | A Viewer **shall not** be able to edit, approve, reject or export items, or rename speakers. | Must | A Viewer who tries to approve a pending item gets 403 and the item stays `pending`; the same holds for edit, reject, export and speaker renaming. (AC-03) |
-| FR-06 | T-01 | D-06, D-01 | The system **shall** reject a request without a valid token with *401 Unauthorized*, and a request that the user's role does not permit with *403 Forbidden*. | Must | Automated API tests: a request without a valid token returns 401; a request not permitted for the role returns 403. (AC-02, AC-03, AC-04, AC-45) |
-
-#### 2.1.2 Recording upload (T-02)
-
-| Requirement ID | Related task ID(s) | Related deliverable ID(s) | Functional requirement (natural language) | Priority | Verification / acceptance condition |
-|---|---|---|---|---|---|
-| FR-07 | T-02 | D-01 | An Admin or Member **shall** be able to upload a recording in MP4, MKV or WAV format. | Must | A Member uploads a 20-minute, 300 MB MP4 with a title; a meeting is created and a processing job starts. MKV and WAV files are accepted in the same way. (AC-05) |
-| FR-08 | T-02 | D-01 | The system **shall** reject a file in any other format, a file larger than 1 GB, or a recording longer than 90 minutes, and **shall** tell the user which rule was violated. | Must | A PDF file, a 1.2 GB MKV file and a 95-minute WAV file are each rejected, and the message names the violated rule (format, file size, duration). (AC-06) |
-| FR-09 | T-02 | D-01 | For every accepted upload the system **shall** create a meeting linked to the recording and to the uploading user. The user **shall** enter a title, and **may** enter the meeting date (if it is empty, the upload date is used) and, in local mode, the number of speakers. An upload without a title **shall** be rejected. | Must | The created meeting is linked to the file and the uploader; an upload without a title is rejected; an empty meeting date is stored as the upload date. (AC-05, AC-49) |
-
-#### 2.1.3 Background processing and progress (T-03)
-
-| Requirement ID | Related task ID(s) | Related deliverable ID(s) | Functional requirement (natural language) | Priority | Verification / acceptance condition |
-|---|---|---|---|---|---|
-| FR-10 | T-03 | D-01 | Every accepted upload **shall** start a background job; the user **shall not** have to keep the upload page open until processing ends. | Must | After an upload the user can leave the page; the job still reaches `completed` or `failed`. (AC-07) |
-| FR-11 | T-03 | D-01 | The system **shall** store the job status (see Glossary) and show the current status to the user. While a job is `queued`, the system **shall** show its position in the queue. | Must | The meeting page shows the current job status until it is `completed` or `failed`; a queued job shows its queue position. (AC-07, AC-08) |
-| FR-12 | T-03 | D-01 | When several recordings are submitted, the system **shall** queue them and process them one after another without any of them failing because of the others. | Must | While one job is processed, two more uploads are `queued` at positions 1 and 2, and all three jobs end as `completed`. (AC-08) |
-| FR-13 | T-03 | D-01 | If a processing stage fails, the system **shall** retry it up to 3 times. If it still fails, the job **shall** become `failed` and the user **shall** see an error message that names the failed stage. | Must | With a transcription stage that always fails, the stage is retried at most 3 times, the job becomes `failed`, and the message names the `transcribing` stage. (AC-09) |
-| FR-14 | T-03 | D-01 | An Admin or Member **shall** be able to re-submit a failed job. | Must | A `failed` job is re-submitted and becomes `queued` again without a new upload. (AC-10) |
-
-#### 2.1.4 Transcription and speakers (T-04, T-05, T-06)
-
-| Requirement ID | Related task ID(s) | Related deliverable ID(s) | Functional requirement (natural language) | Priority | Verification / acceptance condition |
-|---|---|---|---|---|---|
-| FR-15 | T-04 | D-02 | For video recordings, the system **shall** extract the audio track and use it for transcription. | Must | An MP4 recording produces a transcript; the audio track was extracted and used. (AC-11) |
-| FR-16 | T-05 | D-02 | The system **shall** produce a transcript as an ordered list of segments, each with a start time, an end time and text. | Must | The completed transcript is a time-ordered list of segments, each with a start time, an end time and text. (AC-11) |
-| FR-17 | T-06 | D-02 | In local mode the system **shall** give every segment a speaker label. Speaker labels **shall** be unique within a meeting and **shall not** be linked across meetings. | Must | In local mode, a recording with two speakers produces segments labelled "Speaker 1" or "Speaker 2"; labels of different meetings are independent. (AC-12) |
-| FR-18 | T-06 | D-02 | In cloud mode the system **shall** store the transcript without speaker labels. | Must | In cloud mode, the stored transcript segments have no speaker labels. (AC-43) |
-| FR-19 | T-11 | D-05 | An Admin or Member **shall** be able to rename a speaker label. The new name **shall** apply to every segment with that label in the same meeting. | Must | Renaming "Speaker 1" to a name changes every segment with that label in the same meeting and no other meeting. (AC-13) |
-
-#### 2.1.5 Masking of sensitive data (T-07)
-
-| Requirement ID | Related task ID(s) | Related deliverable ID(s) | Functional requirement (natural language) | Priority | Verification / acceptance condition |
-|---|---|---|---|---|---|
-| FR-20 | T-07 | D-06, D-02 | The system **shall** detect and mask sensitive data (see Glossary) in the transcript before the transcript is stored. Detection **shall** cover values in a standard format (e.g., an e-mail address or an API key) and **should** cover values introduced by a spoken cue (e.g., "the password is ..."). Masking **shall** be irreversible: the original value is not stored anywhere. | Must | A recording in which an e-mail address and an API key are spoken produces a stored transcript that contains neither value. (AC-14) |
-| FR-21 | T-07 | D-06, D-02 | The system **shall not** send any transcript text to an LLM, or any item text to Jira, unless it has passed masking. Text returned by an LLM and text edited by a user **shall** be treated as unmasked and **shall** pass masking before it is stored or exported. | Must | The outgoing LLM request is sent only after masking and does not contain a seeded secret; a secret returned by the LLM is not stored. (AC-15, AC-39) |
-
-#### 2.1.6 Extraction of action items and decisions (T-08)
-
-| Requirement ID | Related task ID(s) | Related deliverable ID(s) | Functional requirement (natural language) | Priority | Verification / acceptance condition |
-|---|---|---|---|---|---|
-| FR-22 | T-08 | D-03 | After masking, the system **shall** extract action items from the transcript. Each action item **shall** have a title, a description and a priority, and **may** have an assignee. The priority **shall** be High, Medium or Low; if it cannot be determined from the transcript, it **shall** be Medium. | Must | From a transcript in which a person is given a task, an action item with title, assignee, description and priority is listed; an item without any sign of urgency gets the priority Medium. (AC-16, AC-48) |
-| FR-23 | T-08 | D-03 | The system **shall** extract the decisions made in the meeting. Each decision **shall** have a statement and **may** have a rationale. | Must | A decision agreed in the transcript is listed as a decision with its statement. (AC-16) |
-| FR-24 | T-08 | D-03 | The system **shall** validate every extracted item against the defined item schema and **shall** present only items that pass validation. | Must | An item returned without a title fails schema validation and is not presented. (AC-17) |
-
-#### 2.1.7 Review and approval (T-09)
-
-| Requirement ID | Related task ID(s) | Related deliverable ID(s) | Functional requirement (natural language) | Priority | Verification / acceptance condition |
-|---|---|---|---|---|---|
-| FR-25 | T-09 | D-01, D-03, D-05 | The system **shall** show the extracted action items of a meeting, and **shall** show the decisions in a separate list. | Must | The review screen shows action items and decisions in two separate lists. (AC-18) |
-| FR-26 | T-09 | D-01, D-03, D-05 | An Admin or Member **shall** be able to edit every field of an action item, and to approve or reject it. | Must | A Member changes the assignee of a pending item and approves it; another pending item is rejected. (AC-19, AC-20) |
-| FR-27 | T-09 | D-01, D-03, D-05 | The system **shall** store the state of every action item (`pending`, `approved`, `rejected`, `exported`). An item becomes `exported` when its Jira issue key is stored (FR-34). An `exported` item **shall not** be editable. Editing an `approved` item **shall** set it back to `pending`. | Must | An approved item is still `approved` after a page reload; editing an `approved` item sets it back to `pending`; editing an `exported` item is refused. (AC-19, AC-20, AC-51, AC-52) |
-| FR-28 | T-09 | D-01, D-03, D-05 | Decisions **shall not** be exported to Jira. | Must | Decisions cannot be selected for export, and no decision is sent to Jira. (AC-18) |
-
-#### 2.1.8 Jira integration (T-10)
-
-| Requirement ID | Related task ID(s) | Related deliverable ID(s) | Functional requirement (natural language) | Priority | Verification / acceptance condition |
-|---|---|---|---|---|---|
-| FR-29 | T-10 | D-04 | An Admin **shall** be able to configure the Jira connection (Jira Cloud site, account, API token, target project and issue type), and **shall** be able to test it. The test **shall** report success or the reason for failure. | Must | An Admin saves a connection with an invalid API token and tests it; the test reports a failure and its reason. (AC-21) |
-| FR-30 | T-01 | D-06, D-01 | The system **shall** store Jira credentials encrypted, never in plain text. | Must | After a connection is saved, the stored data does not contain the API token in plain text. (AC-22) |
-| FR-31 | T-10 | D-04 | An Admin or Member **shall** be able to export the approved action items of a meeting to the configured Jira project in one action. Items that are not approved **shall not** be exported. | Must | For a meeting with 2 approved, 1 pending and 1 rejected item, one export creates exactly 2 Jira issues. (AC-23) |
-| FR-32 | T-10 | D-04 | The system **shall** create each exported action item as a Jira task, with the Jira priority of the same name (FR-22). During review the user **may** choose a parent for an item: an issue that already exists in Jira (for example a task exported earlier from the same meeting). An item with a parent **shall** be created as a sub-task of that issue. | Must | An approved item with priority High and no parent becomes a Jira task with priority High; an item whose parent is "EPI-12" becomes a sub-task of "EPI-12". (AC-46, AC-47) |
-| FR-33 | T-10 | D-04 | During review, the system **shall** let the user choose the Jira assignee of an item from a searchable list of the users of the target Jira project. The system **should** suggest a user by comparing the item's assignee name (the renamed speaker label in local mode, or the name extracted by the LLM in cloud mode) with the Jira users. If no user is chosen, the issue **shall** be created unassigned. | Must | A Member searches "Fur" in the assignee list, chooses a Jira user, and the issue is assigned to that user; an item without a chosen user is created unassigned. (AC-24, AC-41) |
-| FR-34 | T-10 | D-04 | The system **shall** store the Jira issue key of every exported item, and **should** show it next to the item. | Must | The Jira issue key of each exported item is stored and shown next to the item. (AC-23) |
-| FR-35 | T-10 | D-04 | Exporting the same meeting again **shall not** create duplicate Jira issues for `exported` items (FR-27). This **shall** also hold when an earlier export stopped after Jira created an issue but before its key was stored. | Must | Exporting a meeting again creates no new issue for exported items, also when the earlier export stopped after Jira created the issue but before its key was stored. (AC-25, AC-42) |
-| FR-36 | T-10 | D-04 | If Jira returns an error or a rate-limit response, the system **shall** retry, and if the export still fails it **shall** tell the user which items were not exported. | Must | With Jira answering every request with a server error, the export is retried and the user is told which items were not exported. (AC-26) |
-
-#### 2.1.9 Meeting dashboard and synchronized playback (T-11)
-
-| Requirement ID | Related task ID(s) | Related deliverable ID(s) | Functional requirement (natural language) | Priority | Verification / acceptance condition |
-|---|---|---|---|---|---|
-| FR-37 | T-11 | D-05 | The system **shall** list meetings with their upload date and processing status. A user **shall** see only the meetings they own and the meetings shared with them. An Admin **shall** see all meetings. | Must | The meeting list shows upload date and status; a Member sees only own and shared meetings; an Admin sees all meetings. (AC-27, AC-30, AC-33) |
-| FR-38 | T-11 | D-05 | The system **shall** play the recording of a meeting next to its transcript for as long as the recording exists (see FR-42). After the recording is deleted, the transcript **shall** stay readable and the system **shall** tell the user that playback is no longer available. | Should | The recording plays next to its transcript; after the recording is deleted the transcript stays readable and the playback area says that the recording is no longer available. (AC-28, AC-34) |
-| FR-39 | T-11 | D-05 | While the recording exists, selecting a transcript segment **shall** move playback to the start time of that segment. | Should | Selecting the segment that starts at 12:40 moves playback to 12:40. (AC-28) |
-| FR-40 | T-11 | D-05 | During playback, the segment being played **shall** be highlighted. | Should | During playback the segment being played is highlighted. (AC-29) |
-
-#### 2.1.10 Meeting access and data lifecycle
-
-| Requirement ID | Related task ID(s) | Related deliverable ID(s) | Functional requirement (natural language) | Priority | Verification / acceptance condition |
-|---|---|---|---|---|---|
-| FR-41 | T-01, T-11 | D-06, D-01, D-05 | The owner of a meeting **shall** be able to share it with one or more other users and to stop sharing it. A user a meeting is shared with **shall** be able to read it, and **shall** be able to edit, approve, reject or export its items only as far as their role permits (FR-05). | Must | The owner shares a meeting with a Viewer, who then sees and reads it; after the share is removed the Viewer no longer sees it. (AC-31, AC-32) |
-| FR-42 | T-02 | D-01 | The owner of a meeting or an Admin **shall** be able to delete the recording of the meeting, together with any audio extracted from it. The transcript, the items, the decisions and the Jira issue keys **shall** remain. | Should | The owner deletes the recording; the recording and extracted audio are gone while the transcript, items and Jira issue keys remain; a non-owner Member is refused. (AC-34, AC-35) |
-| FR-43 | T-02 | D-01 | The owner or an Admin **shall** be able to delete a meeting. Deleting a meeting **shall** remove its recording, transcript, items and decisions from the system. Jira issues that were already created **shall not** be changed. | Should | The owner deletes a meeting; its recording, transcript, items and decisions are removed and existing Jira issues are not changed. (AC-36) |
-| FR-44 | T-01 | D-06, D-01 | For a user who neither owns a meeting nor has it shared with them, the meeting **shall** not appear in lists, and a direct request for it **shall** be answered with *404 Not Found*. | Must | A Member requests a meeting of another Member that is not shared with them by its identifier and gets 404; the meeting is not in their list. (AC-30) |
-| FR-45 | T-03 | D-01 | After each processing stage completes, the system **shall** save its output as a checkpoint. If the processing worker stops while a job is running, the job **shall** continue after its last checkpoint instead of starting again. Unmasked transcript text **shall not** be saved in a checkpoint, so a job interrupted before masking completes **shall** run transcription again. An interruption **shall** count as one attempt of the interrupted stage (FR-13). | Must | The worker is stopped while a job is `extracting`; after the restart the job continues with extraction without running audio extraction, transcription or masking again, and ends as `completed`. (AC-53, AC-54, AC-56) |
-| FR-46 | T-03 | D-01 | A job interrupted by a stop of the processing worker **shall** be continued before any `queued` job, and the `queued` jobs **shall** keep their order. | Must | Two jobs are `queued` when the worker stops during a third job; after the restart the interrupted job is continued first, then the two queued jobs in their order. (AC-55) |
+| FR-01 | T-01 | D-06, D-01 | Users **shall** register (assigned Member) and log in via e-mail/password; first Admin **shall** be created at setup. | Must | AC-01, AC-37, AC-44 |
+| FR-02 | T-01 | D-06, D-01 | Login **shall** issue a 30-min access token and 7-day refresh token for silent renewal. | Must | AC-02, AC-50 |
+| FR-03 | T-01 | D-06, D-01 | Each user **shall** have one role (`Admin`, `Member`, `Viewer`); only Admins **shall** change roles. | Must | AC-03, AC-45 |
+| FR-04 | T-01 | D-06, D-01 | Only an Admin **shall** create or update the Jira connection. | Must | AC-04 |
+| FR-05 | T-01 | D-06, D-01 | Viewers **shall not** edit, approve, reject, export items, or rename speakers. | Must | AC-03 |
+| FR-06 | T-01 | D-06, D-01 | Unauthenticated requests **shall** return *401*; unauthorized role actions **shall** return *403*. | Must | AC-02–AC-04, AC-45 |
+| FR-07 | T-02 | D-01 | Admins or Members **shall** upload MP4, MKV, or WAV recordings. | Must | AC-05 |
+| FR-08 | T-02 | D-01 | Unsupported formats, files > 1 GB, or recordings > 90 min **shall** be rejected naming the violated rule. | Must | AC-06 |
+| FR-09 | T-02 | D-01 | Uploads **shall** require a title and create a linked meeting; date (default: upload date) and local speaker count **may** be given. | Must | AC-05, AC-49 |
+| FR-10 | T-03 | D-01 | Accepted uploads **shall** run as background jobs independent of keeping the upload page open. | Must | AC-07 |
+| FR-11 | T-03 | D-01 | The system **shall** store and show job status and, when `queued`, queue position. | Must | AC-07, AC-08 |
+| FR-12 | T-03 | D-01 | Concurrent uploads **shall** queue and execute sequentially without interfering. | Must | AC-08 |
+| FR-13 | T-03 | D-01 | Failed stages **shall** retry up to 3 times before setting `failed` with the stage name shown. | Must | AC-09 |
+| FR-14 | T-03 | D-01 | Admins or Members **shall** re-submit a `failed` job without re-uploading. | Must | AC-10 |
+| FR-15 | T-04 | D-02 | For video files, the system **shall** extract the audio track for transcription. | Must | AC-11 |
+| FR-16 | T-05 | D-02 | The system **shall** produce time-ordered segments with start time, end time, and text. | Must | AC-11 |
+| FR-17 | T-06 | D-02 | Local mode **shall** assign meeting-unique speaker labels never linked across meetings. | Must | AC-12 |
+| FR-18 | T-06 | D-02 | Cloud mode **shall** store transcript segments without speaker labels. | Must | AC-43 |
+| FR-19 | T-11 | D-05 | Admins or Members **shall** rename a speaker label across all its segments in that meeting only. | Must | AC-13 |
+| FR-20 | T-07 | D-06, D-02 | Sensitive data **shall** be irreversibly masked before storage (standard formats required; spoken cues **should** be covered). | Must | AC-14 |
+| FR-21 | T-07 | D-06, D-02 | Unmasked text **shall not** reach LLMs or Jira; LLM outputs and user edits **shall** pass masking before storage/export. | Must | AC-15, AC-39 |
+| FR-22 | T-08 | D-03 | Masked transcripts **shall** yield action items (title, description, priority High/Medium/Low defaulting to Medium, optional assignee). | Must | AC-16, AC-48 |
+| FR-23 | T-08 | D-03 | Masked transcripts **shall** yield meeting decisions with a statement and optional rationale. | Must | AC-16 |
+| FR-24 | T-08 | D-03 | Extracted items **shall** pass schema validation before presentation. | Must | AC-17 |
+| FR-25 | T-09 | D-01, D-03, D-05 | Action items and decisions **shall** be shown in separate lists. | Must | AC-18 |
+| FR-26 | T-09 | D-01, D-03, D-05 | Admins or Members **shall** edit any action item field and approve or reject items. | Must | AC-19, AC-20 |
+| FR-27 | T-09 | D-01, D-03, D-05 | States (`pending`, `approved`, `rejected`, `exported`) **shall** persist; `exported` is immutable and editing `approved` resets to `pending`. | Must | AC-19, AC-20, AC-51, AC-52 |
+| FR-28 | T-09 | D-01, D-03, D-05 | Decisions **shall not** be exported to Jira. | Must | AC-18 |
+| FR-29 | T-10 | D-04 | Admins **shall** configure and test the Jira connection (site, account, token, project, issue type), reporting pass or failure reason. | Must | AC-21 |
+| FR-30 | T-01 | D-06, D-01 | Jira credentials **shall** be stored encrypted, never in plain text. | Must | AC-22 |
+| FR-31 | T-10 | D-04 | Admins or Members **shall** export all `approved` items in one action; non-approved items **shall not** export. | Must | AC-23 |
+| FR-32 | T-10 | D-04 | Exported items **shall** use the configured issue type (*Task* default) and priority, or become sub-tasks if a parent issue is chosen. | Must | AC-46, AC-47 |
+| FR-33 | T-10 | D-04 | Users **shall** pick Jira assignees from searchable project users (with name-match suggestions) or leave unassigned. | Must | AC-24, AC-41 |
+| FR-34 | T-10 | D-04 | The system **shall** store each exported item's Jira key and **should** show it beside the item. | Must | AC-23 |
+| FR-35 | T-10 | D-04 | Re-exporting **shall not** duplicate `exported` issues, even after a pre-save crash. | Must | AC-25, AC-42 |
+| FR-36 | T-10 | D-04 | Jira errors/rate limits **shall** be retried, reporting any items that still fail. | Must | AC-26 |
+| FR-37 | T-11 | D-05 | Meetings **shall** list with upload date and status; Members/Viewers see owned/shared only, Admins see all. | Must | AC-27, AC-30, AC-33 |
+| FR-38 | T-11 | D-05 | Recordings **shall** play beside the transcript until deleted; afterward the transcript **shall** remain readable with an unavailable notice. | Must | AC-28, AC-34 |
+| FR-39 | T-11 | D-05 | Selecting a transcript segment **shall** seek playback to its start time when media exists. | Must | AC-28 |
+| FR-40 | T-11 | D-05 | During playback, the active segment **shall** be highlighted. | Should | AC-29 |
+| FR-41 | T-01, T-11 | D-06, D-01, D-05 | Owners **shall** share/unshare meetings with users; shared actions obey recipient roles (FR-05). | Must | AC-31, AC-32 |
+| FR-42 | T-02 | D-01 | Owners or Admins **shall** delete recordings/extracted audio while keeping transcript, items, decisions, and Jira keys. | Should | AC-34, AC-35 |
+| FR-43 | T-02 | D-01 | Owners or Admins **shall** delete an entire meeting without changing existing Jira issues. | Should | AC-36 |
+| FR-44 | T-01 | D-06, D-01 | Inaccessible meetings **shall** be hidden from lists and return *404 Not Found* directly. | Must | AC-30 |
+| FR-45 | T-03 | D-01 | Stages **shall** save checkpoints (never unmasked text) so restarts resume from the last checkpoint; interruptions **shall** count as one attempt. | Must | AC-53, AC-54, AC-56 |
+| FR-46 | T-03 | D-01 | Interrupted jobs **shall** resume ahead of `queued` jobs while keeping queue order. | Must | AC-55 |
 
 **Functional requirement notes:**  
-- **Wording.** **shall** = mandatory, **should** = desirable, **may** = optional. Terms such as job status, sensitive data, masking, action item, decision and item state are defined in the Glossary (Section 1.3).
-- **Priority.** *Must* is the priority of access control and the upload → review → export flow; *Should* is the priority of playback (FR-38 to FR-40) and manual deletion (FR-42, FR-43).
-- **Verification.** The acceptance criteria named in the last column (`AC-##`) are the Gherkin scenarios of Appendix A; their IDs are used as test names (`test_AC##_...`).
-- **Sources and rationale.** The source and the rationale of every requirement are given in the table below. Requirements that were added after the Project Plan come from the elicitation items of Appendix C (`E-##`) and are mapped to an existing WBS activity in Appendix B.
-- **Business rules.** Anyone can register and gets the role Member; the first Admin is created during system setup, and only an Admin changes roles. The access token is valid for 30 minutes and the refresh token for 7 days. At upload the title is required, the meeting date is optional (default: upload date), and the number of speakers is optional and used only in local mode. An `exported` item cannot be edited (changes are made in Jira, since export is one-way), and editing an `approved` item sets it back to `pending`. Every exported item becomes a Jira task, or a sub-task of the parent issue chosen during review; the assignee is a Jira account chosen from the users of the target project. Job states and checkpoints (FR-45) are kept in the database and in file storage, not in the queue broker, so an interrupted job can be continued even if the queue broker loses its messages. In cloud mode, where uploaded media is stored only temporarily (Plan §1.1), a job whose recording or checkpoint no longer exists becomes `failed`, and the message says that the recording must be uploaded again.
-
-| Requirement ID | Source | Rationale |
-|---|---|---|
-| FR-01 | Plan T-01, E-10 | Every action must be tied to a user. Registration without an invitation or approval step keeps the flow simple. |
-| FR-02 | Plan T-01, WBS-1.2, §1.4 Security, E-11 | A short access token limits the damage of a leaked token; the refresh token avoids logging in every 30 minutes. |
-| FR-03 | Plan T-01, E-10 | Roles restrict actions (FR-04, FR-05). Since every new user starts as a Member, an Admin is the only way to make a user a Viewer or an Admin. |
-| FR-04 | Plan T-01 | The connection holds credentials of the team's Jira site. |
-| FR-05 | Plan T-01 | Viewers follow results without changing them. |
-| FR-06 | Plan D-06, §1.4 Security | Makes access rules testable at the interface. |
-| FR-07 | Plan T-02 | Formats listed in the scope. |
-| FR-08 | Plan T-02, CON-02 | Limits stated in the plan; the user must know how to fix the upload. |
-| FR-09 | Plan T-02, WBS-6.1, E-05 | The title identifies the meeting in lists. The number of speakers is the speaker-count hint of WBS-6.1 and improves diarization. |
-| FR-10 | Plan T-03 | Processing can take as long as the meeting itself. |
-| FR-11 | Plan T-03, §1.4 Usability | The user must know when results will be ready. |
-| FR-12 | Plan §1.1 Concurrency, §1.4 Performance | A single GPU cannot run several jobs at once. |
-| FR-13 | Plan §1.4 Reliability | Temporary errors should not lose the job; permanent errors must be visible. |
-| FR-14 | Plan §1.1 Queue broker | Allows recovery without uploading the file again. |
-| FR-15 | Plan T-04 | Only the audio is needed for the transcript. |
-| FR-16 | Plan T-05 | Timestamps enable playback sync (FR-39) and review. |
-| FR-17 | Plan T-06, §1.1 Out of scope | Who said what; cross-meeting identity is out of scope. |
-| FR-18 | Plan §1.1 No diarization | Diarization does not run in the free cloud instance. Depends on E-08. |
-| FR-19 | Plan T-11 | Generated labels ("Speaker 1") are not meaningful to readers or for Jira assignees. |
-| FR-20 | Plan T-07 | Secrets spoken in meetings must not be kept. Speech-to-text output rarely keeps a secret in a machine-readable format, so rule-based detection of spoken values is desirable but cannot be guaranteed. |
-| FR-21 | Plan T-07, D-06 | Prevents leaks to external services in both modes. An LLM can repeat or reconstruct a secret, and a user can type one. |
-| FR-22 | Plan T-08, E-02 | These fields map to a Jira issue. The three values exist with the same names in Jira's default priority scheme. |
-| FR-23 | Plan T-08, Charter §1, E-03 | Capturing decisions is a project objective. Decisions are only read in Epilogos (FR-28), so few fields are needed. |
-| FR-24 | Plan T-08, D-03 | Invalid items cannot be reviewed or exported reliably. |
-| FR-25 | Plan T-09 | Decisions and actions are reviewed differently. |
-| FR-26 | Plan T-09 | The human review step guards against wrong or hallucinated items. |
-| FR-27 | Plan WBS-9.1, WBS-10.2, E-04 | The review must survive page reloads, the export must know which items already have a Jira issue (FR-35), and a changed item must be approved again before export. Changes to an exported item are made in Jira (export is one-way, CON-03). |
-| FR-28 | Plan T-09 | Jira holds work items; decisions are kept in Epilogos. |
-| FR-29 | Plan WBS-10.1 | Export problems should be found before the first export. |
-| FR-30 | Plan WBS-1.3, D-06 | The API token gives write access to the team's Jira. |
-| FR-31 | Plan T-10, D-04 | One-click export is the main value of the product. |
-| FR-32 | Plan T-10, E-01 | Tasks and sub-tasks are in the scope. A parent chosen by the user is simpler and more reliable than grouping by the LLM. |
-| FR-33 | Plan T-10, WBS-10.1 | Jira needs an account, not a free-text name, and name matching alone is unreliable. The assignee does not need an Epilogos account. |
-| FR-34 | Plan WBS-10.2 | Links the item to its issue and supports FR-35. |
-| FR-35 | Plan D-04 | Users may retry after a partial failure, and a crash can happen between the Jira call and the database write. |
-| FR-36 | Plan §1.4 Reliability, WBS-10.2 | Partial failures must be visible and recoverable. |
-| FR-37 | Plan T-11, E-06 | Entry point to every meeting. Recordings contain speech that can be sensitive, so access is narrow by default. |
-| FR-38 | Plan T-11, E-14 | Users check what was actually said. |
-| FR-39 | Plan T-11, Charter §3 | Fast navigation in long recordings. |
-| FR-40 | Plan T-11 | Shows where the listener is in the transcript. |
-| FR-41 | E-06 | Lets a Viewer see a meeting while keeping the default access narrow. |
-| FR-42 | E-14 | The recording is the only copy of the meeting that masking does not change. Deletion is manual: no automatic deletion runs on the free hosting tier (CON-01). |
-| FR-43 | E-14 | Data minimization: users must be able to remove what they uploaded. |
-| FR-44 | E-06, Plan §1.4 Security | Does not reveal that a meeting exists, and complements the role rules of FR-06. |
-| FR-45 | Plan §1.4 Reliability, WBS-3.2, T-07 | A stage can take as long as the meeting itself, so repeating completed stages after a worker restart wastes GPU time (NFR-07). Unmasked text is not saved because masking must happen before storage (FR-20). Counting an interruption as an attempt stops a recording that crashes the worker from being repeated without end. |
-| FR-46 | Plan §1.1 Concurrency, R-12 | A job that was already running should not wait behind jobs that were uploaded after it. |
+- **Wording & Priority:** **shall** = mandatory, **should** = desirable, **may** = optional. Core workflow, RBAC, and click-to-seek (FR-38, FR-39; CR-02) are *Must*; highlighting (FR-40) and deletion (FR-42, FR-43) are *Should*.
+- **Traceability & Rules:** Verification lists the Gherkin scenarios (`AC-##`) in `tests/acceptance/`. Export is one-way. Job state and checkpoints live in PostgreSQL, not Redis; cloud jobs whose temporary media is gone fail and ask for re-upload.
 
 ### 2.2 Non-functional Requirements
 
@@ -820,11 +721,39 @@ The user has read the transcript and, if the recording exists, listened to the s
 
 ### 5.3 Data Flow Diagrams
 
+**Gane & Sarson** notation (dashed = cloud-only, `*` = repeated). Stores: `D1` USER/ROLE, `D2` MEETING/SHARE, `D3` MEDIA_FILE, `D4` JOB/CHECKPOINT, `D5` SPEAKER/SEGMENT, `D6` ITEM/DECISION, `D7` JIRA_CONNECTION.
+
 #### 5.3.1 Level 0
-*(To be completed with Context Diagram)*
+
+![DFD Level 0](images/dfd-level0.png)
+
+Process 0 is Epilogos with five external entities (Admin also has Member flows; local mode has no cloud flows).
+
+| Entity | Flows into Epilogos | Flows out of Epilogos |
+|---|---|---|
+| Member | Credentials; media + metadata; edits/approvals/rejections, assignee/parent; speaker names; re-submit/share/delete/export | Tokens; job status/queue; transcript/media stream; items/decisions; export keys/errors |
+| Viewer | Credentials; list & shared-meeting requests | Shared transcript, items, decisions, media stream |
+| Admin | Jira settings; role updates | Connection test result; user list |
+| Jira Cloud | Issue keys; project users; errors/rate limits | Issue requests; user searches; connection tests |
+| Cloud STT/LLM | Timestamped segments; JSON items | Audio chunks; masked transcript only (FR-21) |
 
 #### 5.3.2 Level 1
-*(To be completed with Level 1 DFD)*
+
+![DFD Level 1](images/dfd-level1.png)
+
+Seven processes; 2.0–7.0 check token, role and access via D1/D2 (FR-05, FR-06, FR-44).
+
+| Process | Function | Stores | Requirements |
+|---|---|---|---|
+| 1.0 Auth & roles | Register, login, refresh tokens, update roles | D1 (R/W) | FR-01–06, NFR-01, NFR-17 |
+| 2.0 Ingest | Validate upload, store media, queue/re-queue job | D2–D4 (W) | FR-07–10, FR-14 |
+| 3.0 Process | Run pipeline & checkpoints (Level 2) | D2–D4 (R); D3–D6 (W) | FR-11–18, FR-20–24, FR-45, FR-46 |
+| 4.0 Playback & view | List meetings, serve transcript/media, rename speakers | D2–D5 (R); D5 (W) | FR-11, FR-19, FR-37–40, FR-44 |
+| 5.0 Review | Serve items/decisions, mask/save edits, search Jira users | D6 (R/W), D7 (R) | FR-21, FR-25–28, FR-32, FR-33 |
+| 6.0 Jira export | Save/test Jira config, export approved items, save keys | D6, D7 (R/W) | FR-29–36 |
+| 7.0 Share & delete | Manage shares; delete recordings or meetings | D1 (R); D2 (R/W/D); D3–D6 (D) | FR-41–43, NFR-20 |
+
+**Balancing:** Every Level 0 flow maps to one of 1.0–7.0 (Jira Cloud to 5.0/6.0, cloud STT/LLM to 3.0) with no extra flows.
 
 #### 5.3.3 Level 2
 *(To be completed with Level 2 DFD)*
