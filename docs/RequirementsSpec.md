@@ -25,83 +25,13 @@
 
 ## 1. Introduction
 
-### 1.1 Purpose
+**Purpose & Scope:** Epilogos is a browser-based post-meeting workflow platform for agile software teams and engineering managers (Charter §3). Users upload ended recordings (MP4, MKV, WAV); the system transcribes them with speaker labels, masks secrets, extracts decisions and action items for review, and exports approved items to Jira Cloud in one click (Plan §1.1, Charter §1). Acceptance criteria are Gherkin feature files in `tests/acceptance/` (WBS-13.1); v2.0 adds the UI and flow models (WBS-13.2). **Out of scope:** live call bots/real-time transcription, cross-meeting/biometric speaker ID, two-way Jira sync, native mobile apps, non-Jira trackers, and paid always-on hosting.
 
-This document specifies the functional and non-functional requirements of Epilogos. It is the reference for the customer (to confirm that this is what is needed), for the team (what to build and test) and for the AI coding assistants used by the team (what to generate). Acceptance criteria are written as Gherkin scenarios so that they can be turned directly into acceptance tests in `tests/` (Plan WBS-13.1).
+**Key Terms:** *Job status*: `queued`, `preprocessing`, `transcribing`, `diarizing`, `masking`, `extracting`, `completed`, `failed`. *Checkpoint*: saved stage output (extracted audio, speaker turns, masked transcript, or items) for resume; never stores unmasked text. *Sensitive data / Masking*: API keys, tokens, passwords, and e-mails (including spoken cues) irreversibly replaced before storage, LLM calls, or Jira export. *Item state*: `pending`, `approved`, `rejected`, `exported`. *Inference mode*: `local` (host GPU) or `cloud` (free OpenAI-compatible STT/LLM APIs), pending instructor feedback. *CR-##*: an accepted customer change request, recorded as a GitHub `customer-requests` issue.
 
-### 1.2 Scope
+**Assumptions & Constraints:** (A-01) English post-meeting recordings; (A-02) team Jira Cloud site/account; (A-03) local GPU ~8–12 GB VRAM; (A-04) cloud mode for short non-sensitive demos only. (CON-01) Zero monetary budget (free tiers/open models); (CON-02) files ≤ 90 min and ≤ 1 GB; (CON-03) one-way Jira Cloud export; (CON-04) code freeze 2026-12-25, demo 2026-12-26; (CON-05) dual inference modes assumed pending instructor feedback.
 
-Engineering teams make technical decisions and assign follow-up tasks in meetings, but many of these outcomes never reach the backlog. Epilogos lets a user upload a recorded meeting. The system produces a timestamped transcript with speaker labels, masks secrets and personal data, extracts the decisions and action items, and lets the user review and approve them. Approved action items are exported to Atlassian Jira in one click (Plan §1.1, Charter §1).
-
-Out of scope (Plan §1.1, Charter §3): live call bots and real-time transcription; biometric speaker enrollment and cross-meeting speaker identity; two-way Jira synchronization; native mobile applications; issue trackers other than Jira; paid, always-on production hosting.
-
-### 1.3 Glossary
-| Term | Definition |
-|---|---|
-| Meeting | A record created for one uploaded recording. It holds the recording, its processing job, its transcript and its extracted items. |
-| Recording | An audio or video file of a meeting that ended before upload (MP4, MKV or WAV). |
-| Job | The background processing of one recording, from upload until its items are ready or it fails. |
-| Job status | One of `queued`, `preprocessing`, `transcribing`, `diarizing`, `masking`, `extracting`, `completed`, `failed` (Plan T-03). |
-| Checkpoint | The saved output of a completed processing stage: the extracted audio, the speaker turns, the masked transcript or the extracted items. An interrupted job continues from its last checkpoint. Unmasked transcript text is never part of a checkpoint (FR-20). |
-| Transcript segment | A part of the transcript with a start time, an end time and text. In local mode it also has a speaker label. |
-| Speaker label | A name for one speaker inside one meeting, initially generated (e.g., "Speaker 1") and renamable by the user. It has no meaning outside its meeting. |
-| Sensitive data | API keys, access tokens, passwords and e-mail addresses that appear in a transcript (Plan T-07), including values that are introduced by a spoken cue (for example "the password is ..."). |
-| Masking | Replacing sensitive data in the transcript so that the original value is not stored, sent to an LLM or exported. Masking is irreversible: the original values are not kept anywhere in the system. |
-| Action item | An extracted item with a title, a description, a priority (High, Medium or Low) and an optional assignee (Plan T-08, FR-22). |
-| Decision | An extracted statement of a decision made in the meeting, with an optional rationale (FR-23). |
-| Item state | The state of an action item: `pending`, `approved`, `rejected` or `exported` (FR-27). |
-| Jira connection | The Jira Cloud site, credentials, project and issue type configured by an Admin. |
-| Inference mode | `local` (all processing on the team's machine) or `cloud` (transcription and extraction through free cloud APIs), selected by configuration. The dual-mode deployment is pending instructor feedback (E-08). |
-| Role | Admin, Member or Viewer (see Section 1.5). |
-| Owner | The user who uploaded the recording of a meeting. |
-| Share | A permission with which the owner of a meeting gives another user access to that meeting. |
-
-### 1.4 Product perspective
-
-Epilogos is a web application used from a browser. It depends on three external systems:
-
-| External system | Purpose | Source |
-|---|---|---|
-| Atlassian Jira Cloud (REST API) | Target of the one-way export of approved action items | Plan T-10 |
-| Cloud speech-to-text and LLM APIs (OpenAI-compatible) | Transcription and extraction in cloud mode only | Plan §1.1 |
-| The user's browser | Upload, review, playback and export | Plan T-11, D-05 |
-
-### 1.5 Users and roles
-
-| Actor | Type | Description | Source |
-|---|---|---|---|
-| Admin | Primary (human) | Configures the Jira connection. Can do everything a Member can and can see all meetings. | Plan T-01 |
-| Member | Primary (human) | Uploads recordings, reviews, edits, approves or rejects items, renames speakers and exports to Jira. Sees the meetings they own and the meetings shared with them. | Plan T-01, T-09, T-10 |
-| Viewer | Primary (human) | Views the meetings that were shared with them, with their transcripts and items. Cannot upload, edit, approve, reject or export (FR-05, FR-07). | Plan T-01 |
-| Processing worker | Secondary (automated) | Runs the jobs in the background. | Plan T-03 |
-| Jira Cloud | Secondary (external system) | Receives the exported issues. | Plan T-10 |
-
-Target users are agile software teams and engineering managers (Charter §3).
-
-### 1.6 Assumptions and dependencies
-
-| ID | Assumption / dependency | Source |
-|---|---|---|
-| A-01 | Meetings are mainly in English and are uploaded after they end. | Plan §1.1 Input |
-| A-02 | The team using Epilogos has a Jira Cloud site and an account that can create issues in the target project. | Plan T-10 |
-| A-03 | Local mode runs on a machine with a consumer GPU (about 8–12 GB VRAM). | Plan §1.1 Hardware |
-| A-04 | Cloud mode is used only for short, non-sensitive demo recordings, because audio is sent to the cloud speech-to-text provider. | Plan §1.1 |
-
-### 1.7 Constraints
-
-| ID | Constraint | Source |
-|---|---|---|
-| CON-01 | Zero monetary budget: only free tiers and open models are used. | Plan §1.1 Budget |
-| CON-02 | A recording is at most 90 minutes long and at most 1 GB in size. | Plan §1.1 Input |
-| CON-03 | Export is one-way and targets Jira Cloud only. | Plan §1.1, Charter §3 |
-| CON-04 | Code freeze on 2026-12-25; demo on 2026-12-26. | Plan §1.1 Time |
-| CON-05 | The system supports a local and a cloud inference mode selected by configuration. Until the instructor's feedback on the dual-mode deployment arrives, both modes are assumed (E-08). | Plan §1.1 |
-
-### 1.8 Organization of this document
-
-- **Section 2 — System Requirements** lists the functional requirements (`FR-##`), each linked to its Project Plan task and deliverable, with a priority and a verification condition, and the non-functional requirements (`NFR-##`) with their measurement.
-- **Section 3 — Use Cases** describes the user types (`UT-##`), the personas (`P-##`) and user scenarios (`SC-##`), the user stories (`US-##`) linked to the WBS activities of the Project Plan, the use case diagrams, and a detailed use case (`UC-##`) for every planned feature, with a coverage matrix.
-- **Appendix A** gives the acceptance criteria (`AC-##`) as Gherkin scenarios, **Appendix B** the traceability from the requirements to the Project Plan, **Appendix C** the open questions recorded during elicitation, and **Appendix D** the handling of customer requests.
+**Document Structure:** Section 2 defines `FR-##` and `NFR-##`; Section 3 covers user types, personas, scenarios, WBS-linked user stories, diagrams, and `UC-##`; Section 4 presents UI mock-ups (`UI-01`–`UI-09`); Section 5 covers the ER model, data interfaces, and DFDs (Levels 0–2). Acceptance criteria (`AC-01`–`AC-56`) are in `tests/acceptance/`.
 
 ---
 
@@ -327,117 +257,97 @@ Each quality attribute below is measurable, or is measured and reported where no
 
 | User type ID | User type / actor | Description and responsibilities | Goals / typical actions | Related requirement ID(s) |
 |---|---|---|---|---|
-| UT-01 | Admin | The user who administers Epilogos for the team. Can do everything a Member can, sees all meetings, and is the only role that manages roles and the Jira connection. | Configure and test the Jira connection, change user roles, oversee all meetings, delete recordings or meetings of any owner. | FR-03, FR-04, FR-29, FR-30, FR-37, FR-42, FR-43 |
-| UT-02 | Member | A member of an agile software team who uploads meeting recordings and turns them into backlog items. Every newly registered user is a Member. | Upload recordings, follow processing, read transcripts, rename speakers, review and approve items, export them to Jira, share and delete own meetings. | FR-01, FR-02, FR-07 to FR-14, FR-19, FR-25 to FR-28, FR-31 to FR-41, FR-42, FR-43 |
-| UT-03 | Viewer | A user who follows the results of the meetings shared with them without changing them. | Read the meetings shared with them: transcript, decisions and action items, and play the recording. | FR-01, FR-02, FR-05, FR-37 to FR-41, FR-44 |
-| UT-04 | Jira Cloud (external system) | The team's Atlassian Jira Cloud site, reached through its REST API. | Provide the users of the target project, receive exported issues and return their keys. | FR-29, FR-31 to FR-36 |
-| UT-05 | Cloud speech-to-text and LLM services (external system) | Free, OpenAI-compatible cloud APIs, used only in cloud mode. | Transcribe audio and extract items from masked transcript text. | FR-16, FR-18, FR-21, FR-22 to FR-24 |
+| UT-01 | Admin | Administrator with all Member rights. | Jira setup, roles, any meeting. | FR-03, FR-04, FR-29, FR-30, FR-37, FR-42, FR-43 |
+| UT-02 | Member | Default role of team members. | Upload, review, export, share and delete own meetings. | FR-01, FR-02, FR-07–FR-14, FR-19, FR-25–FR-28, FR-31–FR-43 |
+| UT-03 | Viewer | Read-only stakeholder. | Read and play shared meetings. | FR-01, FR-02, FR-05, FR-37–FR-41, FR-44 |
+| UT-04 | Jira Cloud (external) | Team's Jira Cloud API. | Users, issues, issue keys. | FR-29, FR-31–FR-36 |
+| UT-05 | Cloud STT & LLM (external) | Free APIs, cloud mode only. | Transcription, item extraction. | FR-16, FR-18, FR-21–FR-24 |
 
 **Access or role distinctions:**  
-Every newly registered user is a Member; the first Admin is created during system setup, and only an Admin can change a role (FR-01, FR-03). Members and Admins can upload, review, edit, approve, reject, export and rename speakers; a Viewer cannot do any of these (FR-05, FR-07). A Member or Viewer sees only the meetings they own and the meetings shared with them; an Admin sees all meetings (FR-37, FR-41). A meeting that is neither owned nor shared is answered with *404 Not Found*, so its existence is not revealed (FR-44). Requests without a valid token are rejected with *401*, and requests that the role does not permit with *403* (FR-06). The external systems UT-04 and UT-05 only answer requests of Epilogos. In cloud mode the cloud speech-to-text service receives the audio of the recording, and the LLM service receives only masked transcript text (FR-21).
+New accounts are Members; only the setup Admin changes roles. Viewers cannot upload, edit, approve, reject, export or rename. Members and Viewers see only owned or shared meetings (others: *404*), Admins see all; missing tokens get *401*, forbidden actions *403*. Cloud LLMs receive only masked text.
 
 ### 3.2 User Scenarios
 
-The scenarios below use three personas, one for each human user type. The target users of Epilogos are agile software teams and engineering managers (Project Charter).
+#### Personas
 
-| Persona ID | Persona | User type | Background |
-|---|---|---|---|
-| P-01 | Engineering manager | UT-01 Admin | Manages an agile software team and its Jira project, and sets Epilogos up for the team. |
-| P-02 | Software developer | UT-02 Member | Member of the team who uploads the recordings of sprint plannings and technical meetings and turns their outcomes into Jira items. |
-| P-03 | Stakeholder | UT-03 Viewer | Follows the decisions and action items of the meetings shared with them without changing them. |
+Target users are agile software teams and engineering managers (Project Charter).
+
+| Persona ID | Persona name | User type ID | Goals and context | Relevant needs or constraints |
+|---|---|---|---|---|
+| P-01 | Engineering manager | UT-01 | Sets up Jira and roles. | Secure credentials. |
+| P-02 | Software developer | UT-02 | Uploads meetings, exports items. | Reliable, fast export. |
+| P-03 | Stakeholder | UT-03 | Follows shared meetings. | Read-only access. |
+
+#### Scenario Narratives
 
 **SC-01 — Setting up the team workspace**  
 **Persona:** P-01 — Engineering manager  
 **Related requirements:** FR-01, FR-02, FR-03, FR-04, FR-06, FR-29, FR-30
 
-The engineering manager logs in with the Admin account that was created during system setup. The members of the team register with their e-mail addresses and passwords, and each of them gets the role Member. A stakeholder who should only read meetings also registers, and the manager changes this user's role to Viewer. The manager then enters the Jira Cloud site, the account, the API token, the target project and the issue type, and tests the connection. The test with an invalid API token reports a failure and its reason. After the manager enters a valid token, the test succeeds and the token is stored encrypted. The scenario ends with a tested Jira connection and the right role for every user.
+The manager logs in with the setup Admin account; developers register as Members and a stakeholder is changed to Viewer. The manager enters the Jira site, account, API token, project and issue type and tests the connection: an invalid token reports the reason, a valid one passes and is stored encrypted.
 
 **SC-02 — Uploading a sprint planning recording**  
 **Persona:** P-02 — Software developer  
-**Related requirements:** FR-07, FR-08, FR-09, FR-10, FR-11, FR-12, FR-13, FR-14, FR-45, FR-46
+**Related requirements:** FR-07–FR-14, FR-45, FR-46
 
-After a sprint planning, the developer wants its outcomes in Jira without taking notes by hand. A PDF file selected by mistake is rejected, and the message names the format rule. The developer uploads the 20-minute MP4 recording of 300 MB with the title "Sprint 12 planning". The system creates the meeting and starts a processing job. Because another job is being processed, the new job is `queued` and its queue position is shown. The developer leaves the page; when they come back, the job is `completed`. If the processing worker restarts during the job, the job continues after its last completed stage, before the jobs that are still queued. If a stage keeps failing, the job becomes `failed`, the message names the stage, and the developer re-submits the job without uploading the file again.
+A PDF selected by mistake is rejected with the format rule. The developer uploads the 20-minute, 300 MB MP4 "Sprint 12 planning"; it queues behind a running job with its position shown and is `completed` when the developer returns. After a worker restart, interrupted jobs resume from their last checkpoint before queued jobs; a stage that keeps failing marks the job `failed`, and it can be re-submitted without re-upload.
 
 **SC-03 — Reading the transcript of a meeting**  
 **Persona:** P-02 — Software developer  
-**Related requirements:** FR-15, FR-16, FR-17, FR-18, FR-19, FR-20, FR-21, FR-37, FR-38, FR-39, FR-40
+**Related requirements:** FR-15–FR-21, FR-37–FR-40
 
-The developer opens the completed meeting from the meeting list. The transcript is shown as time-stamped segments with speaker labels such as "Speaker 1" and "Speaker 2". The developer renames "Speaker 1" to the name of the colleague, and every segment of that speaker in this meeting shows the new name. An e-mail address and an API key that were spoken in the meeting do not appear in the transcript, because they were masked before it was stored. The developer selects the segment that starts at 12:40; playback continues from 12:40, and the segment being played is highlighted.
+The completed meeting shows timestamped segments labelled "Speaker 1" and "Speaker 2". Renaming "Speaker 1" updates all its segments in this meeting only. Spoken e-mails and API keys appear masked. Clicking the segment at 12:40 seeks playback there and highlights it.
 
 **SC-04 — Reviewing and exporting action items**  
 **Persona:** P-02 — Software developer  
-**Related requirements:** FR-22, FR-23, FR-24, FR-25, FR-26, FR-27, FR-28, FR-31, FR-32, FR-33, FR-34, FR-35, FR-36
+**Related requirements:** FR-22–FR-28, FR-31–FR-36
 
-On the review screen, the action items and the decisions are shown in separate lists. One action item has the assignee "Speaker 2"; the developer searches "Fur" in the assignee list and chooses the Jira user "Furkan K.". For another item, the developer sets the existing Jira issue "EPI-12" as the parent. The developer rejects an item that is not correct and approves the others. The developer then exports the meeting. Each approved item is created in Jira as a task, or as a sub-task of "EPI-12", and its issue key is shown next to the item; the decisions stay in Epilogos. When Jira returns errors, the system retries and tells the developer which items were not exported. Exporting the meeting again creates no duplicate issues.
+Items and decisions are listed separately. For an item assigned to "Speaker 2" the developer searches "Fur" and picks Jira user "Furkan K.", sets "EPI-12" as another item's parent, rejects one item and approves the rest. Export creates tasks or sub-tasks, shows their keys and keeps decisions in Epilogos; Jira errors are retried and failed items reported, and re-export creates no duplicates.
 
 **SC-05 — Following the outcome as a stakeholder**  
 **Persona:** P-03 — Stakeholder  
 **Related requirements:** FR-05, FR-37, FR-41, FR-44
 
-The owner of a meeting shares it with the stakeholder. The stakeholder sees the meeting in the meeting list and reads its transcript, decisions and action items. An attempt to approve an action item is refused, because the stakeholder's role is Viewer. A meeting that was not shared with the stakeholder does not appear in the list, and a direct request for it is answered with *404 Not Found*. When the owner stops sharing the meeting, it no longer appears in the stakeholder's list.
+An owner shares a meeting with the stakeholder, who can read it but cannot approve items. Unshared meetings stay hidden and return *404*; removing the share revokes access.
 
 **SC-06 — Cleaning up after the sprint**  
 **Persona:** P-02 — Software developer (with P-01 — Engineering manager)  
 **Related requirements:** FR-38, FR-42, FR-43
 
-After the approved items of a meeting have been exported, the developer, who owns the meeting, deletes its recording. The recording and any audio extracted from it are deleted, while the transcript, the items and the Jira issue keys remain. The playback area tells the user that the recording is no longer available. Another meeting is no longer needed, so the developer deletes the whole meeting; its recording, transcript, items and decisions are removed, and the Jira issues already created from it are not changed. The engineering manager, as Admin, can delete the recording or the meeting of any owner in the same way.
-
-#### User Stories
-
-The user stories of the system with their priority. Their links to the WBS activities of the Project Plan are given in the next table.
-
-| ID | Priority | Story | Covers |
-|---|---|---|---|
-| US-01 | High | As a **team member**, I want to register and log in, so that my uploads and reviews are tied to me. | FR-01, FR-02 |
-| US-02 | High | As an **Admin**, I want actions to be limited by role, so that only the right people can change items, export or configure Jira. | FR-03, FR-04, FR-05, FR-06 |
-| US-03 | High | As a **Member**, I want to upload a meeting recording, so that I do not have to take notes by hand. | FR-07, FR-08, FR-09 |
-| US-04 | High | As a **Member**, I want to see the processing status of my recording, so that I know when the results are ready or what went wrong. | FR-10, FR-11, FR-12, FR-13, FR-14, FR-45, FR-46 |
-| US-05 | High | As a **Member**, I want a timestamped transcript with speaker labels that I can rename, so that I know who said what. | FR-15, FR-16, FR-17, FR-18, FR-19 |
-| US-06 | High | As a **Member**, I want secrets and e-mail addresses removed from the transcript, so that they never leave the system. | FR-20, FR-21 |
-| US-07 | High | As a **Member**, I want the action items and decisions extracted automatically, so that nothing agreed in the meeting is lost. | FR-22, FR-23, FR-24 |
-| US-08 | High | As a **Member**, I want to edit, approve or reject the extracted items, so that only correct items reach the backlog. | FR-25, FR-26, FR-27, FR-28 |
-| US-09 | High | As an **Admin**, I want to connect Epilogos to our Jira project, so that approved items can be exported. | FR-29, FR-30 |
-| US-10 | High | As a **Member**, I want to export the approved items to Jira in one action, so that they reach the sprint backlog without retyping. | FR-31, FR-32, FR-33, FR-34, FR-35, FR-36 |
-| US-11 | Medium | As a **Member**, I want to play the recording next to the transcript and jump to a line by selecting it, so that I can check what was actually said. | FR-37, FR-38, FR-39, FR-40 |
-| US-12 | High | As a **Member**, I want to share a meeting with chosen teammates, so that they can read it without everyone seeing all meetings. | FR-37, FR-41, FR-44 |
-| US-13 | Medium | As a **Member**, I want to delete the recording or the whole meeting when I no longer need it, so that sensitive speech is not kept longer than needed. | FR-42, FR-43 |
+After export, the owner deletes the recording; the transcript, items and Jira keys remain and the player shows that playback is unavailable. Deleting a whole meeting removes its data without changing Jira issues. An Admin can do both for any meeting.
 
 #### User Stories Linked to the Project Plan
 
-The table below gives a user story (`US-##`) for each user-facing WBS activity of the Project Plan (Section 2). User stories US-01 to US-13 are the stories that the acceptance criteria in Appendix A refer to. Activities that are purely internal or technical have no user story; the reason is given instead.
+User stories (`US-##`) map the user-facing WBS activities of the Project Plan (Section 2); US-01–US-13 are referenced by the feature files in `tests/acceptance/`.
 
 | Scenario ID | Project Plan WBS activity ID | User story | Related requirement ID(s) |
 |---|---|---|---|
-| SC-05 | WBS-1.1 | **US-14:** As a Member, I want my meetings and the shares I grant to be stored with my account, so that only I and the people I choose can see them. | FR-03, FR-37, FR-41 |
-| SC-01 | WBS-1.2 | **US-01:** As a **team member**, I want to register and log in, so that my uploads and reviews are tied to me. | FR-01, FR-02 |
-| SC-01 | WBS-1.2 | **US-02:** As an **Admin**, I want actions to be limited by role, so that only the right people can change items, export or configure Jira. | FR-03, FR-04, FR-05, FR-06 |
-| SC-01 | WBS-1.3 | **US-15:** As an Admin, I want the Jira API token to be stored encrypted, so that the team's Jira is not exposed if the stored data leaks. | FR-30 |
-| SC-02 | WBS-2.1 | **US-03:** As a **Member**, I want to upload a meeting recording, so that I do not have to take notes by hand. | FR-07, FR-08, FR-09 |
-| SC-06 | WBS-2.1 | **US-13:** As a **Member**, I want to delete the recording or the whole meeting when I no longer need it, so that sensitive speech is not kept longer than needed. | FR-42, FR-43 |
-| — | WBS-3.1 | No user story: the backend skeleton and data-access layer are internal. They support every functional requirement but have no behavior of their own that a user sees. | — |
-| SC-02 | WBS-3.2 | **US-04:** As a **Member**, I want to see the processing status of my recording, so that I know when the results are ready or what went wrong. | FR-10, FR-11, FR-12, FR-13, FR-14, FR-45, FR-46 |
-| SC-02 | WBS-3.3 | **US-16:** As a Member, I want to see the status and the queue position of my job, so that I know when the results will be ready. | FR-11 |
-| SC-02 | WBS-3.4 | **US-17:** As a Member, I want the processing stages to run in the right order and to see which stage failed, so that no unmasked text leaves the system and I know what went wrong. | FR-13, FR-21 |
-| SC-03 | WBS-4.1 | **US-18:** As a Member, I want to upload a video recording and still get a transcript, so that I can use the format our meeting tool produces. | FR-15 |
-| SC-03 | WBS-5.1 | **US-19:** As a Member, I want a transcript with a start and end time for every segment, so that I can find what was said and when. | FR-16 |
-| SC-02 | WBS-6.1 | **US-20:** As a Member, I want to give the number of speakers when I upload, so that the speakers are separated more accurately. | FR-09, FR-17 |
-| SC-03 | WBS-6.2 | **US-05:** As a **Member**, I want a timestamped transcript with speaker labels that I can rename, so that I know who said what. | FR-15, FR-16, FR-17, FR-18, FR-19 |
-| — | WBS-6.3 | No user story: benchmarking and tuning are internal. They measure WER, DER and processing time and fix the default configuration (NFR-07, NFR-14). | — |
-| SC-03 | WBS-7.1 | **US-06:** As a **Member**, I want secrets and e-mail addresses removed from the transcript, so that they never leave the system. | FR-20, FR-21 |
-| — | WBS-8.0 | No user story: setting up the inference engine is internal. It enables FR-22 to FR-24 in both modes. | — |
-| SC-04 | WBS-8.1 | **US-21:** As a Member, I want each action item to have a title, a description, a priority and an assignee, and each decision a statement and a rationale, so that the items are ready for review and Jira. | FR-22, FR-23, FR-24 |
-| SC-04 | WBS-8.2 | **US-07:** As a **Member**, I want the action items and decisions extracted automatically, so that nothing agreed in the meeting is lost. | FR-22, FR-23, FR-24 |
-| SC-04 | WBS-9.1 | **US-22:** As a Member, I want my edits, approvals and rejections to be saved, so that the review survives a page reload and changed items are approved again. | FR-26, FR-27 |
-| SC-04 | WBS-9.2 | **US-08:** As a **Member**, I want to edit, approve or reject the extracted items, so that only correct items reach the backlog. | FR-25, FR-26, FR-27, FR-28 |
-| SC-01 | WBS-10.1 | **US-09:** As an **Admin**, I want to connect Epilogos to our Jira project, so that approved items can be exported. | FR-29, FR-30 |
-| SC-04 | WBS-10.2 | **US-10:** As a **Member**, I want to export the approved items to Jira in one action, so that they reach the sprint backlog without retyping. | FR-31, FR-32, FR-33, FR-34, FR-35, FR-36 |
-| SC-05 | WBS-11.1 | **US-12:** As a **Member**, I want to share a meeting with chosen teammates, so that they can read it without everyone seeing all meetings. | FR-37, FR-41, FR-44 |
-| SC-03 | WBS-11.2 | **US-11:** As a **Member**, I want to play the recording next to the transcript and jump to a line by selecting it, so that I can check what was actually said. | FR-37, FR-38, FR-39, FR-40 |
-| — | WBS-12.1 | No user story: the Docker Compose environment and the basic CI are internal. | — |
-| — | WBS-12.2 | No user story: the CI/CD pipeline and the cloud deployment are internal (NFR-16). | — |
-| — | WBS-12.3 | No user story: the test infrastructure verifies the acceptance criteria in Appendix A. | — |
-| — | WBS-12.4 | No user story: system integration and demo preparation cover all requirements together. | — |
-| — | WBS-13.1 to WBS-13.5 | No user story: course reports and documentation are project deliverables (D-08), not system behavior. | — |
+| SC-05 | WBS-1.1 | **US-14:** As a Member, I want meetings and shares stored with my account, so that only chosen users see them. | FR-03, FR-37, FR-41 |
+| SC-01 | WBS-1.2 | **US-01:** As a **team member**, I want to register and log in, so that uploads and reviews are tied to me. | FR-01, FR-02 |
+| SC-01 | WBS-1.2 | **US-02:** As an **Admin**, I want actions limited by role, so that only authorized users modify items, export, or configure Jira. | FR-03, FR-04, FR-05, FR-06 |
+| SC-01 | WBS-1.3 | **US-15:** As an Admin, I want the Jira token encrypted, so that it stays safe if storage leaks. | FR-30 |
+| SC-02 | WBS-2.1 | **US-03:** As a **Member**, I want to upload a meeting recording, so that I avoid manual note-taking. | FR-07, FR-08, FR-09 |
+| SC-06 | WBS-2.1 | **US-13:** As a **Member**, I want to delete a recording or meeting when unneeded, so that sensitive speech is not retained. | FR-42, FR-43 |
+| SC-02 | WBS-3.2 | **US-04:** As a **Member**, I want to see my recording's processing status, so that I know when results are ready or what failed. | FR-10–FR-14, FR-45, FR-46 |
+| SC-02 | WBS-3.3 | **US-16:** As a Member, I want job status and queue position, so that I know when results are ready. | FR-11 |
+| SC-02 | WBS-3.4 | **US-17:** As a Member, I want safe stage order and named failures, so that nothing leaks and errors are clear. | FR-13, FR-21 |
+| SC-03 | WBS-4.1 | **US-18:** As a Member, I want audio taken from videos, so that I can upload videos directly. | FR-15 |
+| SC-03 | WBS-5.1 | **US-19:** As a Member, I want timestamped segments, so that I can find what was said when. | FR-16 |
+| SC-02 | WBS-6.1 | **US-20:** As a Member, I want a speaker-count hint, so that diarization is more accurate. | FR-09, FR-17 |
+| SC-03 | WBS-6.2 | **US-05:** As a **Member**, I want a timestamped transcript with renamable speaker labels, so that I know who said what. | FR-15–FR-19 |
+| SC-03 | WBS-7.1 | **US-06:** As a **Member**, I want secrets and e-mails masked in transcripts, so that sensitive data never leaves the system. | FR-20, FR-21 |
+| SC-04 | WBS-8.1 | **US-21:** As a Member, I want structured item fields, so that they are ready for Jira. | FR-22, FR-23, FR-24 |
+| SC-04 | WBS-8.2 | **US-07:** As a **Member**, I want action items and decisions extracted automatically, so that agreed outcomes are not lost. | FR-22, FR-23, FR-24 |
+| SC-04 | WBS-9.1 | **US-22:** As a Member, I want review states saved, so that progress survives reloads. | FR-26, FR-27 |
+| SC-04 | WBS-9.2 | **US-08:** As a **Member**, I want to edit, approve, or reject extracted items, so that only valid items reach the backlog. | FR-25–FR-28 |
+| SC-01 | WBS-10.1 | **US-09:** As an **Admin**, I want to connect Epilogos to Jira, so that approved items can be exported. | FR-29, FR-30 |
+| SC-04 | WBS-10.2 | **US-10:** As a **Member**, I want one-click export of approved items to Jira, so that they enter the backlog without retyping. | FR-31–FR-36 |
+| SC-01, SC-02 | WBS-11.1 | **US-23:** As a **user**, I want web pages for auth, meetings, upload, progress, roles, and sharing (`UI-01`–`UI-04`, `UI-08`, `UI-09`), so that I can complete **US-01–US-04** and **US-16** in the browser. | FR-01–FR-03, FR-05–FR-09, FR-11, FR-37 |
+| SC-05 | WBS-11.1 | **US-12:** As a **Member**, I want to share a meeting with selected teammates, so that others cannot see all meetings. | FR-37, FR-41, FR-44 |
+| SC-03 | WBS-11.2 | **US-11:** As a **Member**, I want synchronized playback with click-to-seek, so that I can verify what was said. | FR-37–FR-40 |
+
+WBS-3.1, 6.3, 8.0, 12.1–12.4 and 13.1–13.5 are internal or documentation activities, so they have no user story.
+
 
 ### 3.3 Use Case Diagrams
 
