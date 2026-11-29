@@ -96,59 +96,32 @@ Each requirement links to its Project Plan task(s) and deliverable(s).
 
 ### 2.2 Non-functional Requirements
 
-Each quality attribute below is measurable, or is measured and reported where no target value was set.
-
 | Requirement ID | Quality attribute | Non-functional requirement (natural language) | Applies to | Verification / measurement |
 |---|---|---|---|---|
-| NFR-01 | Security | Passwords **shall** be stored only as salted one-way hashes. | Whole system (accounts, FR-01) | Security test reads the stored record. |
-| NFR-02 | Security | Credentials and secrets **shall not** appear in plain text in the database, the logs or the repository. | Whole system | Review checklist and a test that scans stored data and logs. |
-| NFR-03 | Privacy | Masking (FR-20) **shall** reach at least 90% recall on the team's seeded-secret test set of standard-format values (e-mail addresses, API keys, access tokens, passwords in a recognizable form). Precision (the share of masked items that were really sensitive) **shall** be measured and reported on the same set, without a target value. | FR-20 | Automated test in CI; precision is reported in the Test Report. 90% leaves a margin for speech-to-text output that splits or changes a value. |
-| NFR-04 | Privacy | No request **shall** be sent to an LLM for a transcript before the masking of that transcript has completed, and no value that masking detected **shall** appear in the request. | FR-21, FR-22 | Test that checks the stage order and inspects outgoing payloads. |
-| NFR-05 | Privacy | In local mode, no meeting data **shall** leave the host machine. Depends on E-08. | Whole system in local mode | Network-isolation check during a local run. |
-| NFR-06 | Performance | API requests that do not start processing **shall** respond in under 500 ms for 95% of requests. | All API endpoints that do not start processing | Simple load test of the main endpoints. |
-| NFR-07 | Performance | In local mode on the target GPU, a 30-minute meeting **shall** be processed in at most 30 minutes. | FR-10 to FR-24 in local mode | Timing on sample recordings (Test Report). |
-| NFR-08 | Performance | Several simultaneous uploads **shall** complete one after another without out-of-memory errors. | FR-12 | Queue test with several uploads. |
-| NFR-09 | Usability | After a transcript segment is selected, playback **shall** move to it within 1 second. | FR-39 | Timed UI test. |
-| NFR-10 | Usability | At least 2 of 3 users outside the team **shall** complete the upload → review → export flow with a prepared sample recording, without help and within 10 minutes (processing time excluded). | UT-01, UT-02 (FR-07, FR-25 to FR-31) | Task-based walkthrough with 3 external users; every point where a user gets stuck is recorded in the Test Report. |
-| NFR-11 | Accessibility | The main pages **shall** reach a Lighthouse accessibility score of at least 85. | All pages (UT-01 to UT-03) | Lighthouse report. |
-| NFR-12 | Compatibility | The web interface **shall** work on current Chrome and Firefox, and **shall** be usable on desktop and tablet screens. | All pages (UT-01 to UT-03) | Manual check on both browsers and screen sizes. |
-| NFR-13 | Reliability | A job's state **shall** survive a restart of the processing worker. | FR-10 to FR-14, FR-45, FR-46 | Fault-injection test (worker restart). |
-| NFR-14 | AI quality | With the default configuration fixed in WBS-6.3, on the AMI headset-mix subset, the word error rate (WER) **shall** be at most 25% and the diarization error rate (DER) at most 30%. | FR-16, FR-17 | Benchmark run (WBS-6.3), reported in the Test Report together with the model and settings used. |
-| NFR-15 | AI quality | On benchmark samples (AMI, QMSum, MeetingBank), the DeepEval faithfulness score of the extracted items **shall** be at least 0.80. | FR-22 to FR-24 | DeepEval run, reported in the Test Report together with the judge model used. |
-| NFR-16 | Maintainability | Backend line coverage **shall** be at least 70%, and a change **shall** be merged only if CI passes. | Whole system (backend code) | Coverage report in CI; branch protection. |
-| NFR-17 | Security | The system **shall** reject passwords shorter than 8 characters. No other composition rules are applied. | FR-01 | Registration test with a 7-character password. |
-| NFR-18 | Security | Every function that returns or changes meeting data **shall** check ownership or sharing (FR-37, FR-41) and the role (FR-05). A user **shall not** reach another user's meeting by changing an identifier in a request. | FR-37, FR-41, FR-44 | Automated tests in `tests/security/`: for every such endpoint, user A requests the data of user B. |
-| NFR-19 | Security | An instruction written inside a transcript (e.g., "ignore previous instructions and ...") **shall not** change what is extracted or cause text to be sent anywhere. Extracted items **shall** still pass FR-24. | FR-22 to FR-24 | Test with a transcript that contains such instructions. |
-| NFR-20 | Privacy | After a recording is deleted (FR-42, FR-43), the media file and any audio extracted from it **shall** no longer exist in storage. | FR-42, FR-43 | Test that inspects storage after deletion. |
+| NFR-01 | Security | Passwords **shall** be stored only as salted one-way hashes. | Accounts (FR-01) | DB inspection. |
+| NFR-02 | Security | Credentials/secrets **shall not** appear in plain text in DB, logs, or repo. | Whole system | Automated scan. |
+| NFR-03 | Privacy | Masking **shall** achieve ≥ 90% recall on seeded secrets; precision **shall** be reported. | FR-20 | CI test; precision reported (CR-01). |
+| NFR-04 | Privacy | No LLM request **shall** precede masking or contain detected secrets. | FR-21, FR-22 | Payload test. |
+| NFR-05 | Privacy | Local mode **shall** send zero meeting data off-host. | Whole system (local) | Network-isolation test. |
+| NFR-06 | Performance | Non-processing endpoints **shall** respond in < 500 ms (95th percentile). | Non-job endpoints | API load test. |
+| NFR-07 | Performance | On target GPU (local), a 30-min meeting **shall** finish in ≤ 30 min. | FR-10–FR-24 (local) | Benchmark. |
+| NFR-08 | Performance | Concurrent uploads **shall** execute sequentially without OOM errors. | FR-12 | Queue test. |
+| NFR-09 | Usability | Clicking a transcript segment **shall** seek playback within 1 s. | FR-39 | Timed UI test. |
+| NFR-10 | Usability | ≥ 2 of 3 external users **shall** complete upload → review → export unaided in ≤ 10 min (excl. processing). | UT-01, UT-02 | Walkthrough. |
+| NFR-11 | Accessibility | Main pages **shall** score ≥ 85 on Lighthouse accessibility. | All pages | Lighthouse audit. |
+| NFR-12 | Compatibility | UI **shall** work on current Chrome/Firefox across desktop and tablet viewports. | All pages | Manual check. |
+| NFR-13 | Reliability | Job state **shall** survive worker restarts. | FR-10–FR-14, FR-45, FR-46 | Restart test. |
+| NFR-14 | AI quality | With WBS-6.3 defaults on AMI headset-mix, WER **shall** be ≤ 25% and DER ≤ 30%. | FR-16, FR-17 | Benchmark. |
+| NFR-15 | AI quality | On AMI/QMSum/MeetingBank samples, DeepEval faithfulness **shall** be ≥ 0.80. | FR-22–FR-24 | DeepEval run. |
+| NFR-16 | Maintainability | Backend line coverage **shall** be ≥ 70%, with CI required to merge. | Backend | CI coverage gate. |
+| NFR-17 | Security | Passwords < 8 characters **shall** be rejected (no other composition rules). | FR-01 | 7-char password test. |
+| NFR-18 | Security | Meeting endpoints **shall** enforce ownership/sharing and role, blocking ID enumeration. | FR-37, FR-41, FR-44 | `tests/security/` cross-user tests. |
+| NFR-19 | Security | Transcript prompt injections **shall not** alter extraction or exfiltrate text; outputs **shall** pass FR-24. | FR-22–FR-24 | Injection test. |
+| NFR-20 | Privacy | Deleted media and extracted audio **shall** be removed from storage. | FR-42, FR-43 | Storage check. |
 
 **Non-functional requirement notes / assumptions:**  
-- **Supported environments.** Current versions of Chrome and Firefox on desktop and tablet screens. Local mode runs on a machine with a consumer GPU of about 8–12 GB VRAM ("target GPU" in NFR-07).
-- **Assumptions and constraints.** The assumptions (A-01 to A-04) and constraints (CON-01 to CON-05) under which these requirements must hold are listed in Section 1.6 and Section 1.7.
-- **Terms.** *Recall* (NFR-03) is the share of seeded secrets that masking detects; *precision* is the share of masked values that were really sensitive. The *seeded-secret test set* is a set of transcripts into which the team inserts known secrets in a standard format. *WER* is the word error rate and *DER* the diarization error rate. The *default configuration* (NFR-14) is the model and settings fixed after benchmarking in WBS-6.3.
-- **Sources.** The source of each non-functional requirement:
-
-| Requirement ID | Source |
-|---|---|
-| NFR-01 | Plan §1.4 |
-| NFR-02 | Plan WBS-1.3 |
-| NFR-03 | Plan §1.4, WBS-7.1, E-15 |
-| NFR-04 | Plan §1.4, T-07 |
-| NFR-05 | Plan §1.4 |
-| NFR-06 | Plan §1.4 |
-| NFR-07 | Plan §1.4 |
-| NFR-08 | Plan §1.4 |
-| NFR-09 | Plan §1.4 |
-| NFR-10 | Plan §1.4, E-12 |
-| NFR-11 | Plan §1.4 |
-| NFR-12 | Plan D-05, §1.4 |
-| NFR-13 | Plan §1.4 |
-| NFR-14 | Plan §1.4, D-02, E-07 |
-| NFR-15 | Plan §1.4, D-03, E-07 |
-| NFR-16 | Plan §1.4 |
-| NFR-17 | E-17 (NIST SP 800-63B minimum) |
-| NFR-18 | Plan D-06, E-06 |
-| NFR-19 | Plan T-08 |
-| NFR-20 | E-14 |
+- **Environments & Constraints:** Chrome/Firefox on desktop/tablet; A-01–A-04 and CON-01–CON-05 (Section 1) apply.
+- **Terms & Sources:** *Recall* (NFR-03) = detected share of seeded secrets; *precision* = true-positive share. Sources: Plan §1.4, WBS-1.3/6.3/7.1 and CR-01.
 
 ---
 
