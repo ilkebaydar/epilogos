@@ -9,8 +9,8 @@
 | **Group name / number** | 4 Bytes |
 | **Group members** | Furkan Kural — 150210056, İlke Başak Baydar — 150140709, Muhammed Yunus Doğru — 150210092, Mehmet Enes Tekgöz — 150210089, Abdul Akhundzada — 150220926 |
 | **Instructor** | Ayşe Tosun Kühn, Tolga Ovatman |
-| **Submission date** | 2026-11-08 |
-| **Document version** | 1.0 |
+| **Submission date** | 2026-11-29 |
+| **Document version** | 2.0 |
 
 ---
 
@@ -19,7 +19,7 @@
 | Version | Date | Author(s) | Section(s) affected | Change type | Description of change |
 |---|---|---|---|---|---|
 | 1.0 | 2026-11-08 | 4 Bytes | All | Added | Initial Requirements Specification baseline. |
-| 2.0 | 2026-11-28 | 4 Bytes | Sections 1–3, 4, 5 | Updated / Added | Shortened SRS to meet word count limit; added User Interface Model and Flow Diagrams. |
+| 2.0 | 2026-11-29 | 4 Bytes | Sections 1–3, 4, 5 | Updated / Added | Shortened SRS to meet word count limit; added User Interface Model and Flow Diagrams. |
 
 ---
 
