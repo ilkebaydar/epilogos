@@ -368,295 +368,204 @@ flowchart LR
 
 ### 3.4 Use Cases
 
-Every planned feature of the Project Plan (T-01 to T-11) has at least one use case. One use case may cover several requirements when they form a single user goal.
+Each planned feature (T-01–T-11) has at least one use case; T-12 and T-13 are non-system activities.
 
 #### 3.4.1 Use Case Coverage Matrix
 
 | Project Plan task ID | Functional requirement ID(s) | Use case ID(s) | Scenario ID(s) |
 |---|---|---|---|
-| T-01 | FR-01, FR-02, FR-03, FR-04, FR-05, FR-06, FR-30, FR-41, FR-44 | UC-03, UC-04, UC-05, UC-06 | SC-01, SC-05 |
-| T-02 | FR-07, FR-08, FR-09, FR-42, FR-43 | UC-01, UC-03 | SC-02, SC-06 |
-| T-03 | FR-10, FR-11, FR-12, FR-13, FR-14, FR-45, FR-46 | UC-01 | SC-02 |
+| T-01 | FR-01–FR-06, FR-30, FR-41, FR-44 | UC-03, UC-04, UC-05, UC-06 | SC-01, SC-05 |
+| T-02 | FR-07–FR-09, FR-42, FR-43 | UC-01, UC-03 | SC-02, SC-06 |
+| T-03 | FR-10–FR-14, FR-45, FR-46 | UC-01 | SC-02 |
 | T-04 | FR-15 | UC-01 | SC-03 |
 | T-05 | FR-16 | UC-01 | SC-03 |
 | T-06 | FR-17, FR-18 | UC-01 | SC-03 |
 | T-07 | FR-20, FR-21 | UC-01, UC-02 | SC-03 |
-| T-08 | FR-22, FR-23, FR-24 | UC-01 | SC-04 |
-| T-09 | FR-25, FR-26, FR-27, FR-28 | UC-02 | SC-04 |
-| T-10 | FR-29, FR-31, FR-32, FR-33, FR-34, FR-35, FR-36 | UC-02, UC-06 | SC-01, SC-04 |
-| T-11 | FR-19, FR-37, FR-38, FR-39, FR-40, FR-41 | UC-03, UC-07 | SC-03, SC-05 |
-| T-12 | — | — | — |
-| T-13 | — | — | — |
-
-T-12 (testing, CI/CD and deployment) and T-13 (project documentation) are not features of the system, so they have no use case.
+| T-08 | FR-22–FR-24 | UC-01 | SC-04 |
+| T-09 | FR-25–FR-28 | UC-02 | SC-04 |
+| T-10 | FR-29, FR-31–FR-36 | UC-02, UC-06 | SC-01, SC-04 |
+| T-11 | FR-19, FR-37–FR-41 | UC-03, UC-07 | SC-03, SC-05 |
+| T-12, T-13 | — | — | — |
 
 #### 3.4.2 UC-01 — Process a Meeting Recording
 
 | Field | Description |
 |---|---|
-| **Use case ID** | UC-01 |
-| **Use case name** | Process a meeting recording |
-| **Goal / Purpose** | The user turns a meeting recording into a masked transcript and extracted items without taking notes by hand. |
-| **Actor(s)** | UT-02 — Member (or UT-01 Admin); secondary actors: processing worker; UT-05 — cloud speech-to-text and LLM APIs (cloud mode only) |
-| **Related Project Plan task(s)** | T-02, T-03, T-04, T-05, T-06, T-07, T-08 |
-| **Related functional requirement(s)** | FR-07 to FR-18, FR-20 to FR-24, FR-45, FR-46 |
+| **Goal / Purpose** | Turn a recording into a masked transcript and items. |
+| **Actor(s)** | UT-02 Member (or UT-01 Admin); secondary: worker, UT-05 Cloud STT/LLM (cloud mode) |
 
-**Pre-condition(s):**  
-The user is logged in with role Admin or Member.
+**Pre-condition(s):** User logged in as Admin or Member.
 
 **Main success flow:**
-
-1. **Actor:** The user uploads a recording.
-2. **System:** The system checks format, size and duration (FR-08), creates the meeting and starts a job (FR-09, FR-10).
-3. **System:** The system shows the job status and, while queued, the queue position (FR-11).
-4. **System:** The worker extracts the audio (FR-15), transcribes it (FR-16) and, in local mode, assigns speaker labels (FR-17).
-5. **System:** The system masks sensitive data and stores the transcript (FR-20). No transcript text is sent to an LLM before this step (FR-21).
-6. **System:** The system extracts and validates action items and decisions (FR-22–FR-24).
-7. **System:** The job becomes `completed`.
-8. **Actor:** The user opens the meeting.
+1. **Actor:** Uploads a recording with a title.
+2. **System:** Validates format, size, and duration; creates meeting and queues job.
+3. **System:** Displays job status and queue position while `queued`.
+4. **System:** Worker extracts audio, transcribes segments, and labels speakers in local mode.
+5. **System:** Masks sensitive data, then saves the transcript.
+6. **System:** Extracts and schema-validates action items and decisions.
+7. **System:** Marks job `completed`.
+8. **Actor:** Opens the completed meeting.
 
 **Alternative flows:**
+- **A1 — Another job running (step 3):** Job stays `queued` until free.
+- **A2 — Cloud mode (step 4):** Cloud STT, no speaker labels.
 
-- **A1 — Another job is running (branches from step 3):**
-  1. Another job is running: the new job stays `queued` and shows its position (FR-12).
-  2. The flow continues at step 4 when the job's turn comes.
-- **A2 — Cloud mode (branches from step 4):**
-  1. The audio is transcribed by the cloud speech-to-text API and no speaker labels are assigned (FR-18).
-  2. The flow continues at step 5.
+**Exception / error flows:**
+- **E1 — Rule violation (step 2):** Upload rejected naming the rule.
+- **E2 — Stage failure (steps 4–6):** 3 retries, then `failed` with the stage name; re-submittable.
+- **E3 — Worker restart (steps 4–6):** Resumes from the last checkpoint before `queued` jobs.
 
-**Exception / error flows (if applicable):**
-
-- **E1 — The file breaks a rule (occurs at step 2):** The upload is rejected and the reason is shown (FR-08). The use case ends.
-- **E2 — A stage fails (occurs at steps 4–6):** It is retried up to 3 times. If it still fails, the job becomes `failed` with the stage name (FR-13). The user may re-submit the job (FR-14).
-- **E3 — The processing worker stops (occurs at steps 4–6):** After the restart, the job continues after its last checkpoint, before any queued job (FR-45, FR-46). The interruption counts as one attempt of the stage (FR-13).
-
-**Post-condition(s):**  
-The meeting has a masked transcript and extracted items in `pending` state, or the job is `failed` with a stage-specific error.
+**Post-condition(s):** Masked transcript and `pending` items exist, or the job is `failed`.
 
 #### 3.4.3 UC-02 — Review and Export Action Items to Jira (critical)
 
 | Field | Description |
 |---|---|
-| **Use case ID** | UC-02 |
-| **Use case name** | Review and export action items to Jira |
-| **Goal / Purpose** | Only correct action items reach the team's Jira backlog, in one action and without retyping. |
-| **Actor(s)** | UT-02 — Member (or UT-01 Admin); secondary actor: UT-04 — Jira Cloud |
-| **Related Project Plan task(s)** | T-09, T-10 |
-| **Related functional requirement(s)** | FR-05, FR-21, FR-25 to FR-28, FR-31 to FR-36 |
+| **Goal / Purpose** | Export verified action items to Jira in one action. |
+| **Actor(s)** | UT-02 Member (or UT-01 Admin); secondary: UT-04 Jira Cloud |
 
-**Pre-condition(s):**  
-The meeting's job is `completed`. An Admin has configured and tested the Jira connection (FR-29).
+**Pre-condition(s):** Job is `completed`; Admin configured and tested Jira connection.
 
 **Main success flow:**
-
-1. **Actor:** The user opens the review screen.
-2. **System:** Action items and decisions are listed separately (FR-25).
-3. **Actor:** The user edits items where needed, chooses the Jira assignee from the list of project users (FR-33), and approves or rejects each action item (FR-26, FR-27).
-4. **Actor:** The user starts the export (FR-31).
-5. **System:** For each approved item, the system creates a Jira task or sub-task (FR-32) with the chosen assignee (FR-33).
-6. **System:** The system stores and shows the issue keys (FR-34).
+1. **Actor:** Opens the review screen.
+2. **System:** Lists action items and decisions separately.
+3. **Actor:** Edits fields, selects Jira assignee and optional parent issue, and approves or rejects items.
+4. **Actor:** Triggers export.
+5. **System:** Creates Jira tasks or sub-tasks for approved items with chosen assignees.
+6. **System:** Stores and displays Jira issue keys.
 
 **Alternative flows:**
+- **A1 — No assignee chosen (step 5):** Issue created unassigned; continues at step 6.
+- **A2 — Already exported (step 5):** Skipped without duplicates.
 
-- **A1 — No Jira user chosen (branches from step 5):**
-  1. No Jira user was chosen for the item: the issue is created unassigned (FR-33).
-  2. The flow continues at step 6.
-- **A2 — Items exported before (branches from step 5):**
-  1. Some items were exported before, or an earlier export stopped half-way: they are not created again (FR-35).
-  2. The flow continues with the remaining items.
+**Exception / error flows:**
+- **E1 — Viewer role (step 1):** Read-only view; export unavailable.
+- **E2 — No Jira config (step 4):** Export refused.
+- **E3 — Jira error/rate limit (step 5):** System retries and reports unexported items.
 
-**Exception / error flows (if applicable):**
-
-- **E1 — The user is a Viewer (occurs at step 1):** The items are read-only and export is not available (FR-05).
-- **E2 — No Jira connection is configured (occurs at step 4):** The export is refused and the user is told that an Admin must configure the Jira connection.
-- **E3 — Jira returns an error or rate limit (occurs at step 5):** The system retries; items that still fail are reported (FR-36).
-
-**Post-condition(s):**  
-Every approved action item exists as a Jira issue whose key is stored (FR-34). Decisions stay in Epilogos (FR-28).
+**Post-condition(s):** Approved items have stored Jira issue keys; decisions remain in Epilogos.
 
 #### 3.4.4 UC-03 — Share a Meeting and Delete Its Recording
 
 | Field | Description |
 |---|---|
-| **Use case ID** | UC-03 |
-| **Use case name** | Share a meeting and delete its recording |
-| **Goal / Purpose** | The owner lets chosen users read a meeting and removes the recording when it is no longer needed. |
-| **Actor(s)** | UT-02 — Member who owns the meeting (or UT-01 Admin) |
-| **Related Project Plan task(s)** | T-01, T-02, T-11 |
-| **Related functional requirement(s)** | FR-05, FR-37, FR-38, FR-41, FR-42, FR-43, FR-44 |
+| **Goal / Purpose** | Share a meeting and remove media no longer needed. |
+| **Actor(s)** | UT-02 Owner Member (or UT-01 Admin) |
 
-**Pre-condition(s):**  
-The meeting's job is `completed`.
+**Pre-condition(s):** Meeting job is `completed`.
 
 **Main success flow:**
-
-1. **Actor:** The owner shares the meeting with chosen users (FR-41).
-2. **Actor:** The users read the meeting as far as their role permits (FR-37, FR-05).
-3. **Actor:** The owner exports the approved items (UC-02).
-4. **Actor:** The owner deletes the recording (FR-42).
-5. **System:** The system deletes the recording and any extracted audio (NFR-20); the transcript stays readable (FR-38).
+1. **Actor:** Shares meeting with chosen users.
+2. **Actor:** Recipients access meeting according to their role.
+3. **Actor:** Owner exports approved items (UC-02).
+4. **Actor:** Owner deletes the recording.
+5. **System:** Removes recording and extracted audio; transcript and items remain readable.
 
 **Alternative flows:**
+- **A1 — Delete whole meeting (step 4):** All its data is removed; Jira issues unchanged.
 
-- **A1 — The whole meeting is deleted (branches from step 4):**
-  1. The owner deletes the whole meeting instead: all its data is removed (FR-43).
-  2. The use case ends.
+**Exception / error flows:**
+- **E1 — Unauthorized access (step 2):** Direct request returns *404 Not Found*.
 
-**Exception / error flows (if applicable):**
-
-- **E1 — A user without access requests the meeting (occurs at step 2):** The system answers as if it did not exist (FR-44).
-
-**Post-condition(s):**  
-The chosen users can read the meeting. After deletion the recording and any extracted audio no longer exist; the transcript, items, decisions and Jira issue keys remain.
+**Post-condition(s):** Shared users have access; media is gone, other data remains.
 
 #### 3.4.5 UC-04 — Register and Log In
 
 | Field | Description |
 |---|---|
-| **Use case ID** | UC-04 |
-| **Use case name** | Register and log in |
-| **Goal / Purpose** | A person gets an account and access to Epilogos, so that every upload and review is tied to a user. |
-| **Actor(s)** | UT-02 — Member (also UT-01 Admin and UT-03 Viewer for login) |
-| **Related Project Plan task(s)** | T-01 |
-| **Related functional requirement(s)** | FR-01, FR-02, FR-06 |
+| **Goal / Purpose** | Tie uploads and reviews to user accounts. |
+| **Actor(s)** | UT-02 Member (plus UT-01 Admin, UT-03 Viewer for login) |
 
-**Pre-condition(s):**  
-The system is set up and reachable. For registration, no account exists for the e-mail address.
+**Pre-condition(s):** System reachable; e-mail unregistered for signup.
 
 **Main success flow:**
-
-1. **Actor:** Opens the registration page and enters an e-mail address and a password.
-2. **System:** Checks that the password has at least 8 characters (NFR-17).
-3. **System:** Creates the account with the role Member (FR-01).
-4. **Actor:** Logs in with the e-mail address and the password.
-5. **System:** Verifies the credentials and issues an access token that expires after 30 minutes and a refresh token that is valid for 7 days (FR-02).
+1. **Actor:** Submits e-mail and password on registration.
+2. **System:** Validates password length ≥ 8 and creates Member account.
+3. **Actor:** Logs in with credentials.
+4. **System:** Verifies credentials and issues 30-min access token and 7-day refresh token.
 
 **Alternative flows:**
+- **A1 — Existing user (step 1):** Proceeds directly to step 3.
+- **A2 — Token refresh (after step 4):** Renews the access token without re-login.
 
-- **A1 — Existing user logs in (branches from step 1):**
-  1. The person already has an account and logs in.
-  2. The flow continues at step 4.
-- **A2 — Access token expired (branches after step 5):**
-  1. The access token expires while the refresh token is still valid.
-  2. The system issues a new access token without a new login (FR-02).
+**Exception / error flows:**
+- **E1 — Short password (step 2):** Registration refused.
+- **E2 — Invalid credentials (step 4):** No token issued.
+- **E3 — Missing/invalid token (after step 4):** Requests return *401 Unauthorized*.
 
-**Exception / error flows (if applicable):**
-
-- **E1 — Password too short (occurs at step 2):** The registration is refused and no account is created (NFR-17).
-- **E2 — Wrong password (occurs at step 5):** No access token is issued (FR-01).
-- **E3 — No valid token (occurs after step 5):** Every request is answered with *401 Unauthorized* (FR-06).
-
-**Post-condition(s):**  
-The user has an account with exactly one role (Member after registration) and a valid access token.
+**Post-condition(s):** User has one role and a valid token.
 
 #### 3.4.6 UC-05 — Manage User Roles
 
 | Field | Description |
 |---|---|
-| **Use case ID** | UC-05 |
-| **Use case name** | Manage user roles |
-| **Goal / Purpose** | The Admin gives each user the right role, so that only the right people can change items, export or configure Jira. |
-| **Actor(s)** | UT-01 — Admin |
-| **Related Project Plan task(s)** | T-01 |
-| **Related functional requirement(s)** | FR-03, FR-05, FR-06 |
+| **Goal / Purpose** | Control actions through roles. |
+| **Actor(s)** | UT-01 Admin |
 
-**Pre-condition(s):**  
-The Admin is logged in. The user whose role is changed has registered.
+**Pre-condition(s):** Admin logged in; target user registered.
 
 **Main success flow:**
-
-1. **Actor:** Selects a user.
-2. **Actor:** Chooses a new role: Admin, Member or Viewer.
-3. **System:** Checks that the requester is an Admin and stores the new role (FR-03).
-4. **System:** Checks the user's next requests against the new role.
+1. **Actor:** Selects user and new role (Admin, Member, or Viewer).
+2. **System:** Verifies Admin privilege, stores role, and enforces it on subsequent requests.
 
 **Alternative flows:**
+- **A1 — Demote to Viewer (step 1):** User loses all edit and export rights.
 
-- **A1 — User made a Viewer (branches from step 2):**
-  1. The Admin chooses the role Viewer.
-  2. After step 4 the user can no longer edit, approve, reject or export items or rename speakers (FR-05).
+**Exception / error flows:**
+- **E1 — Non-Admin requester (step 2):** Returns *403 Forbidden*; role unchanged.
 
-**Exception / error flows (if applicable):**
-
-- **E1 — The requester is not an Admin (occurs at step 3):** The system answers *403 Forbidden* and the role stays unchanged (FR-06).
-
-**Post-condition(s):**  
-The user has exactly one role.
+**Post-condition(s):** User has exactly one updated role.
 
 #### 3.4.7 UC-06 — Configure the Jira Connection
 
 | Field | Description |
 |---|---|
-| **Use case ID** | UC-06 |
-| **Use case name** | Configure the Jira connection |
-| **Goal / Purpose** | Export problems are found before the first export, and the Jira credentials are stored safely. |
-| **Actor(s)** | UT-01 — Admin; secondary actor: UT-04 — Jira Cloud |
-| **Related Project Plan task(s)** | T-10, T-01 |
-| **Related functional requirement(s)** | FR-04, FR-29, FR-30 |
+| **Goal / Purpose** | Validate Jira settings and store credentials securely. |
+| **Actor(s)** | UT-01 Admin; secondary: UT-04 Jira Cloud |
 
-**Pre-condition(s):**  
-The Admin is logged in.
+**Pre-condition(s):** Admin logged in.
 
 **Main success flow:**
-
-1. **Actor:** Enters the Jira Cloud site, the account, the API token, the target project and the issue type.
-2. **System:** Stores the connection; the API token is stored encrypted (FR-30).
-3. **Actor:** Starts the connection test.
-4. **System:** Tests the connection with Jira Cloud and reports success (FR-29).
+1. **Actor:** Enters Jira Cloud site, account, API token, target project, and issue type.
+2. **System:** Encrypts API token and saves settings.
+3. **Actor:** Triggers connection test.
+4. **System:** Tests Jira Cloud connectivity and reports success.
 
 **Alternative flows:**
+- **A1 — Update existing config (step 1):** Admin edits saved settings and continues at step 2.
 
-- **A1 — Existing connection changed (branches from step 1):**
-  1. A connection already exists and the Admin changes it (FR-04).
-  2. The flow continues at step 2.
+**Exception / error flows:**
+- **E1 — Test fails (step 4):** Reason shown; Admin retries.
+- **E2 — Non-Admin requester (step 1):** Returns *403 Forbidden*.
 
-**Exception / error flows (if applicable):**
-
-- **E1 — The test fails (occurs at step 4):** The test reports the reason for failure (FR-29); the Admin corrects the settings and repeats from step 1.
-- **E2 — The requester is not an Admin (occurs at step 1):** The request is answered with *403 Forbidden* (FR-04, FR-06).
-
-**Post-condition(s):**  
-A tested Jira connection exists, and its API token is not stored in plain text.
+**Post-condition(s):** Tested Jira connection stored with encrypted API token.
 
 #### 3.4.8 UC-07 — Browse Meetings, Play Back a Recording and Rename Speakers
 
 | Field | Description |
 |---|---|
-| **Use case ID** | UC-07 |
-| **Use case name** | Browse meetings, play back a recording and rename speakers |
-| **Goal / Purpose** | The user finds a meeting and checks what was actually said, and by whom. |
-| **Actor(s)** | UT-02 — Member; UT-03 — Viewer (also UT-01 Admin) |
-| **Related Project Plan task(s)** | T-11 |
-| **Related functional requirement(s)** | FR-05, FR-19, FR-37, FR-38, FR-39, FR-40, FR-44 |
+| **Goal / Purpose** | Find meetings, verify speech via playback, label speakers. |
+| **Actor(s)** | UT-02 Member, UT-03 Viewer (also UT-01 Admin) |
 
-**Pre-condition(s):**  
-The user is logged in and owns, or has been shared, at least one meeting (an Admin sees all meetings).
+**Pre-condition(s):** User logged in with at least one owned or shared meeting (Admin sees all).
 
 **Main success flow:**
-
-1. **Actor:** Opens the meeting list.
-2. **System:** Lists the meetings the user can access with their upload date and processing status (FR-37).
+1. **Actor:** Opens meeting list.
+2. **System:** Displays accessible meetings with upload date and status.
 3. **Actor:** Opens a completed meeting.
-4. **System:** Plays the recording next to the transcript (FR-38).
-5. **Actor:** Selects a transcript segment.
-6. **System:** Moves playback to the start time of the segment (FR-39) and highlights the segment being played (FR-40).
+4. **System:** Plays recording alongside transcript.
+5. **Actor:** Clicks a transcript segment.
+6. **System:** Seeks playback to segment start and highlights active segment.
 
 **Alternative flows:**
+- **A1 — Recording deleted (step 4):** Transcript only, with a notice.
+- **A2 — Rename speaker (after step 4):** Updates all its segments in the meeting.
 
-- **A1 — Recording deleted (branches from step 4):**
-  1. The recording of the meeting was deleted (UC-03).
-  2. The transcript stays readable and the system tells the user that playback is no longer available (FR-38); steps 5 and 6 do not apply.
-- **A2 — Speaker renamed (branches after step 4):**
-  1. A Member or Admin renames a speaker label.
-  2. The new name applies to every segment with that label in the same meeting (FR-19).
+**Exception / error flows:**
+- **E1 — Inaccessible meeting (step 3):** Returns *404 Not Found*.
+- **E2 — Viewer rename attempt (A2):** Refused.
 
-**Exception / error flows (if applicable):**
-
-- **E1 — Meeting not accessible (occurs at step 3):** A request for a meeting the user neither owns nor has been shared is answered with *404 Not Found* (FR-44).
-- **E2 — A Viewer tries to rename a speaker (occurs in A2):** The change is refused (FR-05).
-
-**Post-condition(s):**  
-The user has read the transcript and, if the recording exists, listened to the selected part.
+**Post-condition(s):** User has read the transcript and played the segment.
 
 ---
 
@@ -762,8 +671,22 @@ Seven processes; 2.0–7.0 check token, role and access via D1/D2 (FR-05, FR-06,
 
 **Balancing:** Every Level 0 flow maps to one of 1.0–7.0 (Jira Cloud to 5.0/6.0, cloud STT/LLM to 3.0) with no extra flows.
 
-#### 5.3.3 Level 2
-*(To be completed with Level 2 DFD)*
+#### 5.3.3 Level 2 — Process 3.0 "Process recording"
+
+![DFD Level 2](images/dfd-level2.png)
+
+Decomposes Process 3.0 into seven pipeline subprocesses.
+
+| Subprocess | Function | Inputs | Outputs |
+|---|---|---|---|
+| 3.1 Schedule | Prioritize interrupted over queued jobs, resolve checkpoint, track 3 retries | Jobs/checkpoints (D4) | Status/attempts/error (D4); resume point → 3.2 |
+| 3.2 Audio | Extract 16 kHz mono WAV via FFmpeg (chunked in cloud) | Job; media (D3) | Audio (D3); checkpoint (D4); audio → 3.3/3.4 |
+| 3.3 Transcribe | faster-whisper (local) or cloud STT segments | Audio; cloud segments | Raw segments → 3.4 (local) or 3.5 (cloud); chunks → cloud |
+| 3.4 Diarize (local) | pyannote.audio speaker alignment | Audio; segments; hint (D2) | Turns (D4); labelled raw segments → 3.5 |
+| 3.5 Mask text | Irreversibly mask sensitive data | Raw segments | Masked segments/speakers (D5); checkpoint (D4) |
+| 3.6 Extract | Chunked masked transcript → local vLLM or cloud LLM | Masked text (D5); cloud items | Masked chunks → cloud; raw JSON → 3.7 |
+| 3.7 Validate | Re-mask LLM text, schema check, default Medium | Raw JSON | `pending` items/decisions (D6); checkpoint (D4) |
+
+**Balancing & guarantees:** Inputs and outputs match Process 3.0 (`D4*` repeats D4). Unmasked text stays in memory from 3.3 to 3.5 and 3.7 re-masks outputs (FR-20, FR-21); crashes before masking repeat transcription, later ones resume from checkpoints (FR-45, FR-46); cloud mode skips 3.4 (FR-18).
 
 ---
-
