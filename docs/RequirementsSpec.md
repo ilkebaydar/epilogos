@@ -702,6 +702,22 @@ Crow's foot notation; PostgreSQL target, refining WBS-1.1 (physical details belo
 | DECISION | Extracted decision. | `decision_id` PK; `meeting_id` FK; `statement`; `rationale`; `llm_metadata` (JSONB). |
 | JIRA_CONNECTION | Jira config (FR-29). | `connection_id` PK; `site_url`; `account_email`; `api_token_encrypted` (FR-30); `project_key`; `issue_type`; `last_test_result`; `last_tested_at`. |
 
+| Relationship | Cardinality | Rule |
+|---|---|---|
+| ROLE – USER | 1 : 0..N | Single role; Member default (FR-01, FR-03). |
+| USER – MEETING | 1 : 0..N | Uploader owns meeting (FR-09). |
+| USER – MEETING_SHARE – MEETING | M : N | Composite PK prevents duplicates; owner excluded. |
+| MEETING – MEDIA_FILE | 1 : 0..N | Unique `(meeting_id, kind)`; 0 after FR-42 deletion. |
+| MEETING – JOB | 1 : 1 | Created together (FR-10); re-submit reuses row (FR-14). |
+| JOB – CHECKPOINT | 1 : 0..N | ≤ 1 per stage; never unmasked text (FR-45). |
+| MEETING – SPEAKER | 1 : 0..N | Local only (FR-17, FR-18); rename updates once (FR-19). |
+| MEETING – TRANSCRIPT_SEGMENT | 1 : 0..N | Ordered by `seq`; `start_ms < end_ms` (FR-16). |
+| SPEAKER – TRANSCRIPT_SEGMENT | 0..1 : 1..N | Both belong to same meeting. |
+| MEETING – ACTION_ITEM / DECISION | 1 : 0..N | Schema-validated items only (FR-24). |
+| JIRA_CONNECTION | Standalone | At most one system-wide row. |
+
+**Data business rules:** (1) `jira_issue_key` is set iff `state = exported` (immutable, FR-27, FR-34), and `export_ref` prevents duplicate issues on retry (FR-35). (2) Only masked text is stored in `masked_text`, items, decisions, and `llm_metadata` (FR-20, FR-21); FR-42 removes MEDIA_FILE rows/files, while FR-43 cascades all child tables without altering Jira. (3) Access checks owner, MEETING_SHARE, or Admin (FR-37, FR-41, FR-44), and JOB/CHECKPOINT in PostgreSQL preserve restart state (FR-45, FR-46, NFR-13).
+
 ### 5.2 Important Data Considerations
 
 | Interface or data exchange | Format or mechanism | Reason for choice | Validation or compatibility constraints |
