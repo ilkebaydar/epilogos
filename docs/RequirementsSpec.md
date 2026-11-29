@@ -225,146 +225,44 @@ WBS-3.1, 6.3, 8.0, 12.1–12.4 and 13.1–13.5 are internal or documentation act
 
 ### 3.3 Use Case Diagrams
 
-The diagrams use the UML use case notation in Mermaid. Actor names are the user types of Section 3.1 and use case names are those of Section 3.4.
+UML use case diagrams (drawn in Mermaid) use the actors of Section 3.1 and the use cases of Section 3.4.
 
 #### 3.3.1 Whole-System Use Case Diagram
 
-```mermaid
-flowchart LR
-    UT01["UT-01 Admin"]
-    UT02["UT-02 Member"]
-    UT03["UT-03 Viewer"]
-    UT04["UT-04 Jira Cloud"]
-    UT05["UT-05 Cloud speech-to-text and LLM services"]
-
-    subgraph System["Epilogos / system boundary"]
-        UC04(["UC-04: Register and log in"])
-        UC05(["UC-05: Manage user roles"])
-        UC01(["UC-01: Process a meeting recording"])
-        UC02(["UC-02: Review and export action items to Jira"])
-        UC06(["UC-06: Configure the Jira connection"])
-        UC07(["UC-07: Browse meetings, play back and rename speakers"])
-        UC03(["UC-03: Share a meeting and delete its recording"])
-    end
-
-    UT01 -.->|"can do everything a Member can"| UT02
-    UT01 --> UC05
-    UT01 --> UC06
-    UT02 --> UC04
-    UT03 --> UC04
-    UT02 --> UC01
-    UT02 --> UC02
-    UT02 --> UC07
-    UT03 --> UC07
-    UT02 --> UC03
-    UC01 --- UT05
-    UC02 --- UT04
-    UC06 --- UT04
-```
+![Whole-system use case diagram](images/uc-whole-system.png)
 
 **Whole-system diagram notes:**  
-The human actors are Admin, Member and Viewer; Admin can perform every Member use case in addition to UC-05 and UC-06. Processing a recording (UC-01) runs in the background after the upload and covers audio extraction, transcription, speaker labelling, masking and extraction. The external systems are secondary actors: Jira Cloud takes part in UC-02 and UC-06, and the cloud services take part in UC-01 only in cloud mode. Every planned user-facing feature (T-01 to T-11) is represented; T-12 and T-13 are not system features.
+Admin has every Member use case plus UC-05 and UC-06; Viewers use UC-04 and UC-07. Jira Cloud (UC-02, UC-06) and cloud STT/LLM (UC-01, cloud mode) are secondary actors. T-01–T-11 are all covered.
 
 #### 3.3.2 Functionality-Specific Use Case Diagram — Accounts and Access Control
 
-```mermaid
-flowchart LR
-    UT01["UT-01 Admin"]
-    UT02["UT-02 Member"]
-    UT03["UT-03 Viewer"]
+![Accounts and access control use case diagram](images/uc-accounts.png)
 
-    subgraph System["Accounts and access control / system boundary"]
-        UC04(["UC-04: Register and log in"])
-        UC05(["UC-05: Manage user roles"])
-    end
-
-    UT01 --> UC04
-    UT02 --> UC04
-    UT03 --> UC04
-    UT01 --> UC05
-```
-
-**Functionality covered:** T-01 / FR-01 to FR-06 / UC-04, UC-05  
-**Diagram notes:** Every human user registers and logs in the same way and starts as a Member; only the Admin changes roles. The role checks of FR-05, FR-06 and FR-44 apply to every other use case.
+**Diagram notes:** Users register as Members; only Admins change roles.
 
 #### 3.3.3 Functionality-Specific Use Case Diagram — Recording Processing
 
-```mermaid
-flowchart LR
-    UT02["UT-02 Member"]
-    UT05["UT-05 Cloud speech-to-text and LLM services"]
+![Recording processing use case diagram](images/uc-processing.png)
 
-    subgraph System["Recording processing / system boundary"]
-        UC01(["UC-01: Process a meeting recording"])
-    end
-
-    UT02 --> UC01
-    UC01 --- UT05
-```
-
-**Functionality covered:** T-02 to T-08 / FR-07 to FR-18, FR-20 to FR-24, FR-45, FR-46 / UC-01  
-**Diagram notes:** The Member uploads a recording and follows its job. The stages run in a fixed order: audio extraction, transcription, speaker labelling in local mode, masking and extraction. Masking always runs before any text reaches an LLM. The cloud services are used only in cloud mode.
+**Diagram notes:** Fixed-order pipeline; masking always precedes any LLM call.
 
 #### 3.3.4 Functionality-Specific Use Case Diagram — Review and Jira Export
 
-```mermaid
-flowchart LR
-    UT01["UT-01 Admin"]
-    UT02["UT-02 Member"]
-    UT04["UT-04 Jira Cloud"]
+![Review and Jira export use case diagram](images/uc-review-export.png)
 
-    subgraph System["Review and Jira export / system boundary"]
-        UC06(["UC-06: Configure the Jira connection"])
-        UC02(["UC-02: Review and export action items to Jira"])
-    end
-
-    UT01 --> UC06
-    UT02 --> UC02
-    UC06 --- UT04
-    UC02 --- UT04
-```
-
-**Functionality covered:** T-09, T-10 / FR-25 to FR-36 / UC-02, UC-06  
-**Diagram notes:** The Admin configures and tests the Jira connection once (UC-06); after that, Members review the extracted items and export the approved ones (UC-02).
+**Diagram notes:** The Admin sets up Jira once (UC-06); Members then review and export (UC-02).
 
 #### 3.3.5 Functionality-Specific Use Case Diagram — Meeting Dashboard and Playback
 
-```mermaid
-flowchart LR
-    UT02["UT-02 Member"]
-    UT03["UT-03 Viewer"]
+![Meeting dashboard and playback use case diagram](images/uc-dashboard.png)
 
-    subgraph System["Meeting dashboard and playback / system boundary"]
-        UC07(["UC-07: Browse meetings, play back and rename speakers"])
-    end
-
-    UT02 --> UC07
-    UT03 --> UC07
-```
-
-**Functionality covered:** T-11 / FR-19, FR-37 to FR-40 / UC-07  
-**Diagram notes:** Members and Viewers browse the meetings they can access and play recordings next to the transcript. Renaming speakers is available only to Members and Admins.
+**Diagram notes:** Only Members and Admins rename speakers.
 
 #### 3.3.6 Functionality-Specific Use Case Diagram — Meeting Sharing and Data Lifecycle
 
-```mermaid
-flowchart LR
-    UT01["UT-01 Admin"]
-    UT02["UT-02 Member (owner)"]
-    UT03["UT-03 Viewer"]
+![Meeting sharing and data lifecycle use case diagram](images/uc-sharing.png)
 
-    subgraph System["Meeting sharing and data lifecycle / system boundary"]
-        UC03(["UC-03: Share a meeting and delete its recording"])
-        UC07(["UC-07: Browse meetings, play back and rename speakers"])
-    end
-
-    UT02 --> UC03
-    UT01 --> UC03
-    UT03 --> UC07
-```
-
-**Functionality covered:** T-01, T-02, T-11 / FR-41 to FR-44 / UC-03  
-**Diagram notes:** The owner shares a meeting and deletes its recording or the whole meeting; an Admin can do the same. A user with whom a meeting is shared reads it through UC-07.
+**Diagram notes:** Shared users view meetings through UC-07.
 
 ### 3.4 Use Cases
 
@@ -572,19 +470,73 @@ Each planned feature (T-01–T-11) has at least one use case; T-12 and T-13 are 
 
 ## 4. User Interface Model
 
-| Screen ID | Screen name | User story ID(s) | Project Plan component(s) | Related requirement or use case ID(s) |
-|---|---|---|---|---|
-| UI-01 | Login & Registration | US-01 | T-01 | FR-01, FR-02, UC-04 |
-| UI-02 | Meeting Dashboard | US-11, US-12 | T-11 | FR-37, FR-41, UC-07 |
-| UI-03 | Upload Recording Modal | US-03 | T-02 | FR-07, FR-08, FR-09, UC-01 |
-| UI-04 | Meeting Transcript & Playback | US-05, US-11 | T-11 | FR-19, FR-38, FR-39, FR-40, UC-07 |
-| UI-05 | Action Items & Decisions Review | US-08, US-10 | T-09, T-10 | FR-25 to FR-28, FR-31 to FR-34, UC-02 |
-| UI-06 | Share Meeting Modal | US-12 | T-01, T-11 | FR-41, UC-03 |
-| UI-07 | Jira Configuration (Admin) | US-09 | T-10 | FR-04, FR-29, FR-30, UC-06 |
-| UI-08 | User Role Management (Admin) | US-02 | T-01 | FR-03, UC-05 |
+Nine static mock-ups (WBS-11.1, sample data) cover the main workflows: `UI-01` → `UI-02` → `UI-03`/`UI-04`/`UI-05`; `UI-06` is a meeting tab, `UI-09` opens over `UI-05`, `UI-07`/`UI-08` open from the Admin menu. Screens share a top bar and hide role-restricted controls (also enforced by the API, FR-05, FR-06); red numbers match the notes below.
 
-### 4.1 UI-01 — Login & Registration
-*(To be completed with mockup and screen explanation)*
+| Screen ID | Screen name | User story ID(s) | Plan component(s) | Related FR / UC ID(s) |
+|---|---|---|---|---|
+| UI-01 | Log in / Register | US-01 | WBS-11.1, 1.2 (D-05, D-06) | FR-01, FR-02, FR-06, NFR-17; UC-04 |
+| UI-02 | Meeting list | US-04, US-11, US-12, US-16 | WBS-11.1, 3.3 (D-05, D-01) | FR-11, FR-14, FR-37, FR-44; UC-01, UC-07 |
+| UI-03 | Upload recording | US-03, US-20 | WBS-2.1, 11.1 (D-01, D-05) | FR-07–FR-09; UC-01 |
+| UI-04 | Job progress | US-04, US-16, US-17 | WBS-3.2, 3.3, 11.1 (D-01, D-05) | FR-10–FR-14, FR-45, FR-46; UC-01 |
+| UI-05 | Playback & transcript | US-05, US-06, US-11, US-18, US-19 | WBS-11.2, 6.2, 7.1 (D-02, D-05, D-06) | FR-16–FR-20, FR-38–FR-40; UC-07 |
+| UI-06 | Review and export | US-07, US-08, US-10, US-21, US-22 | WBS-9.1, 9.2, 10.2 (D-03–D-05) | FR-22–FR-28, FR-31–FR-36; UC-02 |
+| UI-07 | Jira connection (Admin) | US-09, US-15 | WBS-10.1, 1.3 (D-04, D-06) | FR-04, FR-29, FR-30; UC-06 |
+| UI-08 | Users and roles (Admin) | US-02 | WBS-1.2, 11.1 (D-05, D-06) | FR-03, FR-05, FR-06; UC-05 |
+| UI-09 | Share & delete dialog | US-12–US-14 | WBS-1.1, 2.1, 11.1 (D-01, D-05, D-06) | FR-41–FR-44, NFR-20; UC-03 |
+
+### 4.1 UI-01 — Log In / Register
+
+![UI-01 Log in / Register](images/ui-01-login.png)
+
+**Users:** Visitors. **1. Tabs:** Registration creates Members. **2. Credentials:** Login issues tokens. **3. Log in:** Opens UI-02. **4. Error:** Generic message. **5. Password rule:** ≥ 8 chars. *Log out* or 401 returns here.
+
+### 4.2 UI-02 — Meeting List
+
+![UI-02 Meeting list](images/ui-02-meetings.png)
+
+**Users:** Owned/shared meetings; Admins see all. **1. Upload:** Opens UI-03 (hidden for Viewers). **2. Filters:** All/Owned/Shared tabs and search. **3. Rows:** Title, dates, owner, items; opens UI-05 or UI-04. **4. Status:** Status, queue position or failed stage with *Re-submit*. **5. Auto-refresh:** Polls active jobs. Other URLs return 404.
+
+### 4.3 UI-03 — Upload Recording
+
+![UI-03 Upload recording](images/ui-03-upload.png)
+
+**Users:** Admins, Members. **1. Drop zone:** MP4/MKV/WAV, ≤ 1 GB, ≤ 90 min. **2. Validation:** Names the violated rule. **3. Title:** Required. **4. Date:** Optional. **5. Speakers:** Optional local hint. **6. Submit:** Uploads, then UI-04.
+
+### 4.4 UI-04 — Job Progress
+
+![UI-04 Job progress](images/ui-04-progress.png)
+
+**Users:** Users with access. **1. Stages:** Stepper with checkpoints. **2. Progress:** Percent and retries. **3. Note:** Safe to leave; restarts resume. **4. Queued:** Queue position. **5. Failed:** Stage, reason, *Re-submit*. Completion links to UI-05.
+
+### 4.5 UI-05 — Meeting Detail: Playback and Transcript
+
+![UI-05 Playback and transcript](images/ui-05-meeting.png)
+
+**Users:** Users with access. **1. Player:** Beside the transcript. **2. Speakers:** *Rename*; hidden for Viewers and cloud mode. **3. Transcript:** Click seeks ≤ 1 s. **4. Current line:** Highlighted. **5. Masked values:** Placeholders. Header opens UI-09 and UI-06; deleted media shows a notice.
+
+### 4.6 UI-06 — Review and Export
+
+![UI-06 Review and export](images/ui-06-review.png)
+
+**Users:** Admins, Members; Viewers read-only. **1. Action items:** Editable cards. **2. Approve/Reject:** Editing `approved` resets to `pending`; `exported` is read-only; edits are masked. **3. Assignee:** Jira user search or unassigned. **4. Parent:** Makes a sub-task. **5. Decisions:** Not exportable. **6. Export:** `approved` items only. **7. Result:** Keys and failed items with *Retry*.
+
+### 4.7 UI-07 — Jira Connection (Admin)
+
+![UI-07 Jira connection](images/ui-07-jira.png)
+
+**Users:** Admins only. **1. Site/e-mail:** Jira account. **2. API token:** Encrypted, never shown. **3. Project/type:** From Jira; *Task* default. **4. Test:** Checks the connection. **5. Save.** **6. Result:** Failure reason or success time.
+
+### 4.8 UI-08 — Users and Roles (Admin)
+
+![UI-08 Users and roles](images/ui-08-users.png)
+
+**Users:** Admins only. **1. Role:** Selector. **2. Change:** Row *Save*. **3. Summary:** Permissions. **4. Confirmation:** Applies on next request.
+
+### 4.9 UI-09 — Share and Delete Dialog
+
+![UI-09 Share and delete dialog](images/ui-09-share.png)
+
+**Users:** Owner and Admins. **1. Share:** User search. **2. Access list:** *Stop sharing* revokes at once. **3. Delete recording:** Media only. **4. Delete meeting:** All data; Jira unchanged. Deletes need confirmation and are refused for non-owners.
 
 ---
 
@@ -629,11 +581,20 @@ Crow's foot notation; PostgreSQL target, refining WBS-1.1 (physical details belo
 
 ### 5.2 Important Data Considerations
 
-| Interface or data exchange | Format or mechanism | Reason for choice | Validation or compatibility constraints |
+| Interface | Format / mechanism | Reason | Validation / constraints |
 |---|---|---|---|
-| Client — Backend REST API | JSON over HTTPS | Standard lightweight payload format for web clients | Schema validated via Pydantic; Bearer JWT required |
-| Backend — Atlassian Jira Cloud | JSON (Jira REST API v3) | Official Jira Cloud integration protocol | Encrypted API token; strict issue/sub-task payload validation |
-| Backend — Cloud STT / LLM APIs | Multipart/form-data & JSON | OpenAI-compatible inference endpoints (cloud mode only) | Only masked transcript text sent to LLM (FR-21) |
+| Browser ↔ API | HTTPS JSON; Bearer JWT | One OpenAPI for all clients | Pydantic 422; UTC ISO 8601; 401/403/404 (FR-06, FR-44). |
+| Upload | Streamed `multipart/form-data` | ≤ 1 GB without base64 | FFmpeg probe, size, duration, title (FR-08, FR-09). |
+| Job polling | Periodic JSON polling | No sockets on free tier | Status enum; client timeout. |
+| Playback | HTTP `206 Partial Content` | Fast seek (FR-39) | Access check (NFR-18); 404 after deletion. |
+| API → worker | Celery/Redis JSON, `job_id` only | Free Redis is not persistent | No text or secrets; queue rebuilt from `JOB` (FR-46). |
+| Pipeline audio | 16 kHz mono WAV, chunked in cloud | STT/diarization input | Offsets shifted; checkpointed (FR-45). |
+| Segments/turns | JSON `{start_ms, end_ms, text, speaker}` | One schema, no document DB | Unmasked text only in worker memory (FR-20). |
+| LLM extraction | OpenAI Chat Completions + Instructor | Same API in both modes | Masked input (NFR-04); schema check (FR-24); re-masked output (FR-21); NFR-19. |
+| Cloud STT | OpenAI multipart transcription | Free hosted Whisper | Demos only (A-04); no speakers (FR-18). |
+| Jira Cloud | REST v3 JSON, Basic auth | Official API | Priority, account ID, parent (FR-32, FR-33); `export_ref` idempotency (FR-35); backoff (FR-36). |
+
+**Effect on components:** Pydantic validates every boundary; job state in PostgreSQL survives Redis restarts (FR-45, FR-46); no unmasked text is stored or sent (FR-20, NFR-04).
 
 ### 5.3 Data Flow Diagrams
 
