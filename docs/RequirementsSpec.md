@@ -682,7 +682,25 @@ The user has read the transcript and, if the recording exists, listened to the s
 ## 5. Flow Diagrams
 
 ### 5.1 General Data Model
-*(To be completed with ERD diagram and entity descriptions)*
+
+![ER diagram of Epilogos database](images/er-diagram.png)
+
+Crow's foot notation; PostgreSQL target, refining WBS-1.1 (physical details belong to the Design Spec).
+
+| Entity | Purpose | Significant attributes and keys |
+|---|---|---|
+| ROLE | Access roles. | `role_id` PK; `name` UK (`Admin`, `Member`, `Viewer`). |
+| USER | User account. | `user_id` PK; `email` UK; `password_hash` (NFR-01); `role_id` FK. |
+| MEETING | Uploaded meeting. | `meeting_id` PK; `owner_id` FK; `title`; `uploaded_at` (FR-37); `meeting_date`; `speaker_count_hint`; `inference_mode` (FR-09). |
+| MEETING_SHARE | Sharing join (FR-41). | Composite PK/FK (`meeting_id`, `user_id`). |
+| MEDIA_FILE | Media & audio. | `media_id` PK; `meeting_id` FK; `kind` (`original`/`extracted_audio`); `storage_path`; `format`; `size_bytes`; `duration_s`. |
+| JOB | Processing job. | `job_id` PK; `meeting_id` FK/UK; `status`; `failed_stage` (FR-13); `stage_attempts`; `queue_seq`; `error_message`; `pipeline_config` (JSONB). |
+| CHECKPOINT | Stage output (FR-45). | `checkpoint_id` PK; `job_id` FK; `stage` (UK w/ `job_id`); `output_ref`; `output` (JSONB). |
+| SPEAKER | Local speaker. | `speaker_id` PK; `meeting_id` FK; `generated_label`; `display_name`. |
+| TRANSCRIPT_SEGMENT | Masked segment. | `segment_id` PK; `meeting_id` FK; `speaker_id` FK (null in cloud); `seq`; `start_ms`; `end_ms`; `masked_text`. |
+| ACTION_ITEM | Extracted task. | `item_id` PK; `meeting_id` FK; `title`; `description`; `priority`; `assignee_name`; `jira_account_id`; `parent_issue_key`; `state`; `export_ref` UK; `jira_issue_key` UK; `llm_metadata` (JSONB). |
+| DECISION | Extracted decision. | `decision_id` PK; `meeting_id` FK; `statement`; `rationale`; `llm_metadata` (JSONB). |
+| JIRA_CONNECTION | Jira config (FR-29). | `connection_id` PK; `site_url`; `account_email`; `api_token_encrypted` (FR-30); `project_key`; `issue_type`; `last_test_result`; `last_tested_at`. |
 
 ### 5.2 Important Data Considerations
 
