@@ -1,5 +1,5 @@
 # AI log — wbs-4.1-ffmpeg
-Member: Furkan Kural · WBS: 4.1 · PR: (linked after opening)
+Member: Furkan Kural · WBS: 4.1 · PR: https://github.com/ilkebaydar/epilogos/pull/9
 
 ## Prompts
 
