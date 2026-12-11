@@ -1,0 +1,32 @@
+﻿# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Media & Local Data
+media/
+uploads/
+tmp/
+*.mp4
+*.mkv
+*.wav
+
+# AI Raw Logs 
+.claude/logs/
+**/raw-prompts*
+
+# OS & IDEs
+.DS_Store
+.vscode/
+.idea/
