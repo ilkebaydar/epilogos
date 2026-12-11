@@ -19,6 +19,22 @@ seen failing without the feature files.
 **Kept / changed / rejected:** Kept. Step definitions (`scenarios(...)` with pytest-bdd) follow
 per module as the endpoints land; the feature files are the single source for them.
 
+### P2 — 2026-12-12 · Claude Code (Opus 5.5)
+**Prompt:**
+> Yük testine başla
+
+(Chosen from the agent's list of work that does not wait for WBS-1.1/1.2: a load test script for
+NFR-06, "API requests that do not start processing respond in under 500 ms for 95 % of requests".)
+
+**Result:** Test first: `tests/unit/test_load_test.py` (14 tests against in-process ASGI apps, no
+network) was committed and seen failing. Then `scripts/load_test.py`: sends GET requests to each
+given path with bounded concurrency using `httpx` (already a project dependency, so no change to
+`pyproject.toml`), prints p50, p95 and maximum per path and overall, and exits 0 only when p95 is
+strictly under 500 ms with no failed request. A trial run against the local compose stack
+(`/health`, 200 requests, concurrency 10) gave p95 23.2 ms, PASS.
+**Kept / changed / rejected:** Kept. The trial run is not a Test Report result: the real NFR-06
+measurement runs once the main API endpoints are merged.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
