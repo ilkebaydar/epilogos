@@ -3,7 +3,8 @@
 `tasks.py::process_job` and `queueing.py` apply these rules to the `jobs` and `checkpoints`
 tables. Keeping them pure makes FR-13, FR-45 and FR-46 testable without a worker or a database.
 
-- Stage order: preprocessing → transcribing → diarizing (local mode only) → masking → extracting.
+- Stage order: preprocessing → transcribing → diarizing (local and stub; skipped in cloud) →
+  masking → extracting.
 - Attempts: `stage_attempts[stage]` counts attempts made, starting at 1; at most 4 per stage
   (first try + 3 retries). A failed or interrupted 4th attempt fails the job.
 - Resume (FR-45): only checkpoints without unmasked text are resume points: `preprocessing`
@@ -18,7 +19,7 @@ from typing import Literal
 
 STAGES: tuple[str, ...] = ("preprocessing", "transcribing", "diarizing", "masking", "extracting")
 RUNNING_STATUSES = STAGES  # a job is running while its status is one of the stages
-LOCAL_ONLY_STAGES = frozenset({"diarizing"})
+CLOUD_SKIPPED_STAGES = frozenset({"diarizing"})  # cloud STT has no speaker labels
 RESUME_POINTS: tuple[str, ...] = ("preprocessing", "masking", "extracting")
 MODES = ("cloud", "local", "stub")
 MAX_ATTEMPTS = 4
@@ -34,10 +35,10 @@ class JobRef:
 
 
 def stages_for_mode(mode: str) -> list[str]:
-    """The stages a job runs in this inference mode. Diarizing runs in `local` mode only."""
+    """The stages a job runs in this inference mode. Cloud mode skips diarizing."""
     if mode not in MODES:
         raise ValueError(f"unknown inference mode: {mode!r}")
-    return [s for s in STAGES if mode == "local" or s not in LOCAL_ONLY_STAGES]
+    return [s for s in STAGES if mode != "cloud" or s not in CLOUD_SKIPPED_STAGES]
 
 
 def start_attempt(stage_attempts: Mapping[str, int], stage: str) -> dict[str, int]:
