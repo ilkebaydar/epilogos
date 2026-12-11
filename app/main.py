@@ -1,8 +1,48 @@
+"""App factory: registers every router from AGENTS.md §2, static files and the health check."""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
-app = FastAPI(title="Epilogos API", version="0.1.0")
+from app.api import auth, items, jira, jobs, meetings, pages, shares, transcript, users
+from app.db.session import dispose_engine
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+# Mounted under /api. Each module only fills its own `router`.
+API_ROUTER_MODULES = {
+    "auth": auth,
+    "users": users,
+    "shares": shares,
+    "meetings": meetings,
+    "jobs": jobs,
+    "transcript": transcript,
+    "items": items,
+    "jira": jira,
+}
 
 
-@app.get("/health", tags=["system"])
-async def health_check() -> dict[str, str]:
-    return {"status": "ok"}
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    yield
+    await dispose_engine()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="Epilogos API", version="0.1.0", lifespan=lifespan)
+
+    @app.get("/health", tags=["system"])
+    async def health_check() -> dict[str, str]:
+        return {"status": "ok"}
+
+    for module in API_ROUTER_MODULES.values():
+        app.include_router(module.router, prefix="/api")
+    app.include_router(pages.router)
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    return app
+
+
+app = create_app()

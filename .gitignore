@@ -1,4 +1,4 @@
-﻿# Python
+# Python
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -24,6 +24,7 @@ tmp/
 
 # AI Raw Logs 
 .claude/logs/
+.claude/settings.local.json
 **/raw-prompts*
 
 # OS & IDEs
