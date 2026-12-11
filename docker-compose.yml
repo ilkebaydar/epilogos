@@ -1,3 +1,22 @@
+x-app: &app
+  build: .
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    INFERENCE_MODE: ${INFERENCE_MODE:-stub}
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-user}:${POSTGRES_PASSWORD:-password}@postgres:5432/${POSTGRES_DB:-epilogos_db}
+    REDIS_URL: redis://redis:6379/0
+    MEDIA_DIR: /data/media
+  volumes:
+    - .:/app
+    - media:/data/media
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -9,24 +28,62 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    configs:
+      # Creates the test database next to the main one (first start of an empty volume only).
+      - source: create-test-db
+        target: /docker-entrypoint-initdb.d/10-create-test-db.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   redis:
     image: redis:7-alpine
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   api:
-    build: .
-    env_file:
-      - path: .env
-        required: false
+    <<: *app
+    # Migrations run once alembic.ini exists (WBS-1.1); until then the API starts without them.
+    command: >
+      sh -c "if [ -f alembic.ini ]; then alembic upgrade head; fi &&
+             exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     ports:
       - "8000:8000"
-    volumes:
-      - .:/app
-    depends_on:
-      - postgres
-      - redis
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  worker:
+    <<: *app
+    command: >
+      celery -A app.workers.celery_app worker -Q heavy -c 1
+      --prefetch-multiplier=1 -n worker@%h --loglevel=info
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.workers.celery_app inspect ping -d worker@$$HOSTNAME"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
 
 volumes:
   postgres_data:
+  media:
+
+configs:
+  create-test-db:
+    content: |
+      CREATE DATABASE epilogos_test;
