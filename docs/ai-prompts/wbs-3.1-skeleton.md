@@ -72,5 +72,5 @@ the drivers. `safeNextPath` checked by hand with node against `//`, `/\`, `http:
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-11 | Muhammed Yunus Doğru | 3.1 | Claude Code / claude-opus-5-5 | … | … | … | … | `npx ccusage@latest session` | #… |
-| 2026-12-11 | Muhammed Yunus Doğru | 3.1 | Antigravity CLI / Gemini (default model) | 25455 | 34890 (thinking_tokens 30699; total_tokens 60345) | 30996 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P3) | #… |
+| 2026-12-11 | Muhammed Yunus Doğru | 3.1 | Claude Code / claude-opus-5-5 | see wbs-11.1-ui-pages.md | see wbs-11.1-ui-pages.md | see wbs-11.1-ui-pages.md | see wbs-11.1-ui-pages.md | Same session as WBS-11.1 (`35f57e4d`); the session total is written once, in `wbs-11.1-ui-pages.md` | #5 |
+| 2026-12-11 | Muhammed Yunus Doğru | 3.1 | Antigravity CLI / Gemini (default model) | 25455 | 34890 (thinking_tokens 30699; total_tokens 60345) | 30996 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P3) | #5 |

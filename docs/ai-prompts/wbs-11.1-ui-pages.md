@@ -77,9 +77,28 @@ cautious choice, because the contract does not say this; the API still decides. 
 is locked while the confirmation is open, instead of moving the step into a modal. Re-checked with
 the headless-Edge click-through (38 checks, including new ones for #6, #7 and #12).
 
+### P3 — 2026-12-11 · Claude Code (claude-opus-5-5)
+**Prompt:**
+> Rebase and push approved. Before the PR: I downloaded an updated CONTRACTS.md — copy it to docs/CONTRACTS.md as a separate commit docs(WBS-11.1): resolve mock-up gaps in CONTRACTS, and use the new fields (counts, created_at, share role, checkpoints, attempt N of 4) in the pages instead of listing them as gaps. Then open the PR.
+
+> Also copy the new AGENTS.md (in Downloads) to the repo in the same docs(WBS-11.1) commit as CONTRACTS.md — the schedule table is replaced by a short "Dates" section.
+
+**Result:** `docs/CONTRACTS.md` and `AGENTS.md` replaced by the team's updated versions in one
+`docs(WBS-11.1)` commit. The contract now has `MeetingOut.action_item_count` / `decision_count`,
+`UserOut.created_at`, `ShareOut.role`, `JobStatusOut.checkpoints` and "at most 4 attempts per
+stage". Pages, test-first again (3 template tests red, then green): Items column in UI-02,
+Registered column in UI-08, the role of each person in the UI-09 share list, and in UI-04
+"checkpoint saved" / "no checkpoint" per finished stage, "attempt N of 4 (N-1 retries used, up to
+3 retries)" and "failed after N retries". The fake API got the new fields; the click-through now
+has 41 checks, all passing.
+**Kept / changed / rejected:** Kept. Not built, because the contract rules them out: user display
+names (the e-mail is shown) and user search in the share dialog (the exact e-mail is typed;
+unknown e-mail → 404, shown as "No registered user has this e-mail address."). The owner's role
+in the share list is shown only to the owner, because `MeetingOut` has no owner role.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-11 | Muhammed Yunus Doğru | 11.1 | Claude Code / claude-opus-5-5 | … | … | … | … | `npx ccusage@latest session` | #… |
-| 2026-12-11 | Muhammed Yunus Doğru | 11.1 | Antigravity CLI / Gemini (default model) | 44208 | 44675 (thinking_tokens 39652; total_tokens 88883) | 72343 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | #… |
+| 2026-12-11 | Muhammed Yunus Doğru | 3.1 + 11.1 | Claude Code / claude-opus-5-5 | 390 | 201435 | 34092515 / 455741 | $14.49 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-11 20:39 (UTC+3). One session for WBS-3.1 and WBS-11.1, counted once here | this PR, #5 |
+| 2026-12-11 | Muhammed Yunus Doğru | 11.1 | Antigravity CLI / Gemini (default model) | 44208 | 44675 (thinking_tokens 39652; total_tokens 88883) | 72343 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | this PR |
