@@ -17,7 +17,9 @@ row plus the values the queries will join in.
 - Times are sent in UTC. A naive datetime is rejected.
 - The status must be one of the contract's job statuses.
 - `checkpoints` are listed in pipeline order. An unknown stage is rejected.
-- `queue_position` is None unless the job is queued.
+- `queue_position` is None unless the job is queued. Changed later (CONTRACTS now says it is
+  1-based and counts only waiting jobs): the value from `queue_position(db, job)` is passed through,
+  so an interrupted job that waits after a restart keeps its position, and values below 1 are rejected.
 - `has_recording` means the `original` media file is still stored.
 - The counts cannot be negative.
 

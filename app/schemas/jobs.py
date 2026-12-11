@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Protocol, Self
 
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, PositiveInt, field_validator
 
 # The stages in the order the chain runs them; diarizing runs in local mode only (CONTRACTS §2.7).
 PIPELINE_STAGES = ("preprocessing", "transcribing", "diarizing", "masking", "extracting")
@@ -41,7 +41,7 @@ class JobStatusOut(BaseModel):
     status: str
     failed_stage: str | None
     stage_attempts: dict[str, int]
-    queue_position: int | None
+    queue_position: PositiveInt | None  # 1-based, from queue_position(db, job) (CONTRACTS §2.7)
     error_message: str | None
     updated_at: datetime
     checkpoints: list[str]  # stages whose checkpoint is saved, in pipeline order
@@ -63,13 +63,6 @@ class JobStatusOut(BaseModel):
         if unknown:
             raise ValueError(f"unknown stage in checkpoints: {', '.join(unknown)}")
         return [s for s in PIPELINE_STAGES if s in stages]
-
-    @model_validator(mode="after")
-    def _position_only_when_queued(self) -> Self:
-        # queue_position(db, job) is None for jobs that are not queued (CONTRACTS §2.7).
-        if self.status != "queued":
-            self.queue_position = None
-        return self
 
     @classmethod
     def from_job(
