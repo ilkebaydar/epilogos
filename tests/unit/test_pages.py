@@ -103,6 +103,11 @@ def parse(path: str) -> _Elements:
     return p
 
 
+def columns(p: _Elements) -> list[str]:
+    """The data-col names of the table header cells, in order."""
+    return [a["data-col"] or "" for tag, a in p.all if tag == "th" and "data-col" in a]
+
+
 def test_login_page_ui01() -> None:
     p = parse("/login")
     assert "/static/js/login.js" in p.scripts
@@ -125,6 +130,8 @@ def test_meeting_list_ui02() -> None:
     assert "auto-refresh" in p.by_id
     upload = p.by_id["upload-button"]  # hidden for Viewers (FR-07)
     assert upload["data-hide-for"] == "Viewer" and "hidden" in upload
+    # CONTRACTS §2.8 MeetingOut.action_item_count / decision_count fill the Items column.
+    assert columns(p) == ["title", "meeting-date", "uploaded", "owner", "items", "status"]
 
 
 def test_upload_page_ui03_limits_come_from_settings() -> None:
@@ -172,6 +179,12 @@ def test_progress_page_ui04() -> None:
         assert el in p.by_id
     assert p.by_id["resubmit"]["data-hide-for"] == "Viewer"  # FR-14: Admin or Member
     assert "/static/js/progress.js" in p.scripts
+    # CONTRACTS §2.7: at most 4 attempts per stage; JobStatusOut.checkpoints per stage (FR-45).
+    assert p.by_id["attempt-info"]["data-max-attempts"] == "4"
+    with_checkpoint = [a["data-checkpoint"] for _, a in p.all if "data-checkpoint" in a]
+    assert with_checkpoint == [
+        "preprocessing", "transcribing", "diarizing", "masking", "extracting",
+    ]
 
 
 def test_users_page_ui08() -> None:
@@ -179,6 +192,7 @@ def test_users_page_ui08() -> None:
     assert "users-rows" in p.by_id
     assert "role-confirm" in p.by_id and "hidden" in p.by_id["role-confirm"]
     assert "/static/js/admin_users.js" in p.scripts
+    assert columns(p) == ["user", "role", "registered", "change"]  # UserOut.created_at
 
 
 def test_share_dialog_ui09_on_meeting_page() -> None:
