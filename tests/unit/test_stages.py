@@ -22,15 +22,16 @@ from app.workers.stages import (
 # --- stage order (§2.7) ---
 
 
-def test_local_mode_runs_every_stage_in_order() -> None:
-    assert stages_for_mode("local") == [
+@pytest.mark.parametrize("mode", ["local", "stub"])
+def test_local_and_stub_modes_run_every_stage_in_order(mode: str) -> None:
+    # Stub mode runs diarizing too, so CI covers transcribe -> diarize -> align (PR #13).
+    assert stages_for_mode(mode) == [
         "preprocessing", "transcribing", "diarizing", "masking", "extracting",
     ]
 
 
-@pytest.mark.parametrize("mode", ["cloud", "stub"])
-def test_diarizing_runs_in_local_mode_only(mode: str) -> None:
-    assert stages_for_mode(mode) == ["preprocessing", "transcribing", "masking", "extracting"]
+def test_cloud_mode_skips_diarizing() -> None:
+    assert stages_for_mode("cloud") == ["preprocessing", "transcribing", "masking", "extracting"]
 
 
 def test_unknown_mode_is_an_error() -> None:
