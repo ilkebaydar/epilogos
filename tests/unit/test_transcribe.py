@@ -1,0 +1,408 @@
+"""WBS-5.1: transcription in stub, cloud and local mode (FR-16, FR-18; AC-11, AC-43).
+
+No network: cloud mode is tested against ``respx`` mocks of the OpenAI-compatible
+``/audio/transcriptions`` endpoint; local mode against a fake ``faster_whisper`` module.
+"""
+
+import sys
+import types
+from pathlib import Path
+from typing import Any, ClassVar
+
+import httpx
+import pytest
+import respx
+
+from app.core.config import Settings
+from app.pipeline import transcribe as tr
+from app.pipeline.transcribe import transcribe
+from app.pipeline.types import AudioChunk, RawSegment
+
+API_BASE = "https://stt.test/openai/v1"
+API_KEY = "test-key-not-real"
+URL = f"{API_BASE}/audio/transcriptions"
+
+
+def _use_settings(monkeypatch: pytest.MonkeyPatch, **overrides: Any) -> Settings:
+    settings = Settings(_env_file=None, **overrides)
+    monkeypatch.setattr(tr, "get_settings", lambda: settings)
+    return settings
+
+
+def _assert_ordered_segments(segments: list[RawSegment]) -> None:
+    # AC-11: a list of segments in time order, each with a start time, an end time and text.
+    assert segments
+    starts = [s.start_ms for s in segments]
+    assert starts == sorted(starts)
+    for s in segments:
+        assert 0 <= s.start_ms <= s.end_ms
+        assert s.text.strip() == s.text and s.text
+
+
+@pytest.fixture
+def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Record backoff sleeps instead of waiting."""
+    recorded: list[float] = []
+    monkeypatch.setattr(tr, "_sleep", recorded.append)
+    return recorded
+
+
+# --------------------------------------------------------------------------- stub
+
+
+@pytest.fixture
+def stub(monkeypatch: pytest.MonkeyPatch) -> None:
+    _use_settings(monkeypatch, inference_mode="stub")
+
+
+@pytest.mark.usefixtures("stub")
+def test_stub_returns_ordered_segments_without_speakers() -> None:
+    segments = transcribe([AudioChunk(path=Path("missing.wav"), offset_ms=0)])
+    _assert_ordered_segments(segments)
+    assert all(s.speaker is None for s in segments)
+
+
+@pytest.mark.usefixtures("stub")
+def test_stub_is_deterministic() -> None:
+    chunks = [AudioChunk(path=Path("a.wav"), offset_ms=0)]
+    assert transcribe(chunks) == transcribe(chunks)
+
+
+@pytest.mark.usefixtures("stub")
+def test_stub_applies_chunk_offsets() -> None:
+    first = transcribe([AudioChunk(path=Path("a.wav"), offset_ms=0)])
+    shifted = transcribe([AudioChunk(path=Path("b.wav"), offset_ms=600_000)])
+    assert [s.start_ms - 600_000 for s in shifted] == [s.start_ms for s in first]
+    assert [s.end_ms - 600_000 for s in shifted] == [s.end_ms for s in first]
+
+
+@pytest.mark.usefixtures("stub")
+def test_stub_multiple_chunks_stay_in_time_order() -> None:
+    chunks = [AudioChunk(path=Path(f"c{i}.wav"), offset_ms=i * 600_000) for i in range(3)]
+    segments = transcribe(chunks)
+    _assert_ordered_segments(segments)
+    assert len(segments) == 3 * len(transcribe(chunks[:1]))
+
+
+@pytest.mark.usefixtures("stub")
+def test_stub_contains_seeded_fake_secrets_for_masking_demo() -> None:
+    # Downstream stages (masking, CI end-to-end runs) rely on stub text containing fake PII.
+    text = " ".join(s.text for s in transcribe([AudioChunk(path=Path("a.wav"), offset_ms=0)]))
+    assert "@example.com" in text
+
+
+@pytest.mark.usefixtures("stub")
+def test_no_chunks_gives_no_segments() -> None:
+    assert transcribe([]) == []
+
+
+# --------------------------------------------------------------------------- cloud
+
+
+@pytest.fixture
+def cloud(monkeypatch: pytest.MonkeyPatch) -> Settings:
+    return _use_settings(
+        monkeypatch,
+        inference_mode="cloud",
+        inference_api_base=API_BASE + "/",  # trailing slash must not matter
+        inference_api_key=API_KEY,
+        stt_model="whisper-large-v3",
+    )
+
+
+@pytest.fixture
+def chunks(tmp_path: Path) -> list[AudioChunk]:
+    paths = []
+    for i in range(2):
+        p = tmp_path / f"chunk_{i:03d}.wav"
+        p.write_bytes(b"RIFF-fake-audio-" + bytes([i]))
+        paths.append(p)
+    return [AudioChunk(path=paths[0], offset_ms=0), AudioChunk(path=paths[1], offset_ms=600_000)]
+
+
+def _verbose(*segments: tuple[float, float, str]) -> dict[str, Any]:
+    return {
+        "task": "transcribe",
+        "language": "english",
+        "duration": 10.0,
+        "text": " ".join(t for _, _, t in segments),
+        "segments": [
+            {"id": i, "seek": 0, "start": s, "end": e, "text": t}
+            for i, (s, e, t) in enumerate(segments)
+        ],
+    }
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_request_shape(chunks: list[AudioChunk]) -> None:
+    route = respx.post(URL).mock(return_value=httpx.Response(200, json=_verbose((0, 1, "Hi"))))
+
+    transcribe(chunks[:1])
+
+    assert route.call_count == 1
+    request = route.calls.last.request
+    assert request.headers["Authorization"] == f"Bearer {API_KEY}"
+    body = request.content
+    assert b"whisper-large-v3" in body
+    assert b"verbose_json" in body
+    assert b'name="timestamp_granularities[]"' in body and b"segment" in body
+    assert b'name="language"\r\n\r\nen\r\n' in body  # A-01: meetings are mainly English
+    assert b"RIFF-fake-audio-\x00" in body  # the chunk file itself is uploaded
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_converts_seconds_and_applies_offsets(chunks: list[AudioChunk]) -> None:
+    respx.post(URL).mock(
+        side_effect=[
+            httpx.Response(200, json=_verbose((0.0, 2.5, " Good morning."), (2.5, 4.25, "Hi."))),
+            httpx.Response(200, json=_verbose((1.0, 3.0, " Next item."))),
+        ]
+    )
+
+    segments = transcribe(chunks)
+
+    assert segments == [
+        RawSegment(start_ms=0, end_ms=2500, text="Good morning."),
+        RawSegment(start_ms=2500, end_ms=4250, text="Hi."),
+        RawSegment(start_ms=601_000, end_ms=603_000, text="Next item."),
+    ]
+    _assert_ordered_segments(segments)
+    assert all(s.speaker is None for s in segments)  # FR-18: no speaker labels in cloud mode
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_drops_empty_segments_and_handles_missing_list(chunks: list[AudioChunk]) -> None:
+    respx.post(URL).mock(
+        side_effect=[
+            httpx.Response(200, json=_verbose((0, 1, "  "), (1, 2, "Kept."))),
+            httpx.Response(200, json={"text": "", "segments": None}),
+        ]
+    )
+    assert transcribe(chunks) == [RawSegment(start_ms=1000, end_ms=2000, text="Kept.")]
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_rejects_a_response_that_is_not_an_object(chunks: list[AudioChunk]) -> None:
+    respx.post(URL).mock(return_value=httpx.Response(200, json=["not", "an", "object"]))
+    with pytest.raises(RuntimeError, match="unexpected"):
+        transcribe(chunks[:1])
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+@pytest.mark.parametrize("bad", [{"end": 1.0}, {"start": None, "end": 1.0}, {"start": 0.0}])
+def test_cloud_segment_without_timestamps_is_a_clear_error(
+    chunks: list[AudioChunk], bad: dict[str, Any]
+) -> None:
+    respx.post(URL).mock(
+        return_value=httpx.Response(200, json={"segments": [{"text": "Hi.", **bad}]})
+    )
+    with pytest.raises(RuntimeError, match="timestamp"):
+        transcribe(chunks[:1])
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_long_retry_after_means_quota_exceeded(
+    chunks: list[AudioChunk], sleeps: list[float]
+) -> None:
+    # A daily quota answers 429 with a Retry-After of minutes or hours: retrying is pointless.
+    route = respx.post(URL).mock(return_value=httpx.Response(429, headers={"Retry-After": "3600"}))
+
+    with pytest.raises(RuntimeError, match="quota"):
+        transcribe(chunks[:1])
+
+    assert route.call_count == 1
+    assert sleeps == []
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_retries_429_with_backoff(chunks: list[AudioChunk], sleeps: list[float]) -> None:
+    route = respx.post(URL).mock(
+        side_effect=[
+            httpx.Response(429, json={"error": {"message": "rate limited"}}),
+            httpx.Response(429, json={"error": {"message": "rate limited"}}),
+            httpx.Response(200, json=_verbose((0, 1, "Done."))),
+        ]
+    )
+
+    assert transcribe(chunks[:1]) == [RawSegment(start_ms=0, end_ms=1000, text="Done.")]
+    assert route.call_count == 3
+    assert len(sleeps) == 2
+    assert 0 < sleeps[0] < sleeps[1]  # exponential backoff
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_honours_retry_after(chunks: list[AudioChunk], sleeps: list[float]) -> None:
+    respx.post(URL).mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "7"}),
+            httpx.Response(200, json=_verbose((0, 1, "Ok."))),
+        ]
+    )
+    transcribe(chunks[:1])
+    assert sleeps == [7.0]
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_gives_up_after_max_attempts(chunks: list[AudioChunk], sleeps: list[float]) -> None:
+    route = respx.post(URL).mock(return_value=httpx.Response(429))
+
+    with pytest.raises(RuntimeError, match="429"):
+        transcribe(chunks[:1])
+
+    assert route.call_count == tr.MAX_ATTEMPTS
+    assert len(sleeps) == tr.MAX_ATTEMPTS - 1
+    assert max(sleeps) <= tr.MAX_BACKOFF_S
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_retries_server_and_connection_errors(
+    chunks: list[AudioChunk], sleeps: list[float]
+) -> None:
+    route = respx.post(URL).mock(
+        side_effect=[
+            httpx.Response(503),
+            httpx.ConnectError("connection reset"),
+            httpx.Response(200, json=_verbose((0, 1, "Back."))),
+        ]
+    )
+    assert transcribe(chunks[:1])[0].text == "Back."
+    assert route.call_count == 3
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_client_error_fails_fast_without_leaking_key(
+    chunks: list[AudioChunk], sleeps: list[float]
+) -> None:
+    route = respx.post(URL).mock(
+        return_value=httpx.Response(401, json={"error": {"message": "Invalid API Key"}})
+    )
+
+    with pytest.raises(RuntimeError, match="401") as exc_info:
+        transcribe(chunks[:1])
+
+    assert route.call_count == 1
+    assert sleeps == []
+    assert API_KEY not in str(exc_info.value)
+
+
+@pytest.mark.parametrize("missing", ["inference_api_base", "inference_api_key", "stt_model"])
+@respx.mock
+def test_cloud_needs_configuration(
+    monkeypatch: pytest.MonkeyPatch, chunks: list[AudioChunk], missing: str
+) -> None:
+    values = {
+        "inference_api_base": API_BASE,
+        "inference_api_key": API_KEY,
+        "stt_model": "whisper-large-v3",
+        missing: "",
+    }
+    _use_settings(monkeypatch, inference_mode="cloud", **values)
+
+    with pytest.raises(RuntimeError, match=missing.upper()):
+        transcribe(chunks)
+    assert not respx.calls  # nothing was sent
+
+
+# --------------------------------------------------------------------------- local
+
+
+class _FakeSegment:
+    def __init__(self, start: float, end: float, text: str) -> None:
+        self.start, self.end, self.text = start, end, text
+
+
+class _FakeWhisperModel:
+    instances: ClassVar[list["_FakeWhisperModel"]] = []
+
+    def __init__(self, size: str, **kwargs: Any) -> None:
+        self.size, self.kwargs = size, kwargs
+        self.calls: list[str] = []
+        self.options: list[dict[str, Any]] = []
+        _FakeWhisperModel.instances.append(self)
+
+    def transcribe(self, audio: str, **kwargs: Any) -> tuple[Any, Any]:
+        self.calls.append(audio)
+        self.options.append(kwargs)
+        segments = (_FakeSegment(*s) for s in [(0.0, 1.5, " Hello "), (1.5, 3.0, "World")])
+        return segments, types.SimpleNamespace(language="en")  # faster-whisper yields lazily
+
+
+@pytest.fixture
+def fake_faster_whisper(monkeypatch: pytest.MonkeyPatch) -> type[_FakeWhisperModel]:
+    module = types.ModuleType("faster_whisper")
+    module.WhisperModel = _FakeWhisperModel  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "faster_whisper", module)
+    _FakeWhisperModel.instances = []
+    tr._local_model.cache_clear()
+    yield _FakeWhisperModel
+    tr._local_model.cache_clear()
+
+
+def test_local_uses_faster_whisper_on_cpu_int8(
+    monkeypatch: pytest.MonkeyPatch, fake_faster_whisper: type[_FakeWhisperModel]
+) -> None:
+    _use_settings(monkeypatch, inference_mode="local", local_whisper_model="base")
+    chunks = [
+        AudioChunk(path=Path("audio.wav"), offset_ms=0),
+        AudioChunk(path=Path("chunk_001.wav"), offset_ms=10_000),
+    ]
+
+    segments = transcribe(chunks)
+
+    assert len(fake_faster_whisper.instances) == 1  # model loaded once, reused per chunk
+    model = fake_faster_whisper.instances[0]
+    assert model.size == "base"
+    assert model.kwargs["device"] == "cpu"
+    assert model.kwargs["compute_type"] == "int8"
+    assert model.calls == [str(Path("audio.wav")), str(Path("chunk_001.wav"))]
+    assert segments == [
+        RawSegment(start_ms=0, end_ms=1500, text="Hello"),
+        RawSegment(start_ms=1500, end_ms=3000, text="World"),
+        RawSegment(start_ms=10_000, end_ms=11_500, text="Hello"),
+        RawSegment(start_ms=11_500, end_ms=13_000, text="World"),
+    ]
+
+
+def test_local_transcribes_in_english(
+    monkeypatch: pytest.MonkeyPatch, fake_faster_whisper: type[_FakeWhisperModel]
+) -> None:
+    _use_settings(monkeypatch, inference_mode="local")
+    transcribe([AudioChunk(path=Path("audio.wav"), offset_ms=0)])
+    assert fake_faster_whisper.instances[0].options[0]["language"] == "en"
+
+
+def test_local_model_not_downloaded_gives_a_clear_error(
+    monkeypatch: pytest.MonkeyPatch, fake_faster_whisper: type[_FakeWhisperModel]
+) -> None:
+    # With HF_HUB_OFFLINE=1 and an empty cache, huggingface_hub raises a FileNotFoundError.
+    missing = FileNotFoundError("cannot find the requested files in the local cache")
+
+    def not_cached(*args: Any, **kwargs: Any) -> None:
+        raise missing
+
+    monkeypatch.setattr(fake_faster_whisper, "__init__", not_cached)
+    _use_settings(monkeypatch, inference_mode="local", local_whisper_model="small")
+
+    with pytest.raises(RuntimeError, match="download") as exc_info:
+        transcribe([AudioChunk(path=Path("audio.wav"), offset_ms=0)])
+    assert exc_info.value.__cause__ is missing  # the real error is kept
+
+
+def test_local_without_faster_whisper_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    _use_settings(monkeypatch, inference_mode="local")
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)  # makes the import fail
+    tr._local_model.cache_clear()
+
+    with pytest.raises(RuntimeError, match=r"\[local\]"):
+        transcribe([AudioChunk(path=Path("audio.wav"), offset_ms=0)])
