@@ -1,5 +1,5 @@
 # AI log — wbs-6.2-align
-Member: Furkan Kural · WBS: 6.2 · PR: (linked after opening)
+Member: Furkan Kural · WBS: 6.2 · PR: https://github.com/ilkebaydar/epilogos/pull/12
 
 ## Prompts
 
