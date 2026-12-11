@@ -1,7 +1,48 @@
 {% extends "base.html" %}
-{# UI-02 meeting list. Owner: Yunus (WBS-11.1). #}
+{# UI-02 meeting list. Owner: Yunus (WBS-11.1). FR-11, FR-14, FR-37, FR-44. #}
+{% set th = "px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500" %}
 {% block title %}Meetings · Epilogos{% endblock %}
 {% block content %}
-<h1 class="text-3xl font-semibold">Meetings</h1>
-<p class="mt-2 text-slate-500">Meetings you own and meetings shared with you.</p>
+<div class="flex flex-wrap items-start justify-between gap-4">
+  <div>
+    <h1 class="text-3xl font-semibold">Meetings</h1>
+    <p id="list-subtitle" class="mt-2 text-slate-500">Meetings you own and meetings shared with you.</p>
+  </div>
+  <a id="upload-button" href="/upload" data-hide-for="Viewer" hidden
+     class="rounded-lg bg-indigo-700 px-5 py-3 font-medium text-white hover:bg-indigo-800">+ Upload recording</a>
+</div>
+
+<div class="mt-6 rounded-2xl border border-slate-200 bg-white shadow-sm">
+  <div class="flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-slate-200 px-6 pt-4">
+    <div class="flex gap-6" role="tablist">
+      <button type="button" role="tab" data-filter="all" class="border-b-2 px-1 pb-3 font-medium">All (<span data-count="all">0</span>)</button>
+      <button type="button" role="tab" data-filter="owned" class="border-b-2 px-1 pb-3 font-medium">Owned by me (<span data-count="owned">0</span>)</button>
+      <button type="button" role="tab" data-filter="shared" class="border-b-2 px-1 pb-3 font-medium"><span id="shared-label">Shared with me</span> (<span data-count="shared">0</span>)</button>
+    </div>
+    <div class="ml-auto flex flex-wrap items-center gap-4 pb-3">
+      <span id="auto-refresh" class="text-sm text-slate-500" hidden>
+        <span class="text-emerald-600">●</span> Updating automatically while jobs are running
+      </span>
+      <input id="search" type="search" placeholder="Search by title" aria-label="Search by title"
+             class="w-64 rounded-lg border border-slate-300 px-4 py-2 focus:border-indigo-500 focus:outline-none">
+    </div>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full min-w-[720px]">
+      <thead>
+        <tr class="border-b border-slate-200">
+          <th class="{{ th }}">Title</th>
+          <th class="{{ th }}">Meeting date</th>
+          <th class="{{ th }}">Uploaded</th>
+          <th class="{{ th }}">Owner</th>
+          <th class="{{ th }}">Status</th>
+        </tr>
+      </thead>
+      <tbody id="meetings-rows" class="divide-y divide-slate-200"></tbody>
+    </table>
+  </div>
+  <p id="list-message" role="status" class="px-6 py-10 text-center text-slate-500" hidden></p>
+</div>
+<p id="list-footer" class="mt-4 text-sm text-slate-500"></p>
 {% endblock %}
+{% block scripts %}<script src="/static/js/meetings.js"></script>{% endblock %}

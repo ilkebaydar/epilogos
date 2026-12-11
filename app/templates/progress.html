@@ -1,8 +1,69 @@
 {% extends "base.html" %}
-{# UI-04 job progress. Owner: Yunus (WBS-11.1). #}
+{# UI-04 job progress. Owner: Yunus (WBS-11.1). FR-10–FR-14, FR-45, FR-46. #}
+{% set stages = [
+  ("queued", "Queued"), ("preprocessing", "Preprocessing"), ("transcribing", "Transcribing"),
+  ("diarizing", "Diarizing"), ("masking", "Masking"), ("extracting", "Extracting"),
+  ("completed", "Completed"),
+] %}
 {% block title %}Processing · Epilogos{% endblock %}
 {% block content %}
 <div id="progress" data-meeting-id="{{ meeting_id }}">
-  <h1 class="text-3xl font-semibold">Processing</h1>
+  <nav class="text-sm text-slate-500"><a href="/" class="hover:underline">Meetings</a> / <span id="crumb-title">Processing</span></nav>
+  <div class="mt-2 flex flex-wrap items-center gap-4">
+    <h1 id="meeting-title" class="text-3xl font-semibold">Processing</h1>
+    <span id="status-chip" aria-live="polite"></span>
+  </div>
+  <p id="load-error" role="alert" hidden class="mt-6 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-rose-800"></p>
+
+  <section class="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+    <div class="flex flex-wrap items-baseline justify-between gap-2">
+      <h2 class="text-lg font-semibold">Processing stages</h2>
+      <p id="refresh-info" class="text-sm text-slate-500"></p>
+    </div>
+    <ol id="stepper" class="mt-6 grid grid-cols-2 gap-y-6 sm:grid-cols-4 lg:grid-cols-7">
+      {% for key, label in stages %}
+      <li data-stage="{{ key }}" {% if key == "diarizing" %}data-local-only="true"{% endif %} class="flex flex-col items-center text-center">
+        <span data-dot class="flex h-10 w-10 items-center justify-center rounded-full border-2 border-slate-300 font-semibold text-slate-400">{{ loop.index }}</span>
+        <span data-label class="mt-2 font-medium">{{ label }}</span>
+        <span data-note class="text-sm text-slate-500"></span>
+        {% if key == "diarizing" %}<span class="text-xs text-slate-400">local mode only</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+
+    <div class="mt-8">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <p class="font-semibold">Overall progress · <span id="overall-percent">0</span>%</p>
+        <p id="attempt-info" class="text-sm text-slate-500"></p>
+      </div>
+      <div id="overall-track" role="progressbar" aria-label="Overall progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" class="mt-2 h-2 rounded-full bg-slate-200"><div id="overall-progress" class="h-2 rounded-full bg-indigo-600" style="width:0%"></div></div>
+    </div>
+    <p class="mt-6 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+      ℹ You can leave this page. Processing continues in the background, and the status is also shown in the meeting list.
+      If the worker restarts, this job continues after its last checkpoint, before the queued jobs.
+    </p>
+  </section>
+
+  <section id="queued-panel" hidden class="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+    <p class="text-sm font-semibold uppercase tracking-wide text-slate-500">Queued</p>
+    <p class="mt-3"><span class="text-4xl font-semibold">Position <span id="queue-position">–</span></span> <span class="text-slate-500">in the queue</span></p>
+    <p class="mt-2 text-slate-500">Processing starts when the jobs before it finish. Jobs are processed one after another.</p>
+  </section>
+
+  <section id="failed-panel" hidden class="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+    <p class="text-sm font-semibold uppercase tracking-wide text-slate-500">Failed</p>
+    <p id="failed-message" role="alert" class="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-rose-800"></p>
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+      <p class="text-sm text-slate-500">Re-submitting does not need a new upload.</p>
+      <button id="resubmit" type="button" data-hide-for="Viewer" hidden
+              class="rounded-lg bg-indigo-700 px-5 py-3 font-medium text-white hover:bg-indigo-800 disabled:opacity-50">↻ Re-submit job</button>
+    </div>
+  </section>
+
+  <section id="completed-panel" hidden role="status" class="mt-6 rounded-2xl border border-emerald-200 bg-emerald-50 p-6">
+    <p class="font-medium text-emerald-900">Processing is complete.</p>
+    <a id="completed-link" href="/meetings/{{ meeting_id }}" class="mt-3 inline-block rounded-lg bg-indigo-700 px-5 py-3 font-medium text-white hover:bg-indigo-800">Open transcript and review items</a>
+  </section>
 </div>
 {% endblock %}
+{% block scripts %}<script src="/static/js/progress.js"></script>{% endblock %}

@@ -1,10 +1,63 @@
 {% extends "base.html" %}
 {# UI-01 login and register. Owner: Yunus (WBS-11.1). No top bar: it would call /api/auth/me. #}
+{% set input = "mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200" %}
+{% set tab = "border-b-2 px-2 pb-3 font-medium" %}
 {% block title %}Log in · Epilogos{% endblock %}
 {% block topbar %}{% endblock %}
 {% block content %}
-<div class="mx-auto mt-16 max-w-md">
-  <h1 class="text-3xl font-semibold">Epilogos</h1>
-  <p class="mt-2 text-slate-500">Log in to your account.</p>
+<div class="mx-auto max-w-md pt-6">
+  <div class="flex items-center justify-center gap-3">
+    <span class="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-600 text-white">
+      <svg class="h-6 w-6" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+        <path d="M3 5h14v2H3zM3 9h14v2H3zM3 13h14v2H3z"/>
+      </svg>
+    </span>
+    <h1 class="text-3xl font-semibold">Epilogos</h1>
+  </div>
+  <p class="mt-2 text-center text-slate-500">Turn recorded engineering meetings into reviewed Jira items.</p>
+
+  <div class="mt-8 rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div class="flex gap-6 border-b border-slate-200 px-8 pt-5" role="tablist">
+      <button type="button" role="tab" data-auth-tab="login" class="{{ tab }}">Log in</button>
+      <button type="button" role="tab" data-auth-tab="register" class="{{ tab }}">Register</button>
+    </div>
+
+    <form id="login-form" class="space-y-5 p-8" novalidate>
+      <div id="login-error" role="alert" hidden
+           class="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+        ⚠ The e-mail address or password is incorrect. Please try again.
+      </div>
+      <label class="block text-sm font-medium">E-mail address
+        <input id="login-email" name="email" type="email" autocomplete="username" required class="{{ input }}">
+      </label>
+      <label class="block text-sm font-medium">Password
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required class="{{ input }}">
+      </label>
+      <button id="login-submit" type="submit"
+              class="w-full rounded-lg bg-indigo-700 px-4 py-3 font-medium text-white hover:bg-indigo-800 disabled:opacity-50">Log in</button>
+      <p class="text-center text-sm text-slate-500">No account yet?
+        <a href="#register" data-auth-tab="register" class="font-medium text-indigo-700 hover:underline">Register</a></p>
+    </form>
+
+    <form id="register-form" class="space-y-5 p-8" novalidate hidden>
+      <div id="register-error" role="alert" hidden
+           class="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"></div>
+      <label class="block text-sm font-medium">E-mail address
+        <input id="register-email" name="email" type="email" autocomplete="email" required aria-describedby="register-email-error" class="{{ input }}">
+      </label>
+      <p id="register-email-error" class="-mt-3 text-sm text-rose-700" hidden>Enter a valid e-mail address.</p>
+      <label class="block text-sm font-medium">Password
+        <input id="register-password" name="password" type="password" autocomplete="new-password"
+               minlength="8" required aria-describedby="register-password-error" class="{{ input }}">
+      </label>
+      <p id="register-password-error" class="-mt-3 text-sm text-rose-700" hidden>The password must have at least 8 characters.</p>
+      <p class="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+        ℹ New accounts get the role <strong>Member</strong>. An Admin can change the role later.
+      </p>
+      <button id="register-submit" type="submit" disabled
+              class="w-full rounded-lg bg-indigo-700 px-4 py-3 font-medium text-white hover:bg-indigo-800 disabled:opacity-50">Create account</button>
+    </form>
+  </div>
 </div>
 {% endblock %}
+{% block scripts %}<script src="/static/js/login.js"></script>{% endblock %}

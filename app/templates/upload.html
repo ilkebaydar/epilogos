@@ -1,6 +1,80 @@
 {% extends "base.html" %}
-{# UI-03 upload. Owner: Yunus (WBS-11.1). #}
+{# UI-03 upload. Owner: Yunus (WBS-11.1). FR-07, FR-08, FR-09. The server checks everything again. #}
+{% set input = "mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200" %}
+{% set limit_size = (max_upload_mb // 1024) ~ " GB" if max_upload_mb % 1024 == 0 else max_upload_mb ~ " MB" %}
 {% block title %}Upload · Epilogos{% endblock %}
 {% block content %}
-<h1 class="text-3xl font-semibold">Upload a recording</h1>
+<nav class="text-sm text-slate-500"><a href="/" class="hover:underline">Meetings</a> / Upload recording</nav>
+<h1 class="mt-2 text-3xl font-semibold">Upload recording</h1>
+
+<p id="viewer-notice" hidden class="mt-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
+  Viewers cannot upload recordings. Ask an Admin for the Member role.
+</p>
+
+<div class="mt-6 grid gap-6 lg:grid-cols-3">
+  <form id="upload-form" class="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2"
+        data-max-upload-mb="{{ max_upload_mb }}" data-max-duration-min="{{ max_duration_min }}" novalidate>
+    {# Locked until the role is known (Viewers cannot upload); upload.js unlocks it. #}
+    <fieldset id="upload-fields" disabled class="min-w-0 space-y-6">
+    <div id="drop-zone" tabindex="-1" role="button" aria-disabled="true" aria-describedby="drop-hint"
+         class="flex flex-col items-center rounded-xl border-2 border-dashed border-indigo-200 px-6 py-12 text-center hover:bg-indigo-50/40 focus:outline-none focus:ring-2 focus:ring-indigo-200 aria-disabled:opacity-60">
+      <span class="text-3xl text-indigo-600" aria-hidden="true">⇧</span>
+      <p class="mt-3 font-medium">Drop a recording here or <span class="text-indigo-700 underline">browse</span></p>
+      <p id="drop-hint" class="mt-1 text-sm text-slate-500">MP4, MKV or WAV · at most {{ limit_size }} · at most {{ max_duration_min }} minutes · one file</p>
+    </div>
+    {# Outside the drop zone: the zone is the only keyboard control; it opens this picker. #}
+    <input id="file-input" name="file" type="file" accept=".mp4,.mkv,.wav" class="sr-only" tabindex="-1" aria-hidden="true">
+    <div id="file-list" class="space-y-3" aria-live="polite"></div>
+
+    <div>
+      <label for="title" class="block text-sm font-medium">Title <span class="text-rose-600">*</span></label>
+      <input id="title" name="title" type="text" required maxlength="200" class="{{ input }}" aria-describedby="title-hint">
+      <p id="title-hint" class="mt-1 text-sm text-slate-500">Required. Shown in the meeting list.</p>
+    </div>
+
+    <div class="grid gap-6 md:grid-cols-2">
+      <div>
+        <label for="meeting-date" class="block text-sm font-medium">Meeting date <span class="text-slate-400">(optional)</span></label>
+        <input id="meeting-date" name="meeting_date" type="date" class="{{ input }}">
+        <p class="mt-1 text-sm text-slate-500">If empty, the upload date is used.</p>
+      </div>
+      {% if inference_mode == "local" %}
+      <div>
+        <label for="speaker-count" class="block text-sm font-medium">Number of speakers <span class="text-slate-400">(optional · local mode only)</span></label>
+        <input id="speaker-count" name="speaker_count_hint" type="number" min="1" max="20" step="1" class="{{ input }}">
+        <p class="mt-1 text-sm text-slate-500">Helps to separate the speakers.</p>
+      </div>
+      {% endif %}
+    </div>
+    </fieldset>
+
+    <p id="form-error" role="alert" hidden class="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"></p>
+
+    <div class="flex flex-wrap items-center gap-4 border-t border-slate-200 pt-6">
+      <div id="upload-progress" role="progressbar" aria-label="Upload progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" class="flex min-w-[16rem] flex-1 items-center gap-3 text-sm text-slate-500" hidden>
+        <span>Uploading… <span id="upload-percent">0</span>%</span>
+        <div class="h-2 flex-1 rounded-full bg-slate-200"><div id="upload-bar" class="h-2 rounded-full bg-indigo-600" style="width:0%"></div></div>
+      </div>
+      <div class="ml-auto flex gap-3">
+        <button id="cancel" type="button" class="rounded-lg border border-slate-300 px-5 py-3 font-medium hover:bg-slate-50">Cancel</button>
+        <button id="submit" type="submit" disabled class="rounded-lg bg-indigo-700 px-5 py-3 font-medium text-white hover:bg-indigo-800 disabled:opacity-50">Upload and start processing</button>
+      </div>
+    </div>
+  </form>
+
+  <aside class="h-fit rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+    <h2 class="text-lg font-semibold">What happens after the upload</h2>
+    <ol class="mt-4 list-decimal space-y-2 pl-5 text-slate-600">
+      <li><strong class="text-slate-900">Preprocessing</strong> — the audio is extracted from the recording.</li>
+      <li><strong class="text-slate-900">Transcribing</strong> — speech becomes timestamped text.</li>
+      <li><strong class="text-slate-900">Diarizing</strong> — speakers are separated (local mode).</li>
+      <li><strong class="text-slate-900">Masking</strong> — e-mail addresses, keys, tokens and passwords are removed.</li>
+      <li><strong class="text-slate-900">Extracting</strong> — action items and decisions are found for your review.</li>
+    </ol>
+    <p class="mt-4 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+      ℹ You can close this page after the upload. Processing continues in the background and the status is shown in the meeting list.
+    </p>
+  </aside>
+</div>
 {% endblock %}
+{% block scripts %}<script src="/static/js/upload.js"></script>{% endblock %}

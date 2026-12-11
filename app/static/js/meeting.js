@@ -17,3 +17,17 @@
   tabs.forEach((tab) => tab.addEventListener('click', () => show(tab.dataset.tab)));
   show(window.location.hash === '#review' ? 'review' : 'transcript');
 })();
+
+(function initHeader() {
+  const root = document.getElementById('meeting');
+  getMeeting(root.dataset.meetingId).then((m) => {
+    document.getElementById('meeting-title').textContent = m.title;
+    document.getElementById('crumb-title').textContent = m.title;
+    document.getElementById('status-chip').replaceChildren(statusChip({ status: m.job_status }));
+    document.title = m.title + ' · Epilogos';
+  }).catch((err) => {
+    const box = document.getElementById('meeting-error');
+    box.textContent = 'The meeting could not be loaded: ' + err.message;
+    box.hidden = false;
+  });
+})();

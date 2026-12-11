@@ -1,2 +1,51 @@
-{# UI-09 share and delete dialog. Owner: Yunus (WBS-11.1). #}
-<dialog id="share-dialog" class="rounded-xl p-0 shadow-xl backdrop:bg-slate-900/40"></dialog>
+{# UI-09 share and delete dialog. Owner: Yunus (WBS-11.1). FR-41–FR-44, NFR-20.
+   Opened by any element with data-opens="share-dialog"; meeting id from #meeting[data-meeting-id]. #}
+<dialog id="share-dialog" aria-labelledby="share-dialog-title"
+        class="w-full max-w-2xl rounded-2xl p-0 shadow-xl backdrop:bg-slate-900/40">
+  <div class="flex items-start justify-between border-b border-slate-200 px-8 py-6">
+    <div>
+      <h2 id="share-dialog-title" class="text-xl font-semibold">Share and delete</h2>
+      <p id="share-dialog-meeting" class="text-slate-500"></p>
+    </div>
+    <button type="button" data-close aria-label="Close" class="rounded-lg p-2 text-2xl leading-none text-slate-500 hover:bg-slate-100">×</button>
+  </div>
+
+  <div class="space-y-6 px-8 py-6">
+    <form id="share-form" class="space-y-2" novalidate>
+      <label for="share-email" class="block font-medium">Share with a user</label>
+      <div class="flex gap-3">
+        <input id="share-email" name="email" type="email" placeholder="name@example.com" autocomplete="off"
+               class="flex-1 rounded-lg border border-slate-300 px-4 py-3 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200">
+        <button id="share-submit" type="submit" class="rounded-lg bg-indigo-700 px-5 py-3 font-medium text-white hover:bg-indigo-800 disabled:opacity-50">Share</button>
+      </div>
+      <p id="share-error" role="alert" hidden class="text-sm text-rose-700"></p>
+      <p class="text-sm text-slate-500">A user's role limits what they can do in a shared meeting: a Viewer can only read it.</p>
+    </form>
+
+    <div>
+      <h3 class="font-semibold">People with access</h3>
+      <ul id="share-list" class="mt-2 divide-y divide-slate-200"></ul>
+    </div>
+
+    <div id="danger-zone" hidden class="space-y-4 rounded-xl border border-rose-200 bg-rose-50/40 p-5">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <div class="max-w-md">
+          <h3 class="font-semibold">Delete recording</h3>
+          <p class="text-sm text-slate-600">Removes the media file and the extracted audio. The transcript, items, decisions and Jira issue keys remain.</p>
+        </div>
+        <button id="delete-recording" type="button" data-confirm="Confirm: delete recording"
+                class="rounded-lg border border-rose-300 bg-white px-4 py-2 font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50">Delete recording</button>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-4 border-t border-rose-200 pt-4">
+        <div class="max-w-md">
+          <h3 class="font-semibold">Delete meeting</h3>
+          <p class="text-sm text-slate-600">Removes the recording, transcript, items and decisions. Jira issues that were already created are not changed.</p>
+        </div>
+        <button id="delete-meeting" type="button" data-confirm="Confirm: delete meeting"
+                class="rounded-lg bg-rose-700 px-4 py-2 font-medium text-white hover:bg-rose-800 disabled:opacity-50">Delete meeting</button>
+      </div>
+      <p id="delete-message" role="status" class="text-sm text-slate-600">Both actions ask for confirmation in a second step. Only the owner and Admins see them.</p>
+    </div>
+  </div>
+</dialog>
+<script src="/static/js/share_dialog.js" defer></script>
