@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{# UI-05 transcript + player (Yunus, WBS-11.2), Review tab UI-06 (Abdul's partial), UI-09 dialog. #}
+{% block title %}Meeting · Epilogos{% endblock %}
+{% block content %}
+<div id="meeting" data-meeting-id="{{ meeting_id }}">
+  <nav class="text-sm text-slate-500"><a href="/" class="hover:underline">Meetings</a> /</nav>
+  <h1 id="meeting-title" class="mt-2 text-3xl font-semibold">Meeting</h1>
+
+  <div class="mt-6 flex gap-6 border-b border-slate-200" role="tablist">
+    <button type="button" role="tab" data-tab="transcript"
+            class="border-b-2 border-indigo-600 px-1 pb-3 font-medium text-indigo-700">Transcript and playback</button>
+    <button type="button" role="tab" data-tab="review"
+            class="border-b-2 border-transparent px-1 pb-3 font-medium text-slate-600">Review items</button>
+  </div>
+
+  <section id="transcript-tab" class="mt-6"></section>
+  <section id="review-tab" class="mt-6" hidden>
+    {% include "partials/review.html" %}
+  </section>
+</div>
+{% include "partials/share_dialog.html" %}
+{% endblock %}
+{% block scripts %}<script src="/static/js/meeting.js"></script>{% endblock %}

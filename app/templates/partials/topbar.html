@@ -1,0 +1,46 @@
+{# Top bar from the UI mock-ups (Yunus). User and role are filled by static/js/topbar.js. #}
+{% set nav = "rounded-lg px-4 py-2 text-sm font-medium" %}
+{% set nav_on = nav ~ " bg-indigo-50 text-indigo-700" %}
+{% set nav_off = nav ~ " text-slate-600 hover:bg-slate-100" %}
+{% set badge = {
+  "local": "bg-emerald-100 text-emerald-700",
+  "cloud": "bg-sky-100 text-sky-700",
+  "stub": "bg-amber-100 text-amber-800",
+} %}
+<header id="topbar" class="border-b border-slate-200 bg-white">
+  <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-6 lg:px-8">
+    <a href="/" class="flex items-center gap-3">
+      <span class="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white">
+        <svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          <path d="M3 5h14v2H3zM3 9h14v2H3zM3 13h14v2H3z"/>
+        </svg>
+      </span>
+      <span class="text-xl font-semibold">Epilogos</span>
+    </a>
+    <nav class="flex flex-wrap items-center gap-1">
+      <a href="/" class="{{ nav_on if active == 'meetings' else nav_off }}">Meetings</a>
+      <a href="/upload" data-hide-for="Viewer" hidden
+         class="{{ nav_on if active == 'upload' else nav_off }}">Upload</a>
+      <a href="/admin/users" data-only-for="Admin" hidden
+         class="{{ nav_on if active == 'admin_users' else nav_off }}">Users</a>
+      <a href="/admin/jira" data-only-for="Admin" hidden
+         class="{{ nav_on if active == 'admin_jira' else nav_off }}">Jira</a>
+    </nav>
+    <div class="ml-auto flex items-center gap-4">
+      <span id="mode-badge" class="rounded-full px-3 py-1 text-sm font-medium {{ badge[inference_mode] }}">
+        {{ inference_mode | capitalize }} mode
+      </span>
+      <span class="flex items-center gap-3">
+        <span id="user-avatar"
+              class="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-100 text-sm font-semibold text-indigo-700"></span>
+        <span class="text-sm">
+          <span id="user-name" class="font-medium"></span>
+          <span class="text-slate-400">·</span>
+          <span id="user-role" class="text-slate-500"></span>
+        </span>
+      </span>
+      <button id="logout" type="button" class="text-sm font-medium text-indigo-700 hover:underline">Log out</button>
+    </div>
+  </div>
+</header>
+<script src="/static/js/topbar.js" defer></script>
