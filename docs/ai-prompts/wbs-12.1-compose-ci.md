@@ -1,5 +1,5 @@
 # AI log — wbs-12.1-compose-ci
-Member: Mehmet Enes Tekgöz · WBS: 12.1 · PR: <link when opened>
+Member: Mehmet Enes Tekgöz · WBS: 12.1 · PR: https://github.com/ilkebaydar/epilogos/pull/7
 
 ## Prompts
 
@@ -32,4 +32,4 @@ fixture skip migrations; both run them automatically once Abdul's migrations lan
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-11 | Mehmet Enes Tekgöz | 12.1 | Claude Code / Opus 5.5 | 250 | 67.3K | 19.8M / 473.9K | $11.77 (5-hour limit 15%, weekly 28%) | `/usage` screen, whole session (also covers reading the docs and reviewing PR #6) | pending |
+| 2026-12-11 | Mehmet Enes Tekgöz | 12.1 | Claude Code / Opus 5.5 | 250 | 67.3K | 19.8M / 473.9K | $11.77 (5-hour limit 15%, weekly 28%) | `/usage` screen, whole session (also covers reading the docs and reviewing PR #6) | #7 |
