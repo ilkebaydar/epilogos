@@ -193,8 +193,9 @@ UI-07 → `templates/admin_jira.html` + `static/js/admin_jira.js` (İlke). Route
   the interrupted attempt counts (FR-45); if that was the 4th attempt → `failed` with `failed_stage`;
   otherwise it is resumed (next attempt).
 - **Order (one place, Enes, `app/workers/queueing.py`):** `next_job(db)` picks interrupted jobs first,
-  then `queued` jobs by `queue_seq`. `queue_position(db, job) -> int | None` = number of jobs
-  `next_job` would pick before this one (None if not queued). Yunus's job API only calls it.
+  then `queued` jobs by `queue_seq`. `queue_position(db, job) -> int | None` = 1 + number of jobs
+  `next_job` would pick before this one, so the first queued job is 1 (AC-08; None if not queued).
+  Yunus's job API only calls it.
 - **DB access from Celery:** tasks are sync. Each task calls `asyncio.run(_run(job_id))` and inside
   uses `async with worker_session() as db:` from `app/db/session.py` (Yunus): a fresh async engine with
   `NullPool`, so no connection is shared between event loops. No second (sync) driver.
