@@ -63,12 +63,23 @@ def test_missing_stage_attempts_becomes_empty() -> None:
     assert out.stage_attempts == {}
 
 
-def test_queue_position_only_for_queued_jobs() -> None:
+def test_queue_position_is_passed_through() -> None:
+    # CONTRACTS §2.7: queue_position(db, job) decides; 1 = this job is picked next.
     queued = JobStatusOut.from_job(job(status="queued", stage_attempts={}), queue_position=2,
                                    checkpoint_stages=[])
     assert queued.queue_position == 2
-    running = JobStatusOut.from_job(job(), queue_position=2, checkpoint_stages=[])
+    # After a worker restart an interrupted job keeps its stage as status but waits too, and
+    # next_job picks it first (FR-46), so its position must not be dropped.
+    interrupted = JobStatusOut.from_job(job(), queue_position=1, checkpoint_stages=[])
+    assert interrupted.queue_position == 1
+    running = JobStatusOut.from_job(job(), queue_position=None, checkpoint_stages=[])
     assert running.queue_position is None
+
+
+@pytest.mark.parametrize("position", [0, -1])
+def test_queue_position_is_one_based(position: int) -> None:
+    with pytest.raises(ValueError):
+        JobStatusOut.from_job(job(status="queued"), queue_position=position, checkpoint_stages=[])
 
 
 def test_checkpoints_follow_pipeline_order_without_duplicates() -> None:
