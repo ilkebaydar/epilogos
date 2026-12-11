@@ -174,15 +174,8 @@ file/function is missing, and a one-line message for them. Until it lands, code 
 
 ---
 
-## 4. Schedule (to be confirmed with `schedule.odp`)
+## 4. Dates
 
-| When | Milestone |
-|---|---|
-| 11–12 Dec | Template fixed (`af5008b`). Merge order: Yunus's skeleton (3.1) → Abdul's models (1.1) → the rest; until then pure modules and stubs |
-| 13–17 Dec | All modules implemented, tests first (each member's first activities) |
-| Week 11 | **Design Specification due** |
-| 17–20 Dec | Integration: real stages in the chain (WBS-3.4), review + export, player, E2E |
-| Week 12 | **Test Specification due** |
-| 21–23 Dec | Bug fixing, benchmarks, demo data, Render deployment |
-| 24 Dec | **Code freeze** — `project-template` → `main` PR, `v1.0.0` release on `main` (pending poll) |
-| 25 Dec | **Demo** (pending poll) |
+Dates and report deadlines are in the Project Plan (İlke) and each member's brief, not here.
+Only two rules for agents: merge order is Yunus's skeleton (3.1, merged) → Abdul's models (1.1) →
+the rest; after code freeze (24 Dec, pending the course poll) no new features, only fixes agreed by the team.

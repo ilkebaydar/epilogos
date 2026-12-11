@@ -179,7 +179,9 @@ UI-07 → `templates/admin_jira.html` + `static/js/admin_jira.js` (İlke). Route
 ### 2.7 Job processing (Enes builds the chain, Yunus plugs in real stages)
 `app/workers/tasks.py::process_job(job_id)` runs the stages in this fixed order and updates
 `jobs.status` before each: `preprocessing → transcribing → diarizing (local only) → masking → extracting → completed`.
-- Each stage retries up to 3 times, then `failed` with `failed_stage` (FR-13).
+- Each stage gets at most **4 attempts** (first try + 3 retries, FR-13; the UI shows "attempt 2 of 4").
+  `stage_attempts[stage]` counts attempts made, starting at 1. After the 4th failed or interrupted
+  attempt the job becomes `failed` with `failed_stage`.
 - **Checkpoints (FR-45, as the SRS defines them — AC-53, AC-54):** after each stage save a checkpoint,
   but **never unmasked text**. So `preprocessing` saves the audio paths; `transcribing` and `diarizing`
   save **nothing with text** (diarizing may save its speaker turns: times + labels only); `masking`
@@ -188,8 +190,8 @@ UI-07 → `templates/admin_jira.html` + `static/js/admin_jira.js` (İlke). Route
   (AC-54 requires exactly this); a job stopped during `extracting` does not (AC-53).
 - **Interrupted job (FR-45, FR-46, AC-55, AC-56):** a job whose `status` is a running stage
   (`preprocessing` … `extracting`) when the worker starts. On worker start, for each such job:
-  add 1 to `stage_attempts[status]` (an interruption counts as one attempt); if it is now > 3 →
-  `failed` with `failed_stage`; otherwise it is resumed. 
+  the interrupted attempt counts (FR-45); if that was the 4th attempt → `failed` with `failed_stage`;
+  otherwise it is resumed (next attempt).
 - **Order (one place, Enes, `app/workers/queueing.py`):** `next_job(db)` picks interrupted jobs first,
   then `queued` jobs by `queue_seq`. `queue_position(db, job) -> int | None` = number of jobs
   `next_job` would pick before this one (None if not queued). Yunus's job API only calls it.
@@ -212,19 +214,23 @@ class TokenOut(BaseModel): access_token: str; refresh_token: str; token_type: st
     # login and refresh ALSO set httpOnly cookies `access_token` and `refresh_token` (SameSite=Lax,
     # Secure when APP_ENV=production) — the pages rely on the cookie. Logout clears both cookies.
     # POST /api/auth/refresh reads the `refresh_token` cookie or body {"refresh_token": "..."}.
-class UserOut(BaseModel): id: UUID; email: str; role: str          # GET /api/users → list
+class UserOut(BaseModel): id: UUID; email: str; role: str; created_at: datetime   # GET /api/users → list
+    # Users have no display name: the UI shows the e-mail wherever the mock-ups show a name.
 class RoleUpdate(BaseModel): role: Literal["Admin", "Member", "Viewer"]   # PATCH /api/users/{id}/role
 class ShareIn(BaseModel): email: EmailStr                          # POST .../shares → 201 ShareOut
-class ShareOut(BaseModel): user_id: UUID; email: str               # GET .../shares → list
+    # The owner types the exact e-mail (no user search for non-Admins); unknown e-mail → 404.
+class ShareOut(BaseModel): user_id: UUID; email: str; role: str    # GET .../shares → list
 # --- meetings and jobs ---
 # POST /api/meetings (multipart: file, title, meeting_date?, speaker_count_hint?) → 201 MeetingOut
 # POST /api/meetings/{id}/job/resubmit → 202 JobStatusOut ; DELETE endpoints → 204
 class MeetingOut(BaseModel):      # GET /api/meetings, /api/meetings/{id}           (schemas/meetings.py)
     id: UUID; title: str; meeting_date: date | None; uploaded_at: datetime
     owner_email: str; inference_mode: str; job_status: str; has_recording: bool
+    action_item_count: int; decision_count: int
 class JobStatusOut(BaseModel):    # GET /api/meetings/{id}/job                       (schemas/jobs.py)
     status: str; failed_stage: str | None; stage_attempts: dict[str, int]
     queue_position: int | None; error_message: str | None; updated_at: datetime
+    checkpoints: list[str]        # stages whose checkpoint is saved, e.g. ["preprocessing", "masking"]
 class SegmentOut(BaseModel):      # GET /api/meetings/{id}/transcript → list          (schemas/transcript.py)
     id: UUID; seq: int; start_ms: int; end_ms: int
     speaker_id: UUID | None; speaker_name: str | None; masked_text: str
