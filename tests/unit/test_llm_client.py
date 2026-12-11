@@ -1,0 +1,374 @@
+"""WBS-8.0: unit tests for app/services/llm_client.py."""
+
+import json
+import logging
+from collections.abc import Iterator
+from typing import Literal
+
+import httpx
+import openai
+import pytest
+import respx
+from instructor.core.exceptions import InstructorRetryException
+from pydantic import BaseModel, Field
+
+from app.core.config import get_settings
+from app.services.llm_client import structured_completion
+
+
+class _NestedItem(BaseModel):
+    title: str
+    priority: Literal["High", "Medium", "Low"] = "Medium"
+    assignee: str | None = None
+
+
+class _SampleResult(BaseModel):
+    summary: str
+    count: int = Field(ge=1)
+    confidence: float
+    approved: bool
+    items: list[_NestedItem]
+
+
+@pytest.fixture(autouse=True)
+def _reset_settings_cache() -> Iterator[None]:
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def _tool_call_response(model_name: str, arguments: dict[str, object]) -> dict[str, object]:
+    return {
+        "id": "chatcmpl-test-1",
+        "object": "chat.completion",
+        "created": 1700000000,
+        "model": model_name,
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_test_1",
+                            "type": "function",
+                            "function": {
+                                "name": "_SampleResult",
+                                "arguments": json.dumps(arguments),
+                            },
+                        }
+                    ],
+                },
+                "finish_reason": "tool_calls",
+            }
+        ],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 8, "total_tokens": 18},
+    }
+
+
+def test_stub_mode_returns_deterministic_valid_model_without_network(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", "stub")
+    monkeypatch.delenv("INFERENCE_API_BASE", raising=False)
+    monkeypatch.delenv("INFERENCE_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    get_settings.cache_clear()
+
+    def _fail_if_called(*args: object, **kwargs: object) -> object:
+        raise AssertionError("OpenAI client must not be constructed in stub mode")
+
+    monkeypatch.setattr(openai, "OpenAI", _fail_if_called)
+
+    messages = [{"role": "user", "content": "Extract items from meeting."}]
+    first = structured_completion(messages, _SampleResult)
+    second = structured_completion(messages, _SampleResult)
+
+    assert isinstance(first, _SampleResult)
+    assert first == second
+    assert first.count >= 1
+    assert len(first.items) >= 1
+    assert first.items[0].priority == "Medium"
+    assert first.items[0].assignee is None
+
+
+def test_cloud_mode_calls_configured_endpoint_with_low_temperature(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", "cloud")
+    monkeypatch.setenv("INFERENCE_API_BASE", "https://api.example.com/v1")
+    monkeypatch.setenv("INFERENCE_API_KEY", "gsk-secret-test-key")
+    monkeypatch.setenv("LLM_MODEL", "llama-3.3-70b-versatile")
+    get_settings.cache_clear()
+
+    expected = {
+        "summary": "Sprint planning completed",
+        "count": 2,
+        "confidence": 0.95,
+        "approved": True,
+        "items": [{"title": "Set up CI", "priority": "High", "assignee": "Alice"}],
+    }
+
+    with respx.mock() as mock:
+        route = mock.post("https://api.example.com/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                200,
+                json=_tool_call_response("llama-3.3-70b-versatile", expected),
+            )
+        )
+
+        result = structured_completion(
+            [{"role": "user", "content": "Hello"}],
+            _SampleResult,
+        )
+
+    assert route.called
+    request = route.calls.last.request
+    assert request.headers["authorization"] == "Bearer gsk-secret-test-key"
+    body = json.loads(request.content)
+    assert body["model"] == "llama-3.3-70b-versatile"
+    assert body["temperature"] <= 0.2
+    assert isinstance(result, _SampleResult)
+    assert result.summary == "Sprint planning completed"
+    assert result.items[0].priority == "High"
+
+
+def test_local_mode_works_without_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", "local")
+    monkeypatch.setenv("INFERENCE_API_BASE", "http://localhost:11434/v1")
+    monkeypatch.setenv("INFERENCE_API_KEY", "")
+    monkeypatch.setenv("LLM_MODEL", "qwen2.5:7b")
+    get_settings.cache_clear()
+
+    expected = {
+        "summary": "Local summary",
+        "count": 1,
+        "confidence": 0.8,
+        "approved": False,
+        "items": [{"title": "Review PR", "priority": "Medium", "assignee": None}],
+    }
+
+    with respx.mock() as mock:
+        route = mock.post("http://localhost:11434/v1/chat/completions").mock(
+            return_value=httpx.Response(200, json=_tool_call_response("qwen2.5:7b", expected))
+        )
+
+        result = structured_completion(
+            [{"role": "user", "content": "Local test"}],
+            _SampleResult,
+        )
+
+    assert route.called
+    body = json.loads(route.calls.last.request.content)
+    assert body["model"] == "qwen2.5:7b"
+    assert body["temperature"] <= 0.2
+    assert result.summary == "Local summary"
+
+
+def test_cloud_mode_requires_api_key_and_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", "cloud")
+    monkeypatch.setenv("INFERENCE_API_BASE", "https://api.example.com/v1")
+    monkeypatch.setenv("INFERENCE_API_KEY", "")
+    monkeypatch.setenv("LLM_MODEL", "llama-3.3-70b-versatile")
+    get_settings.cache_clear()
+
+    with pytest.raises(ValueError, match="INFERENCE_API_KEY"):
+        structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
+
+    monkeypatch.setenv("INFERENCE_API_KEY", "gsk-valid")
+    monkeypatch.setenv("LLM_MODEL", "")
+    get_settings.cache_clear()
+
+    with pytest.raises(ValueError, match="LLM_MODEL"):
+        structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
+
+
+def test_local_mode_requires_api_base_and_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", "local")
+    monkeypatch.setenv("INFERENCE_API_BASE", "")
+    monkeypatch.setenv("LLM_MODEL", "qwen2.5:7b")
+    get_settings.cache_clear()
+
+    with pytest.raises(ValueError, match="INFERENCE_API_BASE"):
+        structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
+
+
+def test_instructor_retries_on_validation_error_up_to_3_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", "cloud")
+    monkeypatch.setenv("INFERENCE_API_BASE", "https://api.example.com/v1")
+    monkeypatch.setenv("INFERENCE_API_KEY", "gsk-secret")
+    monkeypatch.setenv("LLM_MODEL", "llama-3.3-70b-versatile")
+    get_settings.cache_clear()
+
+    invalid_args = {
+        "summary": "Bad count",
+        "count": 0,  # violates Field(ge=1)
+        "confidence": 0.5,
+        "approved": True,
+        "items": [],
+    }
+    valid_args = {
+        "summary": "Recovered",
+        "count": 1,
+        "confidence": 0.9,
+        "approved": True,
+        "items": [{"title": "Done", "priority": "Low", "assignee": None}],
+    }
+
+    with respx.mock() as mock:
+        route = mock.post("https://api.example.com/v1/chat/completions").mock(
+            side_effect=[
+                httpx.Response(200, json=_tool_call_response("llama-3.3-70b-versatile", invalid_args)),
+                httpx.Response(200, json=_tool_call_response("llama-3.3-70b-versatile", invalid_args)),
+                httpx.Response(200, json=_tool_call_response("llama-3.3-70b-versatile", invalid_args)),
+                httpx.Response(200, json=_tool_call_response("llama-3.3-70b-versatile", valid_args)),
+            ]
+        )
+
+        result = structured_completion(
+            [{"role": "user", "content": "hi"}],
+            _SampleResult,
+        )
+
+    assert route.call_count == 4  # 1 initial + 3 retries
+    assert result.summary == "Recovered"
+
+
+def test_instructor_raises_after_exceeding_3_validation_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", "cloud")
+    monkeypatch.setenv("INFERENCE_API_BASE", "https://api.example.com/v1")
+    monkeypatch.setenv("INFERENCE_API_KEY", "gsk-secret")
+    monkeypatch.setenv("LLM_MODEL", "llama-3.3-70b-versatile")
+    get_settings.cache_clear()
+
+    invalid_args = {
+        "summary": "Always invalid",
+        "count": 0,
+        "confidence": 0.5,
+        "approved": True,
+        "items": [],
+    }
+
+    with respx.mock() as mock:
+        route = mock.post("https://api.example.com/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                200, json=_tool_call_response("llama-3.3-70b-versatile", invalid_args)
+            )
+        )
+
+        with pytest.raises(InstructorRetryException):
+            structured_completion(
+                [{"role": "user", "content": "hi"}],
+                _SampleResult,
+            )
+
+    assert route.call_count == 4
+
+
+def test_rate_limit_429_triggers_exponential_backoff_and_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", "cloud")
+    monkeypatch.setenv("INFERENCE_API_BASE", "https://api.example.com/v1")
+    monkeypatch.setenv("INFERENCE_API_KEY", "gsk-secret")
+    monkeypatch.setenv("LLM_MODEL", "llama-3.3-70b-versatile")
+    get_settings.cache_clear()
+
+    sleeps: list[float] = []
+    monkeypatch.setattr("app.services.llm_client.time.sleep", sleeps.append)
+
+    valid_args = {
+        "summary": "After backoff",
+        "count": 1,
+        "confidence": 0.9,
+        "approved": True,
+        "items": [{"title": "Task", "priority": "Medium", "assignee": None}],
+    }
+
+    with respx.mock() as mock:
+        route = mock.post("https://api.example.com/v1/chat/completions").mock(
+            side_effect=[
+                httpx.Response(429, json={"error": {"message": "rate limit"}}),
+                httpx.Response(
+                    429,
+                    json={"error": {"message": "rate limit"}},
+                    headers={"Retry-After": "3"},
+                ),
+                httpx.Response(200, json=_tool_call_response("llama-3.3-70b-versatile", valid_args)),
+            ]
+        )
+
+        result = structured_completion(
+            [{"role": "user", "content": "hi"}],
+            _SampleResult,
+        )
+
+    assert route.call_count == 3
+    assert len(sleeps) == 2
+    assert sleeps[0] > 0
+    assert sleeps[1] >= 3.0
+    assert result.summary == "After backoff"
+
+
+def test_rate_limit_429_raises_when_retries_exhausted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", "cloud")
+    monkeypatch.setenv("INFERENCE_API_BASE", "https://api.example.com/v1")
+    monkeypatch.setenv("INFERENCE_API_KEY", "gsk-secret")
+    monkeypatch.setenv("LLM_MODEL", "llama-3.3-70b-versatile")
+    get_settings.cache_clear()
+
+    sleeps: list[float] = []
+    monkeypatch.setattr("app.services.llm_client.time.sleep", sleeps.append)
+
+    with respx.mock() as mock:
+        route = mock.post("https://api.example.com/v1/chat/completions").mock(
+            return_value=httpx.Response(429, json={"error": {"message": "rate limit"}})
+        )
+
+        with pytest.raises(openai.RateLimitError):
+            structured_completion(
+                [{"role": "user", "content": "hi"}],
+                _SampleResult,
+            )
+
+    assert route.call_count == 4
+    assert len(sleeps) == 3
+    assert sleeps == sorted(sleeps)
+
+
+def test_secrets_and_messages_are_not_logged(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", "cloud")
+    monkeypatch.setenv("INFERENCE_API_BASE", "https://api.example.com/v1")
+    monkeypatch.setenv("INFERENCE_API_KEY", "gsk-super-secret-api-key")
+    monkeypatch.setenv("LLM_MODEL", "llama-3.3-70b-versatile")
+    get_settings.cache_clear()
+
+    valid_args = {
+        "summary": "Ok",
+        "count": 1,
+        "confidence": 0.9,
+        "approved": True,
+        "items": [{"title": "Task", "priority": "Medium", "assignee": None}],
+    }
+
+    with caplog.at_level(logging.DEBUG), respx.mock() as mock:
+        mock.post("https://api.example.com/v1/chat/completions").mock(
+            return_value=httpx.Response(200, json=_tool_call_response("llama-3.3-70b-versatile", valid_args))
+        )
+        structured_completion(
+            [{"role": "user", "content": "TOP_SECRET_TRANSCRIPT_TEXT"}],
+            _SampleResult,
+        )
+
+    assert "gsk-super-secret-api-key" not in caplog.text
+    assert "TOP_SECRET_TRANSCRIPT_TEXT" not in caplog.text
