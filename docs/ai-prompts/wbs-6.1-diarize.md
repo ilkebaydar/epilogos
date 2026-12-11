@@ -1,5 +1,5 @@
 # AI log — wbs-6.1-diarize
-Member: Furkan Kural · WBS: 6.1 · PR: (linked after opening)
+Member: Furkan Kural · WBS: 6.1 · PR: https://github.com/ilkebaydar/epilogos/pull/13
 
 ## Prompts
 
