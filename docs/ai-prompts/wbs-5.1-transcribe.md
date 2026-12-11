@@ -1,5 +1,5 @@
 # AI log — wbs-5.1-transcribe
-Member: Furkan Kural · WBS: 5.1 · PR: (linked after opening)
+Member: Furkan Kural · WBS: 5.1 · PR: https://github.com/ilkebaydar/epilogos/pull/11
 
 ## Prompts
 
