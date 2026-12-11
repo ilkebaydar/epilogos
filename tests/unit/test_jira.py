@@ -345,3 +345,108 @@ def test_auth_stub_accepts_signed_bearer_and_cookie_and_encrypts_without_env_key
     client.cookies.set("access_token", member_token)
     assert client.get("/api/jira/connection").status_code == 403
 
+
+def test_export_endpoint_enforces_auth_and_meeting_access_and_exports_approved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api import jira
+
+    meeting_id = uuid4()
+    other_meeting_id = uuid4()
+    owner_id = uuid4()
+    stranger_id = uuid4()
+
+    jira.reset_stub_export_store()
+    client = TestClient(app)
+
+    # Unauthenticated -> 401
+    assert client.post(f"/api/meetings/{meeting_id}/export").status_code == 401
+
+    # Viewer -> 403
+    _as_user("Viewer")
+    assert client.post(f"/api/meetings/{meeting_id}/export").status_code == 403
+
+    # Configure Jira connection as Admin
+    _as_user("Admin")
+    client.put(
+        "/api/jira/connection",
+        json={
+            "site_url": "https://example-team.atlassian.net",
+            "account_email": "jira-export@example.com",
+            "api_token": "tok-export",
+            "project_key": "EPI",
+            "issue_type": "Task",
+        },
+    )
+
+    approved_item = jira.StubActionItemRecord(
+        id=uuid4(),
+        meeting_id=meeting_id,
+        title="Ship export",
+        description="Implement inline export.",
+        priority="High",
+        state="approved",
+        export_ref=uuid4(),
+    )
+    pending_item = jira.StubActionItemRecord(
+        id=uuid4(),
+        meeting_id=meeting_id,
+        title="Draft item",
+        description="Not approved yet.",
+        priority="Low",
+        state="pending",
+        export_ref=uuid4(),
+    )
+    jira.seed_stub_meeting_for_export(
+        meeting_id=meeting_id,
+        owner_id=owner_id,
+        items=[approved_item, pending_item],
+    )
+
+    # Stranger Member (not owner, not shared) -> 404 (FR-44 / NFR-18)
+    stranger = SimpleNamespace(id=stranger_id, email="stranger@example.com", role="Member")
+    app.dependency_overrides[jira.get_current_user] = lambda: stranger
+    assert client.post(f"/api/meetings/{meeting_id}/export").status_code == 404
+    assert client.post(f"/api/meetings/{other_meeting_id}/export").status_code == 404
+
+    # Owner Member exports approved item -> 200 with ExportItemResult list
+    owner = SimpleNamespace(id=owner_id, email="owner@example.com", role="Member")
+    app.dependency_overrides[jira.get_current_user] = lambda: owner
+
+    res = client.post(f"/api/meetings/{meeting_id}/export")
+    assert res.status_code == 200
+    payload = res.json()
+    assert len(payload["results"]) == 1
+    assert payload["results"][0]["item_id"] == str(approved_item.id)
+    assert payload["results"][0]["status"] == "created"
+    assert payload["results"][0]["jira_issue_key"].startswith("EPI-")
+    assert payload["results"][0]["error"] is None
+
+    # Re-export reports already_exported
+    res_again = client.post(f"/api/meetings/{meeting_id}/export")
+    assert res_again.status_code == 200
+    assert res_again.json()["results"][0]["status"] == "already_exported"
+    assert (
+        res_again.json()["results"][0]["jira_issue_key"]
+        == payload["results"][0]["jira_issue_key"]
+    )
+    jira.reset_stub_export_store()
+
+
+def test_export_endpoint_returns_400_when_jira_not_configured() -> None:
+    from app.api import jira
+
+    meeting_id = uuid4()
+    owner_id = uuid4()
+    jira.reset_stub_export_store()
+    jira.seed_stub_meeting_for_export(meeting_id=meeting_id, owner_id=owner_id, items=[])
+
+    owner = SimpleNamespace(id=owner_id, email="owner@example.com", role="Member")
+    app.dependency_overrides[jira.get_current_user] = lambda: owner
+
+    client = TestClient(app)
+    res = client.post(f"/api/meetings/{meeting_id}/export")
+    assert res.status_code == 400
+    assert "not configured" in res.json()["detail"].lower()
+    jira.reset_stub_export_store()
+
