@@ -40,3 +40,4 @@ measurement runs once the main API endpoints are merged.
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
 | 2026-12-11 | Mehmet Enes Tekgöz | 12.3 | Claude Code / Opus 5.5 | 556 | 178.6K | 66.9M / 635.5K | $30.84 (5-hour limit 55%, weekly 34%) | usage report 2026-12-11T18:51Z; whole session, cumulative: includes the wbs-12.1 row ($11.77) and is the same total in the wbs-2.1, 3.2, 12.2 and 12.3 logs, count it once | — |
+| 2026-12-12 | Mehmet Enes Tekgöz | 12.3 | Claude Code / Opus 5.5 | 1.2K | 311K | 154.3M / 899.5K | $64.68 (5-hour limit 29%, weekly 43%) | usage report 2026-12-11T22:45Z; whole session, cumulative: includes the earlier rows of this session ($30.84, $44.51, $57.69 in the wbs-3.2 log), count only the latest | — |
