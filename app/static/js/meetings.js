@@ -1,5 +1,6 @@
 // UI-02 meeting list (Yunus, WBS-11.1). FR-11, FR-14, FR-37, FR-44.
-// GET /api/meetings returns what this user may see (owned + shared; Admin: all).
+// GET /api/meetings returns what this user may see (owned + shared; Admin: all), with the
+// action item and decision counts of each meeting (MeetingOut, CONTRACTS §2.8).
 // Queued and failed rows also load GET /api/meetings/{id}/job for the queue position / failed stage.
 // While any job is active the list reloads every few seconds.
 'use strict';
@@ -67,6 +68,12 @@
     return cell;
   }
 
+  // Items exist only after extraction, so other jobs show a dash.
+  function itemsText(m) {
+    if (m.job_status !== 'completed') return '—';
+    return `${plural(m.action_item_count ?? 0, 'action item')} · ${plural(m.decision_count ?? 0, 'decision')}`;
+  }
+
   function row(m) {
     const href = m.job_status === 'completed' ? `/meetings/${m.id}` : `/meetings/${m.id}/progress`;
     const owner = isOwned(m)
@@ -79,6 +86,7 @@
       el('td', { class: 'px-4 py-4' }, formatDate(m.meeting_date)),
       el('td', { class: 'px-4 py-4 text-slate-500' }, formatDateTime(m.uploaded_at)),
       el('td', { class: 'px-4 py-4' }, owner),
+      el('td', { class: 'px-4 py-4 text-slate-500' }, itemsText(m)),
       el('td', { class: 'px-4 py-4' }, statusCell(m)));
     tr.addEventListener('click', (e) => {
       if (!e.target.closest('a, button')) window.location.assign(href);

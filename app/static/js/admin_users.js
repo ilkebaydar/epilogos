@@ -1,5 +1,6 @@
 // UI-08 users and roles (Yunus, WBS-11.1). FR-03, FR-05, FR-06.
-// GET /api/users → [UserOut]; PATCH /api/users/{id}/role {role} → UserOut. Admin only (the API
+// GET /api/users → [UserOut] (id, email, role, created_at; users have no display name, so the
+// e-mail is shown); PATCH /api/users/{id}/role {role} → UserOut. Admin only (the API
 // answers 403 to everyone else). A change is confirmed in a second step; while that step is open
 // or a change is saving, the table is locked so the confirmation always matches what is saved.
 'use strict';
@@ -39,6 +40,7 @@
         el('span', { class: 'font-medium' }, user.email),
         user.id === me.id ? el('span', { class: 'ml-2 text-sm text-slate-500' }, '(you)') : null),
       el('td', { class: 'px-4 py-4' }, select),
+      el('td', { class: 'px-4 py-4 text-slate-500' }, formatDateTime(user.created_at).slice(0, 10)),
       el('td', { class: 'px-4 py-4', 'data-change': '' }));
     select.addEventListener('change', () => changeCell(tr, user, select));
     return tr;

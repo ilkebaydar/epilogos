@@ -1,5 +1,7 @@
 // UI-04 job progress (Yunus, WBS-11.1). FR-10–FR-14, FR-45, FR-46.
 // Polls GET /api/meetings/{id}/job (JobStatusOut) until the job is completed or failed.
+// stage_attempts counts attempts made (at most 4 per stage: first try + 3 retries, CONTRACTS §2.7);
+// checkpoints lists the stages whose checkpoint is saved (FR-45).
 // Re-submit: POST /api/meetings/{id}/job/resubmit → 202 JobStatusOut (Admin, Member).
 'use strict';
 
@@ -9,6 +11,7 @@
   const meetingId = root.dataset.meetingId;
   const POLL_MS = 3000;
   const ORDER = ['queued', ...RUNNING_STAGES, 'completed'];
+  const MAX_ATTEMPTS = Number($('attempt-info').dataset.maxAttempts);
 
   let mode = null; // the meeting's inference mode
   let lastUpdate = null; // null while not polling
@@ -38,6 +41,18 @@
     }
   }
 
+  // A finished stage shows whether its checkpoint was saved. Stages that hold unmasked text
+  // (transcribing) save none, so after a restart they run again (CONTRACTS §2.7).
+  function renderCheckpoint(li, state, job) {
+    const slot = li.querySelector('[data-checkpoint]');
+    if (!slot) return;
+    const saved = (job.checkpoints || []).includes(li.dataset.stage);
+    slot.textContent = state !== 'done' ? '' : saved ? 'checkpoint saved' : 'no checkpoint';
+    slot.className = 'text-sm ' + (saved ? 'font-medium text-emerald-700' : 'text-slate-500');
+  }
+
+  const retries = (n) => `${n} ${n === 1 ? 'retry' : 'retries'}`;
+
   function renderStepper(job) {
     // A failed job stops at its failed stage; otherwise at its status.
     const at = job.status === 'failed' ? job.failed_stage : job.status;
@@ -60,6 +75,7 @@
       }
       setDot(li, state, number);
       li.querySelector('[data-note]').textContent = note;
+      renderCheckpoint(li, state, job);
     });
   }
 
@@ -76,16 +92,20 @@
 
     const stage = job.status === 'failed' ? job.failed_stage : job.status;
     const attempts = (job.stage_attempts || {})[stage];
-    $('attempt-info').textContent = RUNNING_STAGES.includes(stage) && attempts
-      ? `Stage ${stage} · attempt ${attempts} (a stage is retried up to 3 times)`
-      : '';
+    if (RUNNING_STAGES.includes(stage) && attempts) {
+      $('attempt-info').replaceChildren('Stage ', el('strong', {}, stage),
+        ` · attempt ${attempts} of ${MAX_ATTEMPTS} (${retries(attempts - 1)} used, up to ${retries(MAX_ATTEMPTS - 1)})`);
+    } else {
+      $('attempt-info').replaceChildren();
+    }
 
     $('queued-panel').hidden = job.status !== 'queued';
     $('queue-position').textContent = Number.isInteger(job.queue_position) ? job.queue_position : '–';
 
     $('failed-panel').hidden = job.status !== 'failed';
     if (job.status === 'failed') {
-      const where = job.failed_stage ? `The ${job.failed_stage} stage failed` : 'The job failed';
+      const used = attempts > 1 ? ` after ${retries(attempts - 1)}` : '';
+      const where = job.failed_stage ? `The ${job.failed_stage} stage failed${used}` : 'The job failed';
       $('failed-message').textContent = '⚠ ' + where + (job.error_message ? ': ' + job.error_message : '.');
     }
     $('completed-panel').hidden = job.status !== 'completed';

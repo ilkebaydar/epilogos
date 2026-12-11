@@ -20,12 +20,13 @@
 
 <div class="mt-6 grid gap-6 lg:grid-cols-3">
   <div class="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm lg:col-span-2">
-    <table class="w-full min-w-[520px]">
+    <table class="w-full min-w-[640px]">
       <thead>
         <tr class="border-b border-slate-200">
-          <th class="{{ th }}">User</th>
-          <th class="{{ th }}">Role</th>
-          <th class="{{ th }}">Change</th>
+          <th class="{{ th }}" data-col="user">User</th>
+          <th class="{{ th }}" data-col="role">Role</th>
+          <th class="{{ th }}" data-col="registered">Registered</th>
+          <th class="{{ th }}" data-col="change">Change</th>
         </tr>
       </thead>
       <tbody id="users-rows" class="divide-y divide-slate-200"></tbody>

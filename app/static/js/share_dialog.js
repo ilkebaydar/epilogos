@@ -1,5 +1,6 @@
 // UI-09 share and delete dialog (Yunus, WBS-11.1). FR-41–FR-44, NFR-20.
-// Shares: GET/POST /api/meetings/{id}/shares, DELETE .../shares/{user_id} (owner or Admin).
+// Shares: GET/POST /api/meetings/{id}/shares (ShareOut: user_id, email, role),
+// DELETE .../shares/{user_id} (owner or Admin). Sharing needs the exact e-mail; unknown → 404.
 // Delete: DELETE /api/meetings/{id}/recording, DELETE /api/meetings/{id} → 204 (owner or Admin).
 // Opener buttons ([data-opens="share-dialog"]) are shown only to the owner and Admins.
 'use strict';
@@ -28,6 +29,8 @@
       el('span', { class: 'flex-1' }, el('span', { class: 'font-medium' }, email), extra), action);
   }
 
+  const roleText = (role) => (role ? el('span', { class: 'text-slate-500' }, ` · ${role}`) : null);
+
   function shareRow(share) {
     const stop = el('button', {
       type: 'button',
@@ -48,12 +51,14 @@
       }
       stop.disabled = false;
     });
-    return person(share.email, null, stop);
+    return person(share.email, roleText(share.role), stop);
   }
 
   async function loadShares() {
+    // MeetingOut has no owner role, so the owner's role is shown only to the owner.
+    const isMe = meeting.owner_email === me.email;
     const owner = person(meeting.owner_email,
-      meeting.owner_email === me.email ? el('span', { class: 'text-slate-500' }, ' (you)') : null,
+      isMe ? el('span', { class: 'text-slate-500' }, ' (you) · ', me.role) : null,
       el('span', { class: 'rounded-full bg-slate-100 px-3 py-1 text-sm text-slate-600' }, 'Owner'));
     const res = await apiFetch(`${base}/shares`);
     if (!res.ok) {
@@ -75,6 +80,7 @@
     $('share-submit').disabled = true;
     try {
       const res = await apiFetch(`${base}/shares`, { method: 'POST', body: { email } });
+      if (res.status === 404) return showShareError('No registered user has this e-mail address.');
       if (!res.ok) return showShareError(await errorMessage(res));
       input.value = '';
       await loadShares();

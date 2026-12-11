@@ -28,14 +28,15 @@
     </div>
   </div>
   <div class="overflow-x-auto">
-    <table class="w-full min-w-[720px]">
+    <table class="w-full min-w-[880px]">
       <thead>
         <tr class="border-b border-slate-200">
-          <th class="{{ th }}">Title</th>
-          <th class="{{ th }}">Meeting date</th>
-          <th class="{{ th }}">Uploaded</th>
-          <th class="{{ th }}">Owner</th>
-          <th class="{{ th }}">Status</th>
+          <th class="{{ th }}" data-col="title">Title</th>
+          <th class="{{ th }}" data-col="meeting-date">Meeting date</th>
+          <th class="{{ th }}" data-col="uploaded">Uploaded</th>
+          <th class="{{ th }}" data-col="owner">Owner</th>
+          <th class="{{ th }}" data-col="items">Items</th>
+          <th class="{{ th }}" data-col="status">Status</th>
         </tr>
       </thead>
       <tbody id="meetings-rows" class="divide-y divide-slate-200"></tbody>

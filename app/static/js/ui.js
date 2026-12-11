@@ -68,6 +68,11 @@ function formatDate(iso) {
   return iso ? String(iso).slice(0, 10) : '—';
 }
 
+// "1 decision", "3 decisions"
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
 function formatDateTime(iso) {
   if (!iso) return '—';
   const d = new Date(iso);

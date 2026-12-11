@@ -26,6 +26,7 @@
         <span data-dot class="flex h-10 w-10 items-center justify-center rounded-full border-2 border-slate-300 font-semibold text-slate-400">{{ loop.index }}</span>
         <span data-label class="mt-2 font-medium">{{ label }}</span>
         <span data-note class="text-sm text-slate-500"></span>
+        {% if key not in ("queued", "completed") %}<span data-checkpoint="{{ key }}" class="text-sm"></span>{% endif %}
         {% if key == "diarizing" %}<span class="text-xs text-slate-400">local mode only</span>{% endif %}
       </li>
       {% endfor %}
@@ -34,7 +35,7 @@
     <div class="mt-8">
       <div class="flex flex-wrap items-baseline justify-between gap-2">
         <p class="font-semibold">Overall progress · <span id="overall-percent">0</span>%</p>
-        <p id="attempt-info" class="text-sm text-slate-500"></p>
+        <p id="attempt-info" data-max-attempts="4" class="text-sm text-slate-500"></p>
       </div>
       <div id="overall-track" role="progressbar" aria-label="Overall progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" class="mt-2 h-2 rounded-full bg-slate-200"><div id="overall-progress" class="h-2 rounded-full bg-indigo-600" style="width:0%"></div></div>
     </div>
