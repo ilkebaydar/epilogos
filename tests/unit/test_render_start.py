@@ -49,8 +49,12 @@ def fakes(tmp_path: Path) -> Path:
     bin_dir.mkdir()
     log = tmp_path / "log"
     log.mkdir()
-    # The worker keeps running; the web server exits at once, as if it crashed.
-    _fake(bin_dir, "celery", f'echo $$ > {log}/celery.pid; echo "$@" > {log}/celery.args; sleep 30')
+    # The worker keeps running; the web server exits at once, as if it crashed. `exec` keeps the
+    # worker one process, like the real Celery solo pool, so stopping it closes its output too.
+    _fake(
+        bin_dir, "celery",
+        f'echo $$ > {log}/celery.pid; echo "$@" > {log}/celery.args; exec sleep 30',
+    )
     _fake(bin_dir, "uvicorn", f'echo "$@" > {log}/uvicorn.args; echo "$DATABASE_URL" > {log}/db')
     _fake(bin_dir, "alembic", f'echo "$@" > {log}/alembic.args')
     return tmp_path
