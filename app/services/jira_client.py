@@ -1,9 +1,13 @@
-"""Jira Cloud REST v3 client (CONTRACTS §2.4, WBS-10.1).
+"""Jira Cloud REST v3 client (CONTRACTS §2.4, WBS-10.1/10.2).
 
 Uses HTTP Basic auth (account e-mail + API token). Never logs credentials or API tokens.
 """
 
+import time
+from collections.abc import Callable
+from typing import Any
 from urllib.parse import quote
+from uuid import UUID
 
 import httpx
 
@@ -11,6 +15,16 @@ from app.core.config import get_settings
 from app.schemas.jira import JiraConfig, JiraTestResult, JiraUser
 
 REQUEST_TIMEOUT_SECONDS = 15.0
+MAX_CREATE_RETRIES = 3
+INITIAL_BACKOFF_SECONDS = 1.0
+MAX_BACKOFF_SECONDS = 30.0
+_RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+_PRIORITY_MAP = {
+    "high": "High",
+    "medium": "Medium",
+    "low": "Low",
+}
+_sleep: Callable[[float], None] = time.sleep
 
 
 class JiraClientError(RuntimeError):
@@ -175,3 +189,143 @@ def search_users(cfg: JiraConfig, query: str) -> list[JiraUser]:
             )
         )
     return users
+
+
+def create_issue(
+    cfg: JiraConfig,
+    *,
+    summary: str,
+    description: str,
+    priority: str,
+    assignee_account_id: str | None,
+    parent_key: str | None,
+    export_ref: UUID,
+) -> str:
+    """Create a Jira Task or Sub-task idempotently using ``epilogos-<export_ref>`` (FR-35)."""
+    if get_settings().inference_mode == "stub":
+        issue_num = int(export_ref.hex[:4], 16) % 900 + 100
+        return f"{cfg.project_key}-{issue_num}"
+
+    label = f"epilogos-{export_ref}"
+    payload = _build_issue_payload(
+        cfg,
+        summary=summary,
+        description=description,
+        priority=priority,
+        assignee_account_id=assignee_account_id,
+        parent_key=parent_key,
+        label=label,
+    )
+
+    with _build_client(cfg) as client:
+        for attempt in range(MAX_CREATE_RETRIES + 1):
+            existing_key = _find_existing_issue_key(client, label)
+            if existing_key is not None:
+                return existing_key
+
+            try:
+                resp = client.post("/rest/api/3/issue", json=payload)
+            except httpx.RequestError as exc:
+                if attempt >= MAX_CREATE_RETRIES:
+                    raise JiraClientError(
+                        f"Could not reach Jira site ({exc.__class__.__name__})."
+                    ) from exc
+                _sleep(_compute_backoff_seconds(attempt, None))
+                continue
+
+            if resp.status_code in _RETRYABLE_STATUS_CODES:
+                if attempt >= MAX_CREATE_RETRIES:
+                    raise JiraClientError(
+                        f"Jira returned HTTP {resp.status_code} while creating issue."
+                    )
+                _sleep(_compute_backoff_seconds(attempt, resp))
+                continue
+
+            if resp.status_code >= 400:
+                raise JiraClientError(
+                    f"Jira rejected issue creation (HTTP {resp.status_code})."
+                )
+
+            try:
+                data = resp.json()
+            except ValueError as exc:
+                raise JiraClientError("Jira returned an unexpected non-JSON response.") from exc
+
+            key = data.get("key") if isinstance(data, dict) else None
+            if not key:
+                raise JiraClientError("Jira response did not include an issue key.")
+            return str(key)
+
+    raise JiraClientError("Exhausted Jira issue creation retries.")
+
+
+def _find_existing_issue_key(client: httpx.Client, label: str) -> str | None:
+    params = {"jql": f'labels = "{label}"', "fields": "key", "maxResults": 1}
+    for path in ("/rest/api/3/search", "/rest/api/3/search/jql"):
+        try:
+            resp = client.get(path, params=params)
+        except httpx.RequestError:
+            return None
+        if resp.status_code in (404, 410) and path == "/rest/api/3/search":
+            continue
+        if resp.status_code >= 400:
+            return None
+        try:
+            data = resp.json()
+        except ValueError:
+            return None
+        issues = data.get("issues") if isinstance(data, dict) else None
+        if isinstance(issues, list) and issues:
+            first = issues[0]
+            if isinstance(first, dict) and first.get("key"):
+                return str(first["key"])
+        return None
+    return None
+
+
+def _build_issue_payload(
+    cfg: JiraConfig,
+    *,
+    summary: str,
+    description: str,
+    priority: str,
+    assignee_account_id: str | None,
+    parent_key: str | None,
+    label: str,
+) -> dict[str, Any]:
+    cleaned_parent = parent_key.strip() if parent_key else None
+    cleaned_assignee = assignee_account_id.strip() if assignee_account_id else None
+    mapped_priority = _PRIORITY_MAP.get(priority.strip().lower(), "Medium")
+
+    paragraph_content = [{"type": "text", "text": description}] if description else []
+    fields: dict[str, Any] = {
+        "project": {"key": cfg.project_key},
+        "summary": summary,
+        "description": {
+            "type": "doc",
+            "version": 1,
+            "content": [{"type": "paragraph", "content": paragraph_content}],
+        },
+        "issuetype": {"name": "Sub-task" if cleaned_parent else cfg.issue_type},
+        "priority": {"name": mapped_priority},
+        "labels": [label],
+    }
+    if cleaned_parent:
+        fields["parent"] = {"key": cleaned_parent}
+    if cleaned_assignee:
+        fields["assignee"] = {"accountId": cleaned_assignee}
+    return {"fields": fields}
+
+
+def _compute_backoff_seconds(attempt: int, response: httpx.Response | None) -> float:
+    delay = min(INITIAL_BACKOFF_SECONDS * (2**attempt), MAX_BACKOFF_SECONDS)
+    if response is not None:
+        retry_after = response.headers.get("retry-after")
+        if retry_after is not None:
+            try:
+                parsed = float(retry_after)
+            except ValueError:
+                parsed = 0.0
+            if parsed > 0:
+                delay = max(delay, min(parsed, MAX_BACKOFF_SECONDS))
+    return float(delay)

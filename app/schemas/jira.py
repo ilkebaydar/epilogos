@@ -44,6 +44,12 @@ class ExportItemResult(BaseModel):
     error: str | None = None
 
 
+class JiraExportResponse(BaseModel):
+    """Response body for POST /api/meetings/{id}/export."""
+
+    results: list[ExportItemResult]
+
+
 class JiraConfig(BaseModel):
     """In-memory Jira configuration with decrypted API token (never serialized to clients)."""
 
