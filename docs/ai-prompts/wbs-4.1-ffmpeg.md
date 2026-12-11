@@ -79,3 +79,4 @@ reviewers; the PR states what was not measured.
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
+| 2026-12-12 | Furkan Kural | 4.1 | Claude Code / Opus 5.5 | 362 | 257.8K | 37.8M / 448.1K | n/a | `/usage` screen, whole session (covers WBS-4.1, 5.1, 6.1, 6.2, 6.3 and the review; not repeated in the other logs) | #9 |
