@@ -1,0 +1,121 @@
+"""Jira integration Pydantic schemas (CONTRACTS §2.8, WBS-10.1/10.2)."""
+
+from datetime import datetime
+from typing import Literal
+from urllib.parse import urlparse
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+def _strip_required(value: str, field_name: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError(f"{field_name} must not be empty")
+    return cleaned
+
+
+def _normalize_site_url(value: str) -> str:
+    cleaned = value.strip().rstrip("/")
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("site_url must be a valid http(s) URL")
+    return cleaned
+
+
+class ExportItemResult(BaseModel):
+    """Per-item outcome returned by POST /api/meetings/{id}/export."""
+
+    item_id: UUID
+    status: Literal["created", "already_exported", "failed"]
+    jira_issue_key: str | None = None
+    error: str | None = None
+
+
+class JiraConfig(BaseModel):
+    """In-memory Jira configuration with decrypted API token (never serialized to clients)."""
+
+    site_url: str
+    account_email: str
+    api_token: str = Field(repr=False)
+    project_key: str
+    issue_type: str = "Task"
+
+    @field_validator("site_url")
+    @classmethod
+    def _validate_site_url(cls, value: str) -> str:
+        return _normalize_site_url(value)
+
+    @field_validator("account_email", "api_token", "project_key")
+    @classmethod
+    def _validate_non_empty(cls, value: str, info: object) -> str:
+        field_name = getattr(info, "field_name", "value")
+        return _strip_required(value, str(field_name))
+
+    @field_validator("issue_type")
+    @classmethod
+    def _normalize_issue_type(cls, value: str) -> str:
+        return value.strip() or "Task"
+
+
+class JiraConnectionIn(BaseModel):
+    """Request body for PUT /api/jira/connection (api_token optional on update)."""
+
+    site_url: str
+    account_email: str
+    api_token: str | None = Field(default=None, repr=False)
+    project_key: str
+    issue_type: str = "Task"
+
+    @field_validator("site_url")
+    @classmethod
+    def _validate_site_url(cls, value: str) -> str:
+        return _normalize_site_url(value)
+
+    @field_validator("account_email", "project_key")
+    @classmethod
+    def _validate_non_empty(cls, value: str, info: object) -> str:
+        field_name = getattr(info, "field_name", "value")
+        return _strip_required(value, str(field_name))
+
+    @field_validator("api_token")
+    @classmethod
+    def _normalize_optional_token(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @field_validator("issue_type")
+    @classmethod
+    def _normalize_issue_type(cls, value: str) -> str:
+        return value.strip() or "Task"
+
+
+class JiraConnectionOut(BaseModel):
+    """Response body for GET/PUT /api/jira/connection — never returns the token."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    site_url: str
+    account_email: str
+    project_key: str
+    issue_type: str
+    has_token: bool
+    last_test_result: str | None = None
+    last_tested_at: datetime | None = None
+
+
+class JiraTestResult(BaseModel):
+    """Response body for POST /api/jira/connection/test."""
+
+    ok: bool
+    message: str
+
+
+class JiraUser(BaseModel):
+    """Assignable Jira project user returned by GET /api/jira/users?q=."""
+
+    account_id: str
+    display_name: str
+    email: str | None = None

@@ -1,0 +1,219 @@
+// UI-07 Jira connection settings page (Admin only). Owner: İlke (WBS-10.1).
+'use strict';
+
+(async function initAdminJira() {
+  const layout = document.getElementById('jira-layout');
+  const notice = document.getElementById('non-admin-notice');
+  const form = document.getElementById('jira-form');
+  const siteUrlInput = document.getElementById('site-url');
+  const emailInput = document.getElementById('account-email');
+  const tokenInput = document.getElementById('api-token');
+  const tokenBadge = document.getElementById('token-stored-badge');
+  const replaceTokenBtn = document.getElementById('replace-token-btn');
+  const projectKeyInput = document.getElementById('project-key');
+  const issueTypeSelect = document.getElementById('issue-type');
+  const banner = document.getElementById('status-banner');
+  const lastTestMeta = document.getElementById('last-test-meta');
+  const testBtn = document.getElementById('test-btn');
+  const saveBtn = document.getElementById('save-btn');
+
+  let hasStoredToken = false;
+  let replacingToken = false;
+
+  try {
+    const user = await getCurrentUser();
+    if (user.role !== 'Admin') {
+      layout.hidden = true;
+      notice.hidden = false;
+      return;
+    }
+  } catch {
+    return;
+  }
+
+  function showBanner(kind, title, message) {
+    banner.hidden = false;
+    if (kind === 'error') {
+      banner.className = 'rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800';
+    } else if (kind === 'success') {
+      banner.className = 'rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800';
+    } else {
+      banner.className = 'rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700';
+    }
+    banner.textContent = title ? `${title} ${message}` : message;
+  }
+
+  function clearBanner() {
+    banner.hidden = true;
+    banner.textContent = '';
+  }
+
+  function setTokenState(stored, editing) {
+    hasStoredToken = stored;
+    replacingToken = editing;
+
+    if (stored && !editing) {
+      tokenInput.value = '';
+      tokenInput.placeholder = '••••••••••••••••••••';
+      tokenInput.disabled = true;
+      tokenInput.required = false;
+      tokenBadge.hidden = false;
+      replaceTokenBtn.hidden = false;
+      replaceTokenBtn.textContent = 'Replace';
+    } else if (stored && editing) {
+      tokenInput.value = '';
+      tokenInput.placeholder = 'Enter new Atlassian API token';
+      tokenInput.disabled = false;
+      tokenInput.required = false;
+      tokenBadge.hidden = true;
+      replaceTokenBtn.hidden = false;
+      replaceTokenBtn.textContent = 'Keep stored';
+      tokenInput.focus();
+    } else {
+      tokenInput.placeholder = 'Paste Atlassian API token';
+      tokenInput.disabled = false;
+      tokenInput.required = true;
+      tokenBadge.hidden = true;
+      replaceTokenBtn.hidden = true;
+    }
+  }
+
+  function ensureIssueTypeOption(issueType) {
+    const target = issueType || 'Task';
+    const exists = Array.from(issueTypeSelect.options).some((opt) => opt.value === target);
+    if (!exists) {
+      const opt = document.createElement('option');
+      opt.value = target;
+      opt.textContent = target;
+      issueTypeSelect.appendChild(opt);
+    }
+    issueTypeSelect.value = target;
+  }
+
+  function formatTimestamp(isoString) {
+    if (!isoString) return '';
+    const dt = new Date(isoString);
+    if (Number.isNaN(dt.getTime())) return isoString;
+    return dt.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+  }
+
+  function applyConnectionState(data) {
+    siteUrlInput.value = data.site_url || '';
+    emailInput.value = data.account_email || '';
+    projectKeyInput.value = data.project_key || '';
+    ensureIssueTypeOption(data.issue_type || 'Task');
+    setTokenState(Boolean(data.has_token), false);
+    testBtn.disabled = !data.has_token;
+
+    if (data.last_tested_at && data.last_test_result === 'ok') {
+      lastTestMeta.textContent =
+        `Last successful test: ${formatTimestamp(data.last_tested_at)} · ` +
+        `project ${data.project_key} · account ${data.account_email}`;
+    } else if (data.last_tested_at && data.last_test_result) {
+      lastTestMeta.textContent = `Last test: ${formatTimestamp(data.last_tested_at)} (failed)`;
+      showBanner('error', 'Connection test failed.', data.last_test_result);
+    } else {
+      lastTestMeta.textContent = 'Not tested yet.';
+    }
+  }
+
+  async function extractErrorDetail(res) {
+    try {
+      const err = await res.json();
+      if (typeof err.detail === 'string') return err.detail;
+      if (Array.isArray(err.detail) && err.detail.length > 0) {
+        return err.detail.map((item) => item.msg || JSON.stringify(item)).join('; ');
+      }
+    } catch {
+      // ignore non-JSON error body
+    }
+    return `HTTP ${res.status}`;
+  }
+
+  replaceTokenBtn.addEventListener('click', () => {
+    if (!hasStoredToken) return;
+    setTokenState(true, !replacingToken);
+  });
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    clearBanner();
+    saveBtn.disabled = true;
+
+    const rawToken = !tokenInput.disabled ? tokenInput.value.trim() : '';
+    const body = {
+      site_url: siteUrlInput.value.trim(),
+      account_email: emailInput.value.trim(),
+      project_key: projectKeyInput.value.trim().toUpperCase(),
+      issue_type: issueTypeSelect.value || 'Task',
+    };
+    if (rawToken) {
+      body.api_token = rawToken;
+    }
+
+    try {
+      const res = await apiFetch('/api/jira/connection', { method: 'PUT', body });
+      if (!res.ok) {
+        showBanner('error', 'Could not save connection.', await extractErrorDetail(res));
+        return;
+      }
+      const data = await res.json();
+      applyConnectionState(data);
+      showBanner('success', 'Connection saved.', 'Run "Test connection" to verify access.');
+    } catch (err) {
+      showBanner('error', 'Could not save connection.', err.message || 'Request failed.');
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  testBtn.addEventListener('click', async () => {
+    clearBanner();
+    testBtn.disabled = true;
+    const originalLabel = testBtn.textContent;
+    testBtn.textContent = 'Testing...';
+
+    try {
+      const res = await apiFetch('/api/jira/connection/test', { method: 'POST' });
+      if (!res.ok) {
+        showBanner('error', 'Connection test failed.', await extractErrorDetail(res));
+        return;
+      }
+      const result = await res.json();
+      if (result.ok) {
+        showBanner('success', 'Connection test succeeded.', result.message);
+      } else {
+        showBanner('error', 'Connection test failed.', result.message);
+      }
+
+      const refreshed = await apiFetch('/api/jira/connection');
+      if (refreshed.ok) {
+        const data = await refreshed.json();
+        if (data.last_tested_at && data.last_test_result === 'ok') {
+          lastTestMeta.textContent =
+            `Last successful test: ${formatTimestamp(data.last_tested_at)} · ` +
+            `project ${data.project_key} · account ${data.account_email}`;
+        } else if (data.last_tested_at) {
+          lastTestMeta.textContent = `Last test: ${formatTimestamp(data.last_tested_at)} (failed)`;
+        }
+      }
+    } catch (err) {
+      showBanner('error', 'Connection test failed.', err.message || 'Request failed.');
+    } finally {
+      testBtn.textContent = originalLabel;
+      testBtn.disabled = !hasStoredToken;
+    }
+  });
+
+  try {
+    const res = await apiFetch('/api/jira/connection');
+    if (res.ok) {
+      applyConnectionState(await res.json());
+    } else if (res.status === 403) {
+      layout.hidden = true;
+      notice.hidden = false;
+    }
+  } catch {
+    // 401 redirect already handled by apiFetch
+  }
+})();

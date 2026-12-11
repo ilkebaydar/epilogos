@@ -2,5 +2,105 @@
 {# UI-07 Jira connection (Admin). Owner: İlke (WBS-10.1): this template + static/js/admin_jira.js. Route is in app/api/pages.py (Yunus). #}
 {% block title %}Jira connection · Epilogos{% endblock %}
 {% block content %}
-<h1 class="text-3xl font-semibold">Jira connection</h1>
+<div class="space-y-6">
+  <div>
+    <h1 class="text-3xl font-semibold text-slate-900">Jira connection</h1>
+    <p class="mt-1 text-sm text-slate-600">
+      Approved action items are exported to this Jira Cloud project. Only Admins can see and change this page.
+    </p>
+  </div>
+
+  <div id="non-admin-notice" hidden
+       class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+    Only Admins can view or modify the Jira Cloud connection.
+  </div>
+
+  <div id="jira-layout" class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+    <form id="jira-form"
+          class="space-y-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2">
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label for="site-url" class="block text-sm font-medium text-slate-700">Jira Cloud site</label>
+          <input id="site-url" name="site_url" type="url" required
+                 placeholder="https://example-team.atlassian.net"
+                 class="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200">
+        </div>
+        <div>
+          <label for="account-email" class="block text-sm font-medium text-slate-700">Account e-mail</label>
+          <input id="account-email" name="account_email" type="email" required
+                 placeholder="jira-export@example.com"
+                 class="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200">
+        </div>
+      </div>
+
+      <div>
+        <label for="api-token" class="block text-sm font-medium text-slate-700">API token</label>
+        <div class="mt-1.5 flex items-center gap-2">
+          <div class="relative flex-1">
+            <input id="api-token" name="api_token" type="password" autocomplete="new-password"
+                   placeholder="Paste Atlassian API token"
+                   class="w-full rounded-lg border border-slate-300 px-3 py-2 pr-36 text-sm text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200">
+            <span id="token-stored-badge" hidden
+                  class="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
+              Stored encrypted
+            </span>
+          </div>
+          <button id="replace-token-btn" type="button" hidden
+                  class="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+            Replace
+          </button>
+        </div>
+        <p class="mt-1.5 text-xs text-slate-500">The token is never shown again after it is saved.</p>
+      </div>
+
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label for="project-key" class="block text-sm font-medium text-slate-700">Target project</label>
+          <input id="project-key" name="project_key" type="text" required
+                 placeholder="EPI"
+                 class="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm uppercase text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200">
+        </div>
+        <div>
+          <label for="issue-type" class="block text-sm font-medium text-slate-700">Issue type</label>
+          <select id="issue-type" name="issue_type"
+                  class="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200">
+            <option value="Task" selected>Task</option>
+            <option value="Story">Story</option>
+            <option value="Bug">Bug</option>
+          </select>
+          <p class="mt-1.5 text-xs text-slate-500">
+            Items without a parent use this issue type; items with a parent become sub-tasks of it.
+          </p>
+        </div>
+      </div>
+
+      <div id="status-banner" hidden class="rounded-lg border px-4 py-3 text-sm"></div>
+
+      <div class="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-4">
+        <p id="last-test-meta" class="text-xs text-slate-500">Not tested yet.</p>
+        <div class="flex items-center gap-3">
+          <button id="test-btn" type="button"
+                  class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
+            Test connection
+          </button>
+          <button id="save-btn" type="submit"
+                  class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
+            Save connection
+          </button>
+        </div>
+      </div>
+    </form>
+
+    <aside class="h-fit rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+      <h2 class="text-base font-semibold text-slate-900">Before the first export</h2>
+      <ul class="mt-3 space-y-2.5 text-sm text-slate-600">
+        <li>• The account must be able to create issues in the target project.</li>
+        <li>• Create the API token in your Atlassian account settings and paste it here.</li>
+        <li>• Test the connection after every change. The test checks the site, the credentials, the project and the issue type.</li>
+        <li>• Members choose Jira assignees from the users of this project during review.</li>
+      </ul>
+    </aside>
+  </div>
+</div>
 {% endblock %}
+{% block scripts %}<script src="/static/js/admin_jira.js" defer></script>{% endblock %}
