@@ -1,5 +1,5 @@
 # AI log — wbs-6.3-benchmark
-Member: Furkan Kural · WBS: 6.3 · PR: (linked after opening)
+Member: Furkan Kural · WBS: 6.3 · PR: https://github.com/ilkebaydar/epilogos/pull/19
 
 ## Prompts
 
@@ -162,7 +162,10 @@ prepare the 6.3 branch and PR text with these results, geçmişte yaptığımız
 
 ## Token usage
 
-The first session (WBS-4.1 to 6.3 and the review, up to 12 Dec 00:48) is recorded once, in `wbs-4.1-ffmpeg.md` (PR #9). The row below is the later work (B1/B2 runs and this branch).
+All of this pipeline work (WBS-4.1, 5.1, 6.1, 6.2, 6.3, the review and the B1/B2 runs) ran in one
+Claude Code session, from its start to the reading below. The row is that session's running total;
+it includes the earlier reading in `wbs-4.1-ffmpeg.md` (PR #9), so count only the latest.
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
+| 2026-12-12 | Furkan Kural | 6.3 | Claude Code / Opus 5.5 | 476 | 271K | 56.1M / 683.4K | $29.63 (session limit 14%, weekly 13%) | `/usage` report 2026-12-12T07:07:40Z; running total for the session, includes the row in wbs-4.1; count only the latest. Covers the whole session from its start (WBS-4.1, 5.1, 6.1, 6.2, 6.3, review, B1/B2) | #19 |
