@@ -237,3 +237,27 @@ async def test_logout_clears_both_cookies(db_client: httpx.AsyncClient, db: Asyn
     assert all("max-age=0" in h for h in cookies.values())
     assert "path=/api/auth" in cookies["refresh_token"]
     assert (await db_client.get("/api/auth/me")).status_code == 401
+
+
+# --- bcrypt off the event loop (review of #25: NFR-06) ----------------------------------------
+
+
+async def test_password_hashing_runs_in_the_thread_pool(
+    db_client: httpx.AsyncClient, db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.api import auth
+
+    calls: list[str] = []
+    real = auth.run_in_threadpool
+
+    async def _spy(func, *args, **kwargs):  # type: ignore[no-untyped-def]
+        calls.append(func.__name__)
+        return await real(func, *args, **kwargs)
+
+    monkeypatch.setattr(auth, "run_in_threadpool", _spy)
+    await db_client.post(
+        "/api/auth/register", json={"email": "pool@example.com", "password": PASSWORD}
+    )
+    await _login(db_client, "pool@example.com")
+    await _login(db_client, "nobody-pool@example.com")
+    assert calls == ["hash_password", "verify_password", "verify_password"]

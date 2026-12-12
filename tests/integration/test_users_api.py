@@ -108,3 +108,27 @@ async def test_the_last_admin_cannot_be_demoted(
         f"/api/users/{admin.id}/role", json={"role": "Member"}, headers=bearer(second)
     )
     assert res.status_code == 200
+
+
+async def test_admin_rows_are_locked_while_checking_the_last_admin(
+    db_client: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    # Two Admins demoting each other at once must not both pass the count (review of #25).
+    from sqlalchemy import event
+
+    statements: list[str] = []
+    sync_engine = (await db.connection()).sync_connection.engine
+
+    def _record(conn, cursor, statement, *args):  # type: ignore[no-untyped-def]
+        statements.append(statement)
+
+    event.listen(sync_engine, "before_cursor_execute", _record)
+    try:
+        admin, other = await make_user(db, "Admin"), await make_user(db, "Admin")
+        res = await db_client.patch(
+            f"/api/users/{other.id}/role", json={"role": "Member"}, headers=bearer(admin)
+        )
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", _record)
+    assert res.status_code == 200
+    assert any("FOR UPDATE" in s and "roles" in s for s in statements)
