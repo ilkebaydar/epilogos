@@ -1,6 +1,6 @@
 // UI-03 upload (Yunus, WBS-11.1). FR-07, FR-08, FR-09.
-// Checks format, size and (when the browser can read it) duration before sending, naming the rule
-// that failed. The server checks again: its message is shown as it is.
+// Checks format, file size and (when the browser can read it) duration before sending, naming
+// the rule that failed. The server checks again: its message is shown as it is.
 // POST /api/meetings (multipart: file, title, meeting_date?, speaker_count_hint?) → 201 MeetingOut,
 // then the job progress page. XMLHttpRequest is used because fetch() reports no upload progress.
 // The form starts locked and is unlocked once the role is known (Viewers cannot upload).
@@ -63,7 +63,7 @@
       return { ok: false, rule: 'format', message: 'only MP4, MKV or WAV files are accepted.' };
     }
     if (file.size > MAX_MB * 1024 * 1024) {
-      return { ok: false, rule: 'size', message: `the file is ${sizeText(file.size)}; at most ${sizeLimit} is accepted.` };
+      return { ok: false, rule: 'file size', message: `the file is ${sizeText(file.size)}; at most ${sizeLimit} is accepted.` };
     }
     const seconds = await readDuration(file);
     if (seconds !== null && seconds > MAX_MIN * 60) {
@@ -223,7 +223,10 @@
       } else if (req.status === 401) {
         redirectToLogin();
       } else if (req.status === 413) {
-        fail(`Rejected — size: at most ${sizeLimit} is accepted.`);
+        // The server names the rule itself ("Rejected by the file size rule: ..."), AC-06.
+        fail(body && typeof body.detail === 'string' && body.detail
+          ? body.detail
+          : `Rejected — file size: at most ${sizeLimit} is accepted.`);
       } else {
         const detail = body && typeof body.detail === 'string' ? body.detail
           : body && Array.isArray(body.detail) && body.detail[0]?.msg ? body.detail[0].msg
