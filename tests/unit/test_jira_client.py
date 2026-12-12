@@ -7,6 +7,7 @@ import pytest
 import respx
 from pydantic import ValidationError
 
+from app.core.config import get_settings
 from app.schemas.jira import (
     JiraConfig,
     JiraConnectionIn,
@@ -229,3 +230,48 @@ def test_search_users_raises_jira_client_error_on_upstream_failure() -> None:
 
     assert "503" in str(exc_info.value)
     assert "secret-should-not-leak" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://example-team.atlassian.net",
+        "http://169.254.169.254",
+        "https://169.254.169.254/latest/meta-data",
+        "https://127.0.0.1:8080",
+        "https://localhost/jira",
+    ],
+)
+def test_site_url_rejects_non_https_and_internal_hosts(bad_url: str) -> None:
+    with pytest.raises(ValidationError):
+        JiraConnectionIn(
+            site_url=bad_url,
+            account_email="admin@example.com",
+            api_token="tok-123",
+            project_key="EPI",
+        )
+
+
+def test_jira_client_stub_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("INFERENCE_MODE", "stub")
+    get_settings.cache_clear()
+    try:
+        cfg = JiraConfig(
+            site_url="https://example-team.atlassian.net",
+            account_email="admin@example.com",
+            api_token="tok-123",
+            project_key="EPI",
+            issue_type="Task",
+        )
+        res = jira_client.test_connection(cfg)
+        assert res.ok is True
+        assert "EPI" in res.message
+
+        users = jira_client.search_users(cfg, "ada")
+        assert len(users) == 1
+        assert users[0].account_id == "stub-user-1"
+    finally:
+        monkeypatch.delenv("APP_ENV", raising=False)
+        monkeypatch.delenv("INFERENCE_MODE", raising=False)
+        get_settings.cache_clear()
