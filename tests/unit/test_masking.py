@@ -2,6 +2,7 @@
 
 import json
 import logging
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -92,6 +93,29 @@ def test_value_after_a_spoken_cue_is_masked(text: str, expected: str, kind: str)
     result = mask_text(text)
     assert result.text == expected
     assert result.counts == _only(kind)
+
+
+@pytest.mark.parametrize(
+    "password",
+    ["hunter22", "Kedi2024!", "Tr0ub4dor&3", "88214573", "blueOcean", "correcthorsebatterystaple"],
+)
+def test_password_needs_a_digit_symbol_mixed_case_or_passphrase_length(password: str) -> None:
+    # Rule C (Abdul): digit, symbol or MixedCase, or >= 12 characters (passphrases).
+    assert mask_text(f"the password is {password} ok").text == "the password is [password masked] ok"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The password is the same as last sprint.",
+        "The password is wrong, I tried it twice.",
+        "The admin password was changed yesterday.",
+        "The password is somewhere in Slack.",
+        "The password is pending approval.",
+    ],
+)
+def test_short_ordinary_word_after_password_cue_stays_readable(text: str) -> None:
+    assert mask_text(text).text == text
 
 
 def test_cue_followed_by_an_ordinary_word_is_not_a_token_or_key() -> None:
@@ -190,7 +214,7 @@ def _score() -> tuple[float, float, int, int, int]:
 
 
 def test_seeded_set_recall_is_at_least_90_percent_and_precision_is_reported(
-    record_property: pytest.RecordProperty,
+    record_property: Callable[[str, object], None],
 ) -> None:
     recall, precision, true_pos, false_pos, total = _score()
     record_property("masking_recall", round(recall, 4))
