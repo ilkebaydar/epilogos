@@ -70,6 +70,23 @@ resume point (FR-45, AC-53, AC-54). The error message holds only the error type,
 `include=["app.workers.tasks"]` in `celery_app.py`. Still open: dispatching (who sends
 `process_job` after an upload, and running `recover_interrupted` at worker start) and resubmit.
 
+### P5 — 2026-12-12 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, yaz
+
+(Answer to the agent's proposal to write the dispatching tests: the order comes from the
+database, not from the Celery queue.)
+
+**Result:** Tests first, seen failing: 5 integration tests in `test_process_job.py` and 4 unit tests
+in `test_tasks.py`. Then in `app/workers/tasks.py`: `drain_queue(db)` runs `next_job` jobs until
+none waits (a failed job does not stop the queue), `start_worker(db)` runs `recover_interrupted`
+and commits, the Celery task `process_next` drains the queue, `kick_worker()` is for the upload
+and resubmit endpoints, and `on_worker_ready` (Celery `worker_ready` signal) recovers interrupted
+jobs and then sends `process_next` (FR-10, FR-45, FR-46, AC-55, AC-56). 407 unit and integration
+tests pass (only the 7 `test_jira.py` failures from PR #17 remain); `tasks.py` 94 %.
+**Kept / changed / rejected:** Kept. Not yet tried with a real Celery worker: to do after PR #17
+merges and the compose image is rebuilt from this branch. Resubmit waits for auth (WBS-1.2).
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
