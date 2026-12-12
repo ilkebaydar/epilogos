@@ -9,7 +9,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, require_role
@@ -43,10 +43,21 @@ async def change_role(
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     if user.role.name == RoleName.ADMIN and payload.role != RoleName.ADMIN:
-        admins = await db.scalar(
-            select(func.count()).select_from(User).join(Role).where(Role.name == RoleName.ADMIN)
+        # Lock the Admin rows until commit, so two Admins demoting each other at the same moment
+        # cannot both see "2 Admins" and leave none.
+        admin_ids = (
+            (
+                await db.execute(
+                    select(User.id)
+                    .join(Role)
+                    .where(Role.name == RoleName.ADMIN)
+                    .with_for_update(of=User)
+                )
+            )
+            .scalars()
+            .all()
         )
-        if admins == 1:
+        if len(admin_ids) == 1:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="This is the last Admin; make another user Admin first",

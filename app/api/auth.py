@@ -14,6 +14,7 @@ expires (30 min access, 7 days refresh).
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -85,7 +86,9 @@ async def register(payload: RegisterIn, db: Annotated[AsyncSession, Depends(get_
             detail="An account with this e-mail address already exists",
         )
     member = (await db.execute(select(Role).where(Role.name == RoleName.MEMBER))).scalar_one()
-    user = User(email=payload.email, password_hash=hash_password(payload.password), role=member)
+    # bcrypt takes ~0.2 s: run it in the thread pool so other requests are not blocked (NFR-06).
+    password_hash = await run_in_threadpool(hash_password, payload.password)
+    user = User(email=payload.email, password_hash=password_hash, role=member)
     db.add(user)
     try:
         await db.commit()
@@ -105,9 +108,10 @@ async def login(
 ) -> TokenOut:
     user = (await db.execute(select(User).where(User.email == payload.email))).scalar_one_or_none()
     if user is None:
-        verify_password(payload.password, DUMMY_PASSWORD_HASH)  # same time as a wrong password
+        # Same time as a wrong password; in the thread pool like every bcrypt call (NFR-06).
+        await run_in_threadpool(verify_password, payload.password, DUMMY_PASSWORD_HASH)
         raise _invalid_login()
-    if not verify_password(payload.password, user.password_hash):
+    if not await run_in_threadpool(verify_password, payload.password, user.password_hash):
         raise _invalid_login()
     return _issue_tokens(response, user)
 
