@@ -1,6 +1,48 @@
 {% extends "base.html" %}
-{# UI-08 users and roles (Admin). Owner: Yunus (WBS-11.1). #}
+{# UI-08 users and roles (Admin). Owner: Yunus (WBS-11.1). FR-03, FR-05, FR-06. #}
+{% set th = "px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500" %}
 {% block title %}Users and roles · Epilogos{% endblock %}
 {% block content %}
 <h1 class="text-3xl font-semibold">Users and roles</h1>
+<p class="mt-2 text-slate-500">Every user has exactly one role. New users register as Members.</p>
+
+<p id="admin-only" hidden class="mt-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
+  Only Admins can see and change roles.
+</p>
+
+<div id="role-confirm" hidden role="alertdialog" aria-labelledby="role-confirm-text"
+     class="mt-6 flex flex-wrap items-center gap-4 rounded-xl border border-sky-200 bg-sky-50 px-5 py-4">
+  <p id="role-confirm-text" class="flex-1 text-sky-900"></p>
+  <button id="role-confirm-cancel" type="button" class="rounded-lg border border-slate-300 bg-white px-4 py-2 font-medium hover:bg-slate-50">Cancel</button>
+  <button id="role-confirm-ok" type="button" class="rounded-lg bg-indigo-700 px-4 py-2 font-medium text-white hover:bg-indigo-800 disabled:opacity-50">Change role</button>
+</div>
+<p id="users-error" role="alert" hidden class="mt-6 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-rose-800"></p>
+
+<div class="mt-6 grid gap-6 lg:grid-cols-3">
+  <div class="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm lg:col-span-2">
+    <table class="w-full min-w-[640px]">
+      <thead>
+        <tr class="border-b border-slate-200">
+          <th class="{{ th }}" data-col="user">User</th>
+          <th class="{{ th }}" data-col="role">Role</th>
+          <th class="{{ th }}" data-col="registered">Registered</th>
+          <th class="{{ th }}" data-col="change">Change</th>
+        </tr>
+      </thead>
+      <tbody id="users-rows" class="divide-y divide-slate-200"></tbody>
+    </table>
+  </div>
+  <aside class="h-fit rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+    <h2 class="text-lg font-semibold">What each role may do</h2>
+    <dl class="mt-4 divide-y divide-slate-200">
+      <div class="py-3"><dt class="font-semibold">Admin</dt>
+        <dd class="text-sm text-slate-500">Everything a Member can do, sees all meetings, manages roles and the Jira connection.</dd></div>
+      <div class="py-3"><dt class="font-semibold">Member</dt>
+        <dd class="text-sm text-slate-500">Uploads recordings, renames speakers, reviews, approves or rejects items, exports to Jira and shares own meetings.</dd></div>
+      <div class="py-3"><dt class="font-semibold">Viewer</dt>
+        <dd class="text-sm text-slate-500">Reads the meetings shared with them. Cannot upload, edit, approve, reject, export or rename speakers.</dd></div>
+    </dl>
+  </aside>
+</div>
 {% endblock %}
+{% block scripts %}<script src="/static/js/admin_users.js"></script>{% endblock %}

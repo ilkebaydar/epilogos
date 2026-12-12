@@ -42,7 +42,14 @@ async def meetings_page(request: Request) -> HTMLResponse:  # UI-02
 
 @router.get("/upload")
 async def upload_page(request: Request) -> HTMLResponse:  # UI-03
-    return render(request, "upload.html", active="upload")
+    s = get_settings()
+    return render(
+        request,
+        "upload.html",
+        active="upload",
+        max_upload_mb=s.max_upload_mb,
+        max_duration_min=s.max_duration_min,
+    )
 
 
 @router.get("/meetings/{meeting_id}/progress")

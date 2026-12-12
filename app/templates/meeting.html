@@ -3,8 +3,16 @@
 {% block title %}Meeting · Epilogos{% endblock %}
 {% block content %}
 <div id="meeting" data-meeting-id="{{ meeting_id }}">
-  <nav class="text-sm text-slate-500"><a href="/" class="hover:underline">Meetings</a> /</nav>
-  <h1 id="meeting-title" class="mt-2 text-3xl font-semibold">Meeting</h1>
+  <nav class="text-sm text-slate-500"><a href="/" class="hover:underline">Meetings</a> / <span id="crumb-title"></span></nav>
+  <div class="mt-2 flex flex-wrap items-start justify-between gap-4">
+    <div class="flex flex-wrap items-center gap-4">
+      <h1 id="meeting-title" class="text-3xl font-semibold">Meeting</h1>
+      <span id="status-chip"></span>
+    </div>
+    <button id="share-button" type="button" data-opens="share-dialog" hidden
+            class="rounded-lg border border-slate-300 bg-white px-4 py-2 font-medium hover:bg-slate-50">⇪ Share</button>
+  </div>
+  <p id="meeting-error" role="alert" hidden class="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-rose-800"></p>
 
   <div class="mt-6 flex gap-6 border-b border-slate-200" role="tablist">
     <button type="button" role="tab" data-tab="transcript"
