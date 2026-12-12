@@ -49,3 +49,17 @@ def test_invalid_email_is_refused(monkeypatch: pytest.MonkeyPatch, no_db: list) 
     _answers(monkeypatch, "s3cret-pass", "s3cret-pass")
     assert create_admin.main(["not-an-email"]) != 0
     assert no_db == []
+
+
+def test_existing_account_exits_non_zero_without_echoing_the_password(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def _exists(email: str, password: str) -> str:
+        raise create_admin.AccountExistsError(email)
+
+    monkeypatch.setattr(create_admin, "_run", _exists)
+    _answers(monkeypatch, "s3cret-pass", "s3cret-pass")
+    assert create_admin.main(["taken@example.com"]) != 0
+    err = capsys.readouterr().err
+    assert "already exists" in err
+    assert "s3cret-pass" not in err
