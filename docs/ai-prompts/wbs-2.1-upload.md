@@ -47,3 +47,4 @@ broker cannot be reached the upload still succeeds and the job waits in the data
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
 | 2026-12-11 | Mehmet Enes Tekgöz | 2.1 | Claude Code / Opus 5.5 | 556 | 178.6K | 66.9M / 635.5K | $30.84 (5-hour limit 55%, weekly 34%) | usage report 2026-12-11T18:51Z; whole session, cumulative: includes the wbs-12.1 row ($11.77) and is the same total in the wbs-2.1, 3.2, 12.2 and 12.3 logs, count it once | — |
+| 2026-12-12 | Mehmet Enes Tekgöz | 2.1 | Claude Code / Opus 5.5 | 2.2K | 551K | 257M / 1.3M | $107.28 (5-hour limit 87%, weekly 57%) | usage report 2026-12-12T07:28Z; whole session, cumulative: includes the earlier rows of this session ($30.84, $44.51, $57.69, $64.68) and is the same total in the wbs-2.1, 3.2, 12.2 and 12.3 logs, count only the latest, once | #26 |
