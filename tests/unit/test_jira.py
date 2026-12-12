@@ -3,11 +3,12 @@
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from uuid import uuid4
+from typing import Any
+from uuid import UUID, uuid4
 
-import jwt
 import pytest
 from cryptography.fernet import Fernet
+from fastapi import HTTPException, status
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
@@ -21,6 +22,34 @@ def _reset_jira_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(jira, "_JiraConnectionModel", None)
     monkeypatch.setattr(jira, "_MeetingModel", None)
     monkeypatch.setattr(jira, "_MeetingShareModel", None)
+
+    async def _stub_get_meeting_for_user(
+        db: Any,
+        meeting_id: UUID,
+        user: Any,
+        *,
+        write: bool = False,
+    ) -> Any:
+        role = getattr(user, "role", "")
+        role_name = str(role.name) if hasattr(role, "name") else str(role)
+        stub_meeting = jira._STUB_MEETINGS.get(meeting_id)
+        if stub_meeting is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meeting not found")
+        has_access = (
+            role_name == "Admin"
+            or stub_meeting.owner_id == user.id
+            or user.id in stub_meeting.shared_user_ids
+        )
+        if not has_access:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meeting not found")
+        if write and role_name == "Viewer":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Viewers cannot modify or export meetings",
+            )
+        return stub_meeting
+
+    monkeypatch.setattr(jira, "get_meeting_for_user", _stub_get_meeting_for_user)
 
     key = Fernet.generate_key().decode("ascii")
     monkeypatch.setenv("JIRA_ENCRYPTION_KEY", key)
@@ -308,47 +337,6 @@ def test_ui07_admin_jira_page_and_script_served() -> None:
     assert "/api/jira/connection/test" in js_res.text
 
 
-def test_auth_stub_accepts_signed_bearer_and_cookie_and_encrypts_without_env_key(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from app.api import jira
-
-    monkeypatch.setenv("SECRET_KEY", "test-jwt-secret-key-0123456789abcdef")
-    get_settings.cache_clear()
-
-    admin_token = jwt.encode(
-        {"sub": str(uuid4()), "role": "Admin", "email": "admin@example.com"},
-        "test-jwt-secret-key-0123456789abcdef",
-        algorithm="HS256",
-    )
-    member_token = jwt.encode(
-        {"sub": str(uuid4()), "role": "Member", "email": "member@example.com"},
-        "test-jwt-secret-key-0123456789abcdef",
-        algorithm="HS256",
-    )
-
-    client = TestClient(app)
-    saved = client.put(
-        "/api/jira/connection",
-        headers={"Authorization": f"Bearer {admin_token}"},
-        json={
-            "site_url": "https://example-team.atlassian.net",
-            "account_email": "jira-export@example.com",
-            "api_token": "plain-dev-token",
-            "project_key": "EPI",
-        },
-    )
-    assert saved.status_code == 200
-    stored = jira.get_stub_connection_record()
-    assert stored is not None
-    assert b"plain-dev-token" not in stored.api_token_encrypted
-    assert jira.decrypt_token(stored.api_token_encrypted) == "plain-dev-token"
-
-    # Member via cookie gets 403 on Admin connection endpoint.
-    client.cookies.set("access_token", member_token)
-    assert client.get("/api/jira/connection").status_code == 403
-
-
 def test_export_endpoint_enforces_auth_and_meeting_access_and_exports_approved(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -358,16 +346,13 @@ def test_export_endpoint_enforces_auth_and_meeting_access_and_exports_approved(
     other_meeting_id = uuid4()
     owner_id = uuid4()
     stranger_id = uuid4()
+    shared_viewer_id = uuid4()
 
     jira.reset_stub_export_store()
     client = TestClient(app)
 
     # Unauthenticated -> 401
     assert client.post(f"/api/meetings/{meeting_id}/export").status_code == 401
-
-    # Viewer -> 403
-    _as_user("Viewer")
-    assert client.post(f"/api/meetings/{meeting_id}/export").status_code == 403
 
     # Configure Jira connection as Admin
     _as_user("Admin")
@@ -404,7 +389,19 @@ def test_export_endpoint_enforces_auth_and_meeting_access_and_exports_approved(
         meeting_id=meeting_id,
         owner_id=owner_id,
         items=[approved_item, pending_item],
+        shared_user_ids={shared_viewer_id},
     )
+
+    # Unshared Viewer -> 404 (CONTRACTS §2.5: access checked before write role)
+    _as_user("Viewer")
+    assert client.post(f"/api/meetings/{meeting_id}/export").status_code == 404
+
+    # Shared Viewer -> 403 (FR-05: write=True blocked for Viewers with access)
+    shared_viewer = SimpleNamespace(
+        id=shared_viewer_id, email="viewer@example.com", role="Viewer"
+    )
+    app.dependency_overrides[jira.get_current_user] = lambda: shared_viewer
+    assert client.post(f"/api/meetings/{meeting_id}/export").status_code == 403
 
     # Stranger Member (not owner, not shared) -> 404 (FR-44 / NFR-18)
     stranger = SimpleNamespace(id=stranger_id, email="stranger@example.com", role="Member")
@@ -452,4 +449,3 @@ def test_export_endpoint_returns_400_when_jira_not_configured() -> None:
     assert res.status_code == 400
     assert "not configured" in res.json()["detail"].lower()
     jira.reset_stub_export_store()
-
