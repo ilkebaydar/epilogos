@@ -18,6 +18,10 @@ from app.main import app
 def _reset_jira_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     from app.api import jira
 
+    monkeypatch.setattr(jira, "_JiraConnectionModel", None)
+    monkeypatch.setattr(jira, "_MeetingModel", None)
+    monkeypatch.setattr(jira, "_MeetingShareModel", None)
+
     key = Fernet.generate_key().decode("ascii")
     monkeypatch.setenv("JIRA_ENCRYPTION_KEY", key)
     get_settings.cache_clear()
