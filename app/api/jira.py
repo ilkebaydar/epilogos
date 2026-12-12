@@ -31,10 +31,11 @@ from app.schemas.jira import (
     JiraConfig,
     JiraConnectionIn,
     JiraConnectionOut,
+    JiraExportResponse,
     JiraTestResult,
     JiraUser,
 )
-from app.services import jira_client
+from app.services import export_service, jira_client
 from app.services.jira_client import JiraClientError
 
 # --- Contract fallback 1: app/core/crypto.py (Abdul, WBS-1.3)
@@ -126,11 +127,115 @@ except ImportError:  # pragma: no cover - fallback until WBS-1.2 lands
         return _dependency
 
 
-# --- Contract fallback 3: app/db/models/ JiraConnection (Abdul, WBS-1.1)
+# --- Contract fallback 3: app/db/models/ JiraConnection & Meeting (Abdul, WBS-1.1)
 try:
     from app.db.models import JiraConnection as _JiraConnectionModel  # type: ignore[attr-defined]
+    from app.db.models import Meeting as _MeetingModel  # type: ignore[attr-defined]
+    from app.db.models import MeetingShare as _MeetingShareModel  # type: ignore[attr-defined]
 except ImportError:  # pragma: no cover - fallback until WBS-1.1 lands
     _JiraConnectionModel = None
+    _MeetingModel = None
+    _MeetingShareModel = None
+
+
+@dataclass
+class StubActionItemRecord:
+    """In-memory stand-in matching ``action_items`` columns from CONTRACTS §1."""
+
+    id: UUID
+    meeting_id: UUID
+    title: str
+    description: str
+    priority: str = "Medium"
+    assignee_name: str | None = None
+    jira_account_id: str | None = None
+    parent_issue_key: str | None = None
+    state: str = "pending"
+    export_ref: UUID | None = None
+    jira_issue_key: str | None = None
+
+
+@dataclass
+class StubMeetingRecord:
+    """In-memory stand-in matching ``meetings`` + shares for export tests."""
+
+    id: UUID
+    owner_id: UUID
+    shared_user_ids: set[UUID]
+    items: list[StubActionItemRecord]
+
+
+_STUB_MEETINGS: dict[UUID, StubMeetingRecord] = {}
+
+
+def reset_stub_export_store() -> None:
+    """Clear the in-memory meetings/items stub (used by unit tests)."""
+    _STUB_MEETINGS.clear()
+
+
+def seed_stub_meeting_for_export(
+    *,
+    meeting_id: UUID,
+    owner_id: UUID,
+    items: list[StubActionItemRecord],
+    shared_user_ids: set[UUID] | None = None,
+) -> None:
+    """Seed an in-memory meeting with action items for unit tests."""
+    _STUB_MEETINGS[meeting_id] = StubMeetingRecord(
+        id=meeting_id,
+        owner_id=owner_id,
+        shared_user_ids=set(shared_user_ids or ()),
+        items=items,
+    )
+
+
+try:
+    from app.api.deps import get_meeting_for_user
+except ImportError:  # pragma: no cover - fallback until WBS-1.2 lands
+
+    async def get_meeting_for_user(
+        db: AsyncSession,
+        meeting_id: UUID,
+        user: Any,
+        *,
+        write: bool = False,
+    ) -> Any:
+        role = getattr(user, "role", "")
+        role_name = str(role.name) if hasattr(role, "name") else str(role)
+        if write and role_name == "Viewer":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Viewers cannot modify or export meetings",
+            )
+
+        if _MeetingModel is not None:
+            result = await db.execute(select(_MeetingModel).where(_MeetingModel.id == meeting_id))
+            meeting = result.scalar_one_or_none()
+            if meeting is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meeting not found")
+            if role_name == "Admin" or meeting.owner_id == user.id:
+                return meeting
+            if _MeetingShareModel is not None:
+                share_res = await db.execute(
+                    select(_MeetingShareModel).where(
+                        _MeetingShareModel.meeting_id == meeting_id,
+                        _MeetingShareModel.user_id == user.id,
+                    )
+                )
+                if share_res.scalar_one_or_none() is not None:
+                    return meeting
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meeting not found")
+
+        stub_meeting = _STUB_MEETINGS.get(meeting_id)
+        if stub_meeting is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meeting not found")
+        if (
+            role_name == "Admin"
+            or stub_meeting.owner_id == user.id
+            or user.id in stub_meeting.shared_user_ids
+        ):
+            return stub_meeting
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meeting not found")
 
 
 @dataclass
@@ -339,3 +444,29 @@ async def search_jira_users(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(exc),
         ) from exc
+
+
+@router.post("/meetings/{meeting_id}/export", response_model=JiraExportResponse)
+async def export_meeting_to_jira(
+    meeting_id: UUID,
+    user: Annotated[Any, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> JiraExportResponse:
+    """Export all approved action items of ``meeting_id`` to Jira Cloud inline (FR-31–FR-36)."""
+    meeting = await get_meeting_for_user(db, meeting_id, user, write=True)
+    row = await _load_connection(db)
+    if row is None or not row.api_token_encrypted:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Jira connection is not configured",
+        )
+
+    cfg = _to_jira_config(row)
+    stub_items = getattr(meeting, "items", None) if _MeetingModel is None else None
+    results = await export_service.export_meeting_action_items(
+        db,
+        meeting.id,
+        cfg,
+        items=stub_items,
+    )
+    return JiraExportResponse(results=results)

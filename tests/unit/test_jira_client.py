@@ -1,6 +1,7 @@
 """WBS-10.1: unit tests for app/schemas/jira.py and app/services/jira_client.py."""
 
 import base64
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -275,3 +276,197 @@ def test_jira_client_stub_mode(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("APP_ENV", raising=False)
         monkeypatch.delenv("INFERENCE_MODE", raising=False)
         get_settings.cache_clear()
+def test_create_issue_stub_mode_is_deterministic_without_network(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", "stub")
+    get_settings.cache_clear()
+
+    cfg = _sample_config()
+    ref = uuid4()
+
+    with respx.mock(assert_all_called=False) as mock:
+        first = jira_client.create_issue(
+            cfg,
+            summary="Update CI",
+            description="Add ruff check.",
+            priority="High",
+            assignee_account_id=None,
+            parent_key=None,
+            export_ref=ref,
+        )
+        second = jira_client.create_issue(
+            cfg,
+            summary="Update CI",
+            description="Add ruff check.",
+            priority="High",
+            assignee_account_id=None,
+            parent_key=None,
+            export_ref=ref,
+        )
+        assert len(mock.calls) == 0
+
+    assert first.startswith("EPI-")
+    assert first == second
+
+
+def test_create_issue_task_and_subtask_payloads_and_priority_mapping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    monkeypatch.setenv("INFERENCE_MODE", "cloud")
+    get_settings.cache_clear()
+
+    cfg = _sample_config(issue_type="Task")
+    ref_task = uuid4()
+    ref_sub = uuid4()
+
+    with respx.mock() as mock:
+        search_route = mock.get(
+            "https://example-team.atlassian.net/rest/api/3/search"
+        ).mock(return_value=httpx.Response(200, json={"issues": []}))
+        create_route = mock.post(
+            "https://example-team.atlassian.net/rest/api/3/issue"
+        ).mock(
+            side_effect=[
+                httpx.Response(201, json={"key": "EPI-12"}),
+                httpx.Response(201, json={"key": "EPI-13"}),
+            ]
+        )
+
+        task_key = jira_client.create_issue(
+            cfg,
+            summary="Build Docker image",
+            description="Ensure Python 3.11.",
+            priority="High",
+            assignee_account_id="acc-furkan",
+            parent_key=None,
+            export_ref=ref_task,
+        )
+        sub_key = jira_client.create_issue(
+            cfg,
+            summary="Add healthcheck",
+            description="Check /health.",
+            priority="Medium",
+            assignee_account_id=None,
+            parent_key="EPI-12",
+            export_ref=ref_sub,
+        )
+
+    assert task_key == "EPI-12"
+    assert sub_key == "EPI-13"
+    assert search_route.call_count == 2
+
+    task_body = json.loads(create_route.calls[0].request.content)["fields"]
+    assert task_body["project"] == {"key": "EPI"}
+    assert task_body["issuetype"] == {"name": "Task"}
+    assert task_body["priority"] == {"name": "High"}
+    assert task_body["assignee"] == {"accountId": "acc-furkan"}
+    assert f"epilogos-{ref_task}" in task_body["labels"]
+    assert "parent" not in task_body
+
+    sub_body = json.loads(create_route.calls[1].request.content)["fields"]
+    assert sub_body["issuetype"] == {"name": "Sub-task"}
+    assert sub_body["parent"] == {"key": "EPI-12"}
+    assert sub_body["priority"] == {"name": "Medium"}
+    assert "assignee" not in sub_body
+    assert f"epilogos-{ref_sub}" in sub_body["labels"]
+
+
+def test_create_issue_idempotent_returns_existing_key_from_jql_fr35_ac42(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", "cloud")
+    get_settings.cache_clear()
+
+    cfg = _sample_config()
+    ref = uuid4()
+
+    with respx.mock(assert_all_called=False) as mock:
+        search_route = mock.get(
+            "https://example-team.atlassian.net/rest/api/3/search",
+            params={"jql": f'labels = "epilogos-{ref}"', "fields": "key", "maxResults": 1},
+        ).mock(return_value=httpx.Response(200, json={"issues": [{"key": "EPI-99"}]}))
+        create_route = mock.post(
+            "https://example-team.atlassian.net/rest/api/3/issue"
+        ).mock(return_value=httpx.Response(201, json={"key": "EPI-100"}))
+
+        key = jira_client.create_issue(
+            cfg,
+            summary="Already created before crash",
+            description="Desc",
+            priority="Low",
+            assignee_account_id=None,
+            parent_key=None,
+            export_ref=ref,
+        )
+
+    assert key == "EPI-99"
+    assert search_route.called
+    assert not create_route.called
+
+
+def test_create_issue_retries_429_and_5xx_with_backoff_and_raises_after_exhaustion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", "cloud")
+    get_settings.cache_clear()
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(jira_client, "_sleep", sleeps.append)
+
+    cfg = _sample_config(api_token="secret-token")
+    ref = uuid4()
+
+    with respx.mock() as mock:
+        mock.get("https://example-team.atlassian.net/rest/api/3/search").mock(
+            return_value=httpx.Response(200, json={"issues": []})
+        )
+        create_route = mock.post("https://example-team.atlassian.net/rest/api/3/issue").mock(
+            side_effect=[
+                httpx.Response(429, headers={"Retry-After": "2"}),
+                httpx.Response(503, text="Upstream error"),
+                httpx.Response(201, json={"key": "EPI-77"}),
+            ]
+        )
+
+        key = jira_client.create_issue(
+            cfg,
+            summary="Retry succeeds",
+            description="Desc",
+            priority="Medium",
+            assignee_account_id=None,
+            parent_key=None,
+            export_ref=ref,
+        )
+
+    assert key == "EPI-77"
+    assert create_route.call_count == 3
+    assert len(sleeps) == 2
+    assert sleeps[0] >= 2.0
+
+    sleeps.clear()
+    with respx.mock() as mock:
+        mock.get("https://example-team.atlassian.net/rest/api/3/search").mock(
+            return_value=httpx.Response(200, json={"issues": []})
+        )
+        mock.post("https://example-team.atlassian.net/rest/api/3/issue").mock(
+            return_value=httpx.Response(502, text="Bad Gateway")
+        )
+
+        with pytest.raises(JiraClientError) as exc_info:
+            jira_client.create_issue(
+                cfg,
+                summary="Always fails",
+                description="Desc",
+                priority="High",
+                assignee_account_id=None,
+                parent_key=None,
+                export_ref=uuid4(),
+            )
+
+    assert "502" in str(exc_info.value)
+    assert "secret-token" not in str(exc_info.value)
+    assert len(sleeps) == jira_client.MAX_CREATE_RETRIES
+
