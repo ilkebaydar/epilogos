@@ -19,6 +19,29 @@ follows CONTRACTS §2.2. Tests written first and seen failing.
 guessing Abdul's models and rewriting the endpoints when they land, so the endpoints in
 `app/api/meetings.py` are wired after WBS-1.1/1.2.
 
+### P2 — 2026-12-12 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, başla
+
+(Answer to the agent's proposal to rebase this branch onto `project-template` after Abdul's
+models and auth (#17, #25) merged, and to write the upload and delete endpoints test-first.)
+
+**Result:** Tests first, seen failing: `tests/integration/test_meetings_upload.py` (21 tests on
+PostgreSQL, `probe` and the worker message replaced by fakes) and `tests/unit/test_meetings_kick.py`.
+Then `app/api/meetings.py`: `POST /api/meetings` (Admin/Member only, FR-07; title and file name
+checked before anything is stored; streamed to `MEDIA_DIR/<id>/original.<fmt>` with a stop at the
+size limit; `probe` in the thread pool; every rejection names its rule and leaves nothing behind;
+meeting, media file and `queued` job created; the worker told), `DELETE /api/meetings/{id}/recording`
+(FR-42) and `DELETE /api/meetings/{id}` (FR-43): owner or Admin, rows removed first and then the
+files and the meeting folder (NFR-20). `MeetingOut` in `app/schemas/meetings.py`, fields as in
+CONTRACTS §2.8. Unit 446 passed, integration + security 83 passed, coverage 92 %.
+**Kept / changed / rejected:** Kept, with two decisions made by the agent and shown to Enes: a
+recording cannot be deleted while its job is waiting or running (409), because the worker still
+reads it (AC-34 speaks of a completed meeting); and the worker is told with
+`celery_app.send_task("app.workers.tasks.process_next")` instead of importing `kick_worker` from
+`app/workers/tasks.py`, which is in the unmerged PR #22, so this PR does not depend on it. If the
+broker cannot be reached the upload still succeeds and the job waits in the database.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
