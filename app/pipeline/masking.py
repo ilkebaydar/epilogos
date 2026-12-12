@@ -73,7 +73,9 @@ _FORMATS: list[tuple[str, re.Pattern[str]]] = [
 # --- 2. Spoken cues: "<cue> [for the x] is|was|:|= <value>" --------------------------------------
 
 _QUALIFIER = r"(?:\s+(?:for|of|on|to)(?:\s+[\w.-]+){1,4}?)?"  # "password for the staging db"
-_LINK = r"\s*(?:\bis\b|\bwas\b|[:=])\s*[\"']?"
+# "is", "was", ":" or "=" - and "is"/"was" may be followed by ":", "=" or a dash ("is: x",
+# "was = x", "is - x"), which speech-to-text and chat often produce.
+_LINK = r"\s*(?:(?:\bis\b|\bwas\b)\s*[:=\-–—]?|[:=])\s*[\"']?"
 _VALUE = r"(?P<value>[^\s\"'\[\]]+)"  # never starts at "[": placeholders stay untouched
 
 _CUES: list[tuple[str, re.Pattern[str]]] = [
