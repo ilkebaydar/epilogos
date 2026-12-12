@@ -40,9 +40,13 @@ from app.services.jira_client import JiraClientError
 
 # --- Contract fallback 1: app/core/crypto.py (Abdul, WBS-1.3)
 try:
+    from app.core.crypto import DecryptionError
     from app.core.crypto import decrypt as decrypt_token
     from app.core.crypto import encrypt as encrypt_token
 except ImportError:  # pragma: no cover - fallback until WBS-1.3 lands
+
+    class DecryptionError(ValueError):
+        pass
 
     def _fernet() -> Fernet:
         settings = get_settings()
@@ -356,10 +360,19 @@ def _to_connection_out(row: Any | None) -> JiraConnectionOut:
 
 
 def _to_jira_config(row: Any) -> JiraConfig:
+    try:
+        plain_token = decrypt_token(row.api_token_encrypted)
+    except DecryptionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc)
+            or "Stored Jira token could not be decrypted; an Admin must re-enter the Jira token.",
+        ) from None
+
     return JiraConfig(
         site_url=row.site_url,
         account_email=row.account_email,
-        api_token=decrypt_token(row.api_token_encrypted),
+        api_token=plain_token,
         project_key=row.project_key,
         issue_type=row.issue_type,
     )
