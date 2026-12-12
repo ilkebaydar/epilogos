@@ -11,6 +11,12 @@
   unmasked text there (FR-45). On resume the chain starts after the last resume point (AC-53,
   AC-54).
 
+Dispatching (FR-10, FR-46): the order lives in the database, not in the Celery queue. When the
+worker starts it runs ``start_worker`` (interrupted jobs, AC-55, AC-56) and sends
+``process_next``, which runs ``drain_queue``: take ``next_job`` and run it, until nothing waits.
+After an upload the API calls ``kick_worker()``. Extra ``process_next`` messages are harmless:
+the worker runs one task at a time and a drain with nothing waiting does nothing.
+
 Stage runners: ``async def run(ctx: StageContext) -> StageResult``. ``STUB_RUNNERS`` are
 placeholders; Yunus replaces them with the real modules in WBS-3.4 by passing other runners or
 by changing ``DEFAULT_RUNNERS``.
@@ -22,6 +28,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from celery.signals import worker_ready
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import Checkpoint, Job, Meeting
 from app.db.session import worker_session
 from app.workers.celery_app import celery_app
+from app.workers.queueing import next_job, recover_interrupted
 from app.workers.stages import (
     MAX_ATTEMPTS,
     STAGES,
@@ -140,6 +148,25 @@ async def run_job(
     return job.status
 
 
+async def drain_queue(
+    db: AsyncSession, *, runners: Mapping[str, Runner] | None = None
+) -> list[uuid.UUID]:
+    """Run waiting jobs one by one in processing order until none is left; return their ids."""
+    done: list[uuid.UUID] = []
+    while (job := await next_job(db)) is not None:
+        await run_job(db, job.id, runners=runners)
+        done.append(job.id)
+    return done
+
+
+async def start_worker(db: AsyncSession) -> list[uuid.UUID]:
+    """Worker start: fail interrupted jobs that used their last attempt, keep the others for
+    ``drain_queue`` (which takes them first). Returns the ids that will be resumed."""
+    resumed = await recover_interrupted(db)
+    await db.commit()
+    return resumed
+
+
 async def _process(job_id: uuid.UUID) -> str:
     async with worker_session() as db:
         return await run_job(db, job_id)
@@ -149,3 +176,31 @@ async def _process(job_id: uuid.UUID) -> str:
 def process_job(job_id: str) -> str:
     """Celery entry point: sync, so it runs the async chain in its own event loop."""
     return asyncio.run(_process(uuid.UUID(job_id)))
+
+
+async def _drain() -> list[uuid.UUID]:
+    async with worker_session() as db:
+        return await drain_queue(db)
+
+
+async def _recover() -> list[uuid.UUID]:
+    async with worker_session() as db:
+        return await start_worker(db)
+
+
+@celery_app.task(name="app.workers.tasks.process_next")
+def process_next() -> list[str]:
+    """Celery entry point: run every waiting job in order."""
+    return [str(job_id) for job_id in asyncio.run(_drain())]
+
+
+def kick_worker() -> None:
+    """Called by the API after a job is queued (upload, resubmit)."""
+    process_next.delay()
+
+
+@worker_ready.connect
+def on_worker_ready(**_signal: Any) -> None:
+    """Interrupted jobs first (FR-45, FR-46), then everything that waits."""
+    asyncio.run(_recover())
+    process_next.delay()
