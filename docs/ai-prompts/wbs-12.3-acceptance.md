@@ -1,5 +1,5 @@
 # AI log — wbs-12.3-acceptance
-Member: Mehmet Enes Tekgöz · WBS: 12.3 · PR: <link when opened>
+Member: Mehmet Enes Tekgöz · WBS: 12.3 · PR: https://github.com/ilkebaydar/epilogos/pull/21
 
 ## Prompts
 
