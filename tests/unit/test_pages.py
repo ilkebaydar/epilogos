@@ -1,10 +1,13 @@
 """WBS-3.1: every page route from CONTRACTS §2.6 renders its template inside base.html.
 WBS-11.1: UI-01 login/register, UI-02 list, UI-03 upload, UI-04 progress, UI-08 users, UI-09 dialog.
 
-Page behaviour lives in static/js; these tests check the server-rendered markup the scripts rely on.
+Page behaviour lives in static/js; these tests check the server-rendered markup the scripts rely on,
+plus the rule names in upload.js that AC-06 quotes (the clicking itself is not run in CI).
 """
 
+import re
 from html.parser import HTMLParser
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,6 +28,8 @@ PAGES = [
 ]
 
 client = TestClient(app)
+
+UPLOAD_JS = Path(__file__).resolve().parents[2] / "app" / "static" / "js" / "upload.js"
 
 
 @pytest.mark.parametrize("path", PAGES)
@@ -147,6 +152,25 @@ def test_upload_page_ui03_limits_come_from_settings() -> None:
     assert p.by_id["meeting-date"]["name"] == "meeting_date"
     assert "upload-progress" in p.by_id
     assert "/static/js/upload.js" in p.scripts
+
+
+def test_upload_js_names_the_rules_as_in_ac06() -> None:
+    # AC-06: the message names the rule "format", "file size" or "duration".
+    rules = re.findall(r"rule: '([^']+)'", UPLOAD_JS.read_text(encoding="utf-8"))
+    assert {"format", "file size", "duration"} <= set(rules)
+    assert "size" not in rules
+
+
+def test_upload_js_413_shows_server_detail_else_names_file_size() -> None:
+    src = UPLOAD_JS.read_text(encoding="utf-8")
+    branch = re.search(r"req\.status === 413\) \{(.*?)\n\s*\} else", src, re.DOTALL)
+    assert branch, "no 413 branch in upload.js"
+    code = branch.group(1)
+    # The server's message ("Rejected by the file size rule: ...") wins when it sent a string.
+    assert "typeof body.detail === 'string'" in code
+    assert "body.detail" in code.replace("typeof body.detail", "")
+    assert "Rejected — file size:" in code
+    assert "Rejected — size:" not in code
 
 
 @pytest.mark.parametrize(("mode", "shown"), [("local", True), ("cloud", False), ("stub", False)])
