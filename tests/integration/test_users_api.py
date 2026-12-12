@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.db.models import User
+from app.db.models import Role, User
 from tests.auth_helpers import bearer, make_user, use_test_secret
 
 
@@ -20,8 +20,12 @@ def _secret(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 async def _role_of(db: AsyncSession, user: User) -> str:
-    db.expire_all()
-    return (await db.execute(select(User).where(User.id == user.id))).scalar_one().role.name
+    """The role stored in the database (a plain query, no cached ORM objects)."""
+    return (
+        await db.execute(
+            select(Role.name).join(User, User.role_id == Role.id).where(User.id == user.id)
+        )
+    ).scalar_one()
 
 
 async def test_only_an_admin_lists_users(db_client: httpx.AsyncClient, db: AsyncSession) -> None:
