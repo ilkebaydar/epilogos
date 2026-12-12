@@ -1,5 +1,5 @@
 # AI log — wbs-2.1-upload
-Member: Mehmet Enes Tekgöz · WBS: 2.1 · PR: <link when opened>
+Member: Mehmet Enes Tekgöz · WBS: 2.1 · PR: https://github.com/ilkebaydar/epilogos/pull/26
 
 ## Prompts
 
