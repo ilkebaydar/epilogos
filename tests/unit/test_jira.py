@@ -1,0 +1,347 @@
+"""WBS-10.1: unit tests for app/api/jira.py and UI-07 (admin_jira.html + admin_jira.js)."""
+
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from uuid import uuid4
+
+import jwt
+import pytest
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+
+from app.core.config import get_settings
+from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def _reset_jira_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    from app.api import jira
+
+    key = Fernet.generate_key().decode("ascii")
+    monkeypatch.setenv("JIRA_ENCRYPTION_KEY", key)
+    get_settings.cache_clear()
+    jira.reset_stub_connection_store()
+    app.dependency_overrides.clear()
+    yield
+    app.dependency_overrides.clear()
+    jira.reset_stub_connection_store()
+    get_settings.cache_clear()
+
+
+def _as_user(role: str, email: str | None = None) -> None:
+    from app.api import jira
+
+    user = SimpleNamespace(
+        id=uuid4(),
+        email=email or f"{role.lower()}@example.com",
+        role=role,
+    )
+    app.dependency_overrides[jira.get_current_user] = lambda: user
+
+
+def test_unauthenticated_jira_endpoints_return_401() -> None:
+    client = TestClient(app)
+
+    assert client.get("/api/jira/connection").status_code == 401
+    assert (
+        client.put(
+            "/api/jira/connection",
+            json={
+                "site_url": "https://example-team.atlassian.net",
+                "account_email": "admin@example.com",
+                "api_token": "tok",
+                "project_key": "EPI",
+            },
+        ).status_code
+        == 401
+    )
+    assert client.post("/api/jira/connection/test").status_code == 401
+    assert client.get("/api/jira/users?q=Fur").status_code == 401
+
+
+@pytest.mark.parametrize("role", ["Member", "Viewer"])
+def test_non_admin_cannot_read_save_or_test_jira_connection_fr04_ac04(role: str) -> None:
+    _as_user(role)
+    client = TestClient(app)
+
+    assert client.get("/api/jira/connection").status_code == 403
+    assert (
+        client.put(
+            "/api/jira/connection",
+            json={
+                "site_url": "https://example-team.atlassian.net",
+                "account_email": "admin@example.com",
+                "api_token": "tok",
+                "project_key": "EPI",
+            },
+        ).status_code
+        == 403
+    )
+    assert client.post("/api/jira/connection/test").status_code == 403
+
+
+def test_viewer_cannot_search_jira_users_but_member_can() -> None:
+    from app.api import jira
+    from app.schemas.jira import JiraUser
+
+    _as_user("Viewer")
+    client = TestClient(app)
+    assert client.get("/api/jira/users?q=Fur").status_code == 403
+
+    _as_user("Admin")
+    client.put(
+        "/api/jira/connection",
+        json={
+            "site_url": "https://example-team.atlassian.net",
+            "account_email": "jira@example.com",
+            "api_token": "secret-token",
+            "project_key": "EPI",
+            "issue_type": "Task",
+        },
+    )
+
+    seen_queries: list[str] = []
+
+    def _fake_search(cfg: object, query: str) -> list[JiraUser]:
+        seen_queries.append(query)
+        return [JiraUser(account_id="acc-1", display_name="Furkan K.", email=None)]
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(jira.jira_client, "search_users", _fake_search)
+    try:
+        _as_user("Member")
+        res = client.get("/api/jira/users?q=Fur")
+        assert res.status_code == 200
+        assert res.json() == [
+            {"account_id": "acc-1", "display_name": "Furkan K.", "email": None}
+        ]
+        assert seen_queries == ["Fur"]
+    finally:
+        monkeypatch.undo()
+
+
+def test_save_jira_connection_encrypts_token_and_allows_tokenless_updates_fr30_ac22() -> None:
+    from app.api import jira
+
+    _as_user("Admin")
+    client = TestClient(app)
+
+    # Initial state has no token.
+    initial = client.get("/api/jira/connection")
+    assert initial.status_code == 200
+    assert initial.json()["has_token"] is False
+
+    # Initial save without api_token is rejected.
+    missing_token = client.put(
+        "/api/jira/connection",
+        json={
+            "site_url": "https://example-team.atlassian.net",
+            "account_email": "jira-export@example.com",
+            "project_key": "EPI",
+        },
+    )
+    assert missing_token.status_code == 422
+
+    raw_token = "ATATT3xFfGF0-super-secret-token"
+    saved = client.put(
+        "/api/jira/connection",
+        json={
+            "site_url": "https://example-team.atlassian.net/",
+            "account_email": "jira-export@example.com",
+            "api_token": raw_token,
+            "project_key": "EPI",
+            "issue_type": "Task",
+        },
+    )
+    assert saved.status_code == 200
+    body = saved.json()
+    assert body == {
+        "site_url": "https://example-team.atlassian.net",
+        "account_email": "jira-export@example.com",
+        "project_key": "EPI",
+        "issue_type": "Task",
+        "has_token": True,
+        "last_test_result": None,
+        "last_tested_at": None,
+    }
+    assert raw_token not in saved.text
+
+    # Stored record holds encrypted bytes, never plaintext (AC-22).
+    stored = jira.get_stub_connection_record()
+    assert stored is not None
+    assert isinstance(stored.api_token_encrypted, bytes)
+    assert raw_token.encode("utf-8") not in stored.api_token_encrypted
+    assert jira.decrypt_token(stored.api_token_encrypted) == raw_token
+
+    # Updating project_key without sending api_token keeps the existing encrypted token.
+    updated = client.put(
+        "/api/jira/connection",
+        json={
+            "site_url": "https://example-team.atlassian.net",
+            "account_email": "jira-export@example.com",
+            "project_key": "NEWPROJ",
+            "issue_type": "Story",
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.json()["has_token"] is True
+    assert updated.json()["project_key"] == "NEWPROJ"
+    assert updated.json()["issue_type"] == "Story"
+    stored_after = jira.get_stub_connection_record()
+    assert stored_after is not None
+    assert jira.decrypt_token(stored_after.api_token_encrypted) == raw_token
+
+
+def test_test_connection_endpoint_records_result_and_handles_unconfigured_ac21(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api import jira
+    from app.schemas.jira import JiraConfig, JiraTestResult
+
+    _as_user("Admin")
+    client = TestClient(app)
+
+    # Unconfigured test returns 404.
+    assert client.post("/api/jira/connection/test").status_code == 404
+
+    client.put(
+        "/api/jira/connection",
+        json={
+            "site_url": "https://example-team.atlassian.net",
+            "account_email": "jira-export@example.com",
+            "api_token": "bad-token-123",
+            "project_key": "EPI",
+            "issue_type": "Task",
+        },
+    )
+
+    seen_tokens: list[str] = []
+
+    def _fail_test(cfg: JiraConfig) -> JiraTestResult:
+        seen_tokens.append(cfg.api_token)
+        return JiraTestResult(
+            ok=False,
+            message="Jira rejected the API token (401 Unauthorized).",
+        )
+
+    monkeypatch.setattr(jira.jira_client, "test_connection", _fail_test)
+    res = client.post("/api/jira/connection/test")
+    assert res.status_code == 200
+    assert res.json() == {
+        "ok": False,
+        "message": "Jira rejected the API token (401 Unauthorized).",
+    }
+    assert seen_tokens == ["bad-token-123"]
+
+    after_fail = client.get("/api/jira/connection").json()
+    assert "401 Unauthorized" in after_fail["last_test_result"]
+    assert after_fail["last_tested_at"] is not None
+    parsed_dt = datetime.fromisoformat(after_fail["last_tested_at"])
+    assert parsed_dt.tzinfo == UTC
+
+    monkeypatch.setattr(
+        jira.jira_client,
+        "test_connection",
+        lambda cfg: JiraTestResult(ok=True, message="Connected to EPI (Task)."),
+    )
+    ok_res = client.post("/api/jira/connection/test")
+    assert ok_res.status_code == 200
+    assert ok_res.json()["ok"] is True
+    assert client.get("/api/jira/connection").json()["last_test_result"] == "ok"
+
+
+def test_search_users_returns_502_when_jira_fails_and_404_when_unconfigured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api import jira
+    from app.services.jira_client import JiraClientError
+
+    _as_user("Member")
+    client = TestClient(app)
+
+    assert client.get("/api/jira/users?q=Fur").status_code == 404
+
+    _as_user("Admin")
+    client.put(
+        "/api/jira/connection",
+        json={
+            "site_url": "https://example-team.atlassian.net",
+            "account_email": "jira-export@example.com",
+            "api_token": "tok-123",
+            "project_key": "EPI",
+        },
+    )
+
+    def _boom(cfg: object, q: str) -> list[object]:
+        raise JiraClientError("Jira returned HTTP 503")
+
+    monkeypatch.setattr(jira.jira_client, "search_users", _boom)
+    _as_user("Member")
+    res = client.get("/api/jira/users?q=Fur")
+    assert res.status_code == 502
+    assert "503" in res.json()["detail"]
+
+
+def test_ui07_admin_jira_page_and_script_served() -> None:
+    client = TestClient(app)
+    html = client.get("/admin/jira").text
+
+    assert "Jira connection" in html
+    assert "/static/js/admin_jira.js" in html
+    assert 'id="site-url"' in html
+    assert 'id="account-email"' in html
+    assert 'id="api-token"' in html
+    assert 'id="project-key"' in html
+    assert 'id="issue-type"' in html
+    assert 'id="test-btn"' in html
+    assert 'id="save-btn"' in html
+    assert "Stored encrypted" in html
+
+    js_res = client.get("/static/js/admin_jira.js")
+    assert js_res.status_code == 200
+    assert "/api/jira/connection" in js_res.text
+    assert "/api/jira/connection/test" in js_res.text
+
+
+def test_auth_stub_accepts_signed_bearer_and_cookie_and_encrypts_without_env_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api import jira
+
+    monkeypatch.setenv("SECRET_KEY", "test-jwt-secret-key-0123456789abcdef")
+    monkeypatch.delenv("JIRA_ENCRYPTION_KEY", raising=False)
+    get_settings.cache_clear()
+
+    admin_token = jwt.encode(
+        {"sub": str(uuid4()), "role": "Admin", "email": "admin@example.com"},
+        "test-jwt-secret-key-0123456789abcdef",
+        algorithm="HS256",
+    )
+    member_token = jwt.encode(
+        {"sub": str(uuid4()), "role": "Member", "email": "member@example.com"},
+        "test-jwt-secret-key-0123456789abcdef",
+        algorithm="HS256",
+    )
+
+    client = TestClient(app)
+    saved = client.put(
+        "/api/jira/connection",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={
+            "site_url": "https://example-team.atlassian.net",
+            "account_email": "jira-export@example.com",
+            "api_token": "plain-dev-token",
+            "project_key": "EPI",
+        },
+    )
+    assert saved.status_code == 200
+    stored = jira.get_stub_connection_record()
+    assert stored is not None
+    assert b"plain-dev-token" not in stored.api_token_encrypted
+    assert jira.decrypt_token(stored.api_token_encrypted) == "plain-dev-token"
+
+    # Member via cookie gets 403 on Admin connection endpoint.
+    client.cookies.set("access_token", member_token)
+    assert client.get("/api/jira/connection").status_code == 403
+
