@@ -87,6 +87,25 @@ tests pass (only the 7 `test_jira.py` failures from PR #17 remain); `tasks.py` 9
 **Kept / changed / rejected:** Kept. Not yet tried with a real Celery worker: to do after PR #17
 merges and the compose image is rebuilt from this branch. Resubmit waits for auth (WBS-1.2).
 
+### P6 — 2026-12-12 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, dene
+
+(Answer to the agent's proposal to try the chain with the real Celery worker in Docker Compose
+after PR #17 merged and this branch was rebased onto `project-template`.)
+
+**Result:** The compose `api` and `worker` (code bind-mounted from this branch) were restarted;
+`alembic upgrade head` applied `0001`. The worker listed `process_job` and `process_next`, and
+`on_worker_ready` sent `process_next` on start. Two queued stub jobs, sent with
+`celery call app.workers.tasks.process_next`, completed in upload order: 5 stages, 1 attempt each,
+5 checkpoints. Then, with the worker stopped, one queued job and two interrupted jobs were added;
+on start the job at its 4th `transcribing` attempt became `failed` (`failed_stage=transcribing`,
+"Interrupted during transcribing on attempt 4 of 4."), the other interrupted job ran before the
+queued one (FR-46) and completed with its attempts counted, and the queued job completed last.
+The test rows were deleted and compose was set back to `project-template`.
+**Kept / changed / rejected:** Kept; no code change needed. Resubmit still waits for auth
+(WBS-1.2).
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
