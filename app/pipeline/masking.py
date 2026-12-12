@@ -139,8 +139,12 @@ def _looks_like_password(value: str) -> bool:
 
     Rule (Abdul): a password has a digit, a symbol or MixedCase, or is a passphrase of at least
     12 characters. Short ordinary words ("wrong", "pending") stay readable; no word list to
-    maintain. Seeded set: recall 100 %, precision 100 % (a stop-list reached the same score only
-    because it was tuned to the test sentences).
+    maintain.
+
+    Recall comes first on purpose: a missed password leaks, an extra mask only costs readability.
+    So long or hyphenated words that merely describe a password are masked too ("the password is
+    automatically rotated", "... is case-sensitive"). Seeded set: recall 100 %, precision 85.7 %;
+    a refinement skipping describing endings (-ly, -able, -ed, ...) was measured and not taken.
     """
     has_digit = any(c.isdigit() for c in value)
     has_symbol = not value.isalnum()
