@@ -1,5 +1,5 @@
 # AI log — wbs-3.2-job-chain
-Member: Mehmet Enes Tekgöz · WBS: 3.2 · PR: <link when opened>
+Member: Mehmet Enes Tekgöz · WBS: 3.2 · PR: https://github.com/ilkebaydar/epilogos/pull/22
 
 ## Prompts
 
