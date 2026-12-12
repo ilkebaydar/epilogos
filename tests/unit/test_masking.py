@@ -87,6 +87,16 @@ def test_standard_format_is_masked_with_its_placeholder(secret: str, kind: str) 
         ("api_key=FAKEk3y-9921-alpha-77", "api_key=[API key masked]", "api_key"),
         ("refresh token: rT9kLm2Qx7Vb4Np8", "refresh token: [token masked]", "token"),
         ("Bearer Q2xhdWRlRmFrZVRva2VuMTIz", "Bearer [token masked]", "token"),
+        # "is"/"was" followed by ":", "=" or a dash (review of #23: these leaked).
+        ("The password is: Winter2026!", "The password is: [password masked]", "password"),
+        (
+            "the API key is: a8f3k29dk3mf93kd",
+            "the API key is: [API key masked]",
+            "api_key",
+        ),
+        ("token was = abcdef123456", "token was = [token masked]", "token"),
+        ("password is - Winter2026!", "password is - [password masked]", "password"),
+        ("password was – Winter2026!", "password was – [password masked]", "password"),
     ],
 )
 def test_value_after_a_spoken_cue_is_masked(text: str, expected: str, kind: str) -> None:
