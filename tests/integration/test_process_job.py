@@ -13,7 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Checkpoint, Job, Meeting, Role, User
 from app.workers.stages import STAGES
-from app.workers.tasks import STUB_RUNNERS, StageContext, StageResult, run_job
+from app.workers.tasks import (
+    STUB_RUNNERS,
+    StageContext,
+    StageResult,
+    drain_queue,
+    run_job,
+    start_worker,
+)
 
 
 async def _job(
@@ -197,3 +204,54 @@ async def test_a_finished_job_is_left_alone(db: AsyncSession) -> None:
         rec = Recorder()
         assert await run_job(db, job.id, runners=rec.runners()) == status
         assert rec.calls == []
+
+
+# --- dispatching: the worker drains the queue in order (FR-10, FR-46) -----------------------
+
+
+async def test_drain_queue_runs_waiting_jobs_in_upload_order(db: AsyncSession) -> None:
+    first, second = await _job(db), await _job(db)
+    done = await _job(db, status="completed")
+    assert await drain_queue(db, runners=Recorder().runners()) == [first.id, second.id]
+    for job in (first, second, done):
+        await db.refresh(job)
+        assert job.status == "completed"
+
+
+async def test_drain_queue_runs_interrupted_jobs_first_fr46(db: AsyncSession) -> None:
+    queued = await _job(db)
+    interrupted = await _job(
+        db, status="masking", stage_attempts={s: 1 for s in STAGES[:4]},
+        checkpoints={"preprocessing": {"audio": []}, "transcribing": None},
+    )
+    assert await drain_queue(db, runners=Recorder().runners()) == [interrupted.id, queued.id]
+
+
+async def test_drain_queue_with_nothing_waiting_does_nothing(db: AsyncSession) -> None:
+    await _job(db, status="failed")
+    rec = Recorder()
+    assert await drain_queue(db, runners=rec.runners()) == []
+    assert rec.calls == []
+
+
+async def test_a_failed_job_does_not_stop_the_queue(db: AsyncSession) -> None:
+    first, second = await _job(db), await _job(db)
+    rec = Recorder(failures={"extracting": 4})  # only the first job's 4 attempts fail
+    assert await drain_queue(db, runners=rec.runners()) == [first.id, second.id]
+    await db.refresh(first)
+    await db.refresh(second)
+    assert (first.status, second.status) == ("failed", "completed")
+
+
+async def test_worker_start_fails_spent_jobs_then_drains_the_rest_ac55_ac56(
+    db: AsyncSession,
+) -> None:
+    queued = await _job(db)
+    spent = await _job(db, status="transcribing",
+                       stage_attempts={"preprocessing": 1, "transcribing": 4})
+    resumable = await _job(db, status="preprocessing", stage_attempts={"preprocessing": 2})
+    rec = Recorder()
+    assert await start_worker(db) == [resumable.id]
+    assert await drain_queue(db, runners=rec.runners()) == [resumable.id, queued.id]
+    await db.refresh(spent)
+    assert (spent.status, spent.failed_stage) == ("failed", "transcribing")
