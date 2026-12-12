@@ -75,7 +75,7 @@ def extract_audio(media_path: Path, work_dir: Path, *, chunk_for_cloud: bool) ->
 # app/pipeline/transcribe.py  (Furkan, WBS-5.1)
 def transcribe(chunks: list[AudioChunk]) -> list[RawSegment]   # offsets already applied
 
-# app/pipeline/diarize.py  (Furkan, WBS-6.1) — local mode only
+# app/pipeline/diarize.py  (Furkan, WBS-6.1) — local and stub; refuses in cloud
 def diarize(audio_path: Path, num_speakers: int | None) -> list[SpeakerTurn]
 
 # app/pipeline/align.py  (Furkan, WBS-6.2)
@@ -178,7 +178,7 @@ UI-07 → `templates/admin_jira.html` + `static/js/admin_jira.js` (İlke). Route
 
 ### 2.7 Job processing (Enes builds the chain, Yunus plugs in real stages)
 `app/workers/tasks.py::process_job(job_id)` runs the stages in this fixed order and updates
-`jobs.status` before each: `preprocessing → transcribing → diarizing (local only) → masking → extracting → completed`.
+`jobs.status` before each: `preprocessing → transcribing → diarizing (local and stub; skipped in cloud) → masking → extracting → completed`.
 - Each stage gets at most **4 attempts** (first try + 3 retries, FR-13; the UI shows "attempt 2 of 4").
   `stage_attempts[stage]` counts attempts made, starting at 1. After the 4th failed or interrupted
   attempt the job becomes `failed` with `failed_stage`.
