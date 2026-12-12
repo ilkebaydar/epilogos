@@ -1,5 +1,6 @@
 """Jira integration Pydantic schemas (CONTRACTS §2.8, WBS-10.1/10.2)."""
 
+import ipaddress
 from datetime import datetime
 from typing import Literal
 from urllib.parse import urlparse
@@ -18,8 +19,19 @@ def _strip_required(value: str, field_name: str) -> str:
 def _normalize_site_url(value: str) -> str:
     cleaned = value.strip().rstrip("/")
     parsed = urlparse(cleaned)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise ValueError("site_url must be a valid http(s) URL")
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ValueError("site_url must be a valid https:// URL")
+    hostname = (parsed.hostname or "").strip().lower()
+    if not hostname or hostname == "localhost" or hostname.endswith((".local", ".internal")):
+        raise ValueError("site_url must point to a public Jira Cloud host")
+    try:
+        ip = ipaddress.ip_address(hostname)
+    except ValueError:
+        ip = None
+    if ip is not None and (
+        ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
+    ):
+        raise ValueError("site_url must not point to a private or link-local IP address")
     return cleaned
 
 

@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 import httpx
 
+from app.core.config import get_settings
 from app.schemas.jira import JiraConfig, JiraTestResult, JiraUser
 
 REQUEST_TIMEOUT_SECONDS = 15.0
@@ -27,6 +28,11 @@ def _build_client(cfg: JiraConfig) -> httpx.Client:
 
 def test_connection(cfg: JiraConfig) -> JiraTestResult:
     """Verify Jira Cloud credentials, target project, and configured issue type."""
+    if get_settings().inference_mode == "stub" and get_settings().app_env != "test":
+        return JiraTestResult(
+            ok=True,
+            message=f"Connected to {cfg.project_key} ({cfg.issue_type}) [stub].",
+        )
     try:
         with _build_client(cfg) as client:
             myself_resp = client.get("/rest/api/3/myself")
@@ -104,6 +110,28 @@ def test_connection(cfg: JiraConfig) -> JiraTestResult:
 
 def search_users(cfg: JiraConfig, query: str) -> list[JiraUser]:
     """Search assignable users in the configured Jira project (FR-33)."""
+    if get_settings().inference_mode == "stub" and get_settings().app_env != "test":
+        q = query.strip()
+        stub_users = [
+            JiraUser(
+                account_id="stub-user-1",
+                display_name="Ada Lovelace",
+                email="ada@example.com",
+            ),
+            JiraUser(
+                account_id="stub-user-2",
+                display_name="Grace Hopper",
+                email="grace@example.com",
+            ),
+        ]
+        if not q:
+            return stub_users
+        return [
+            u
+            for u in stub_users
+            if q.casefold() in u.display_name.casefold()
+            or (u.email and q.casefold() in u.email.casefold())
+        ]
     try:
         with _build_client(cfg) as client:
             resp = client.get(
