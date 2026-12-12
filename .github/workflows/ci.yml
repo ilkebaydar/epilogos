@@ -53,6 +53,9 @@ jobs:
       - name: Validate docker-compose.yml
         run: docker compose config --quiet
       - name: Unit tests (no database, no network)
-        run: pytest tests/unit
-      - name: Integration and security tests (Postgres service)
-        run: pytest tests/integration tests/security
+        run: pytest tests/unit --cov=app --cov-report=
+      # NFR-16: backend line coverage over unit + integration + security tests must stay >= 70 %.
+      - name: Integration and security tests (Postgres service), coverage gate
+        run: >-
+          pytest tests/integration tests/security
+          --cov=app --cov-append --cov-report=term-missing --cov-fail-under=70
