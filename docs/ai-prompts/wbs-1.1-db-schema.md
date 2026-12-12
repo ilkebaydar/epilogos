@@ -1,5 +1,5 @@
 # AI log — wbs-1.1-db-schema
-Member: Abdul Akhundzada · WBS: 1.1 · PR: <link when opened>
+Member: Abdul Akhundzada · WBS: 1.1 · PR: https://github.com/ilkebaydar/epilogos/pull/17
 
 **Roles in this work**
 - Abdul: directed the work; made the design decisions (first-Admin script refuses existing accounts);
@@ -51,5 +51,5 @@ through the Admin UI (FR-03). Tests: integration (Member and Admin accounts left
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-12 | Abdul Akhundzada | 1.1 | Claude Code / claude-opus-5-5 | 2.1k | 61.8k | 7.8m / 167.7k | $4.14 (est.); session 23 %, week 51 % of plan | `/usage` | #… |
-| 2026-12-12 | Abdul Akhundzada | 1.1 | Claude Code / claude-haiku-5-5 | 1.3k | 268 | 0 / 0 | $0.0003 (est.) | `/usage` | #… |
+| 2026-12-12 | Abdul Akhundzada | 1.1 | Claude Code / claude-opus-5-5 | 2.1k | 61.8k | 7.8m / 167.7k | $4.14 (est.); session 23 %, week 51 % of plan | `/usage` | #17 |
+| 2026-12-12 | Abdul Akhundzada | 1.1 | Claude Code / claude-haiku-5-5 | 1.3k | 268 | 0 / 0 | $0.0003 (est.) | `/usage` | #17 |

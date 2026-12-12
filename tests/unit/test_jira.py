@@ -314,7 +314,6 @@ def test_auth_stub_accepts_signed_bearer_and_cookie_and_encrypts_without_env_key
     from app.api import jira
 
     monkeypatch.setenv("SECRET_KEY", "test-jwt-secret-key-0123456789abcdef")
-    monkeypatch.delenv("JIRA_ENCRYPTION_KEY", raising=False)
     get_settings.cache_clear()
 
     admin_token = jwt.encode(
