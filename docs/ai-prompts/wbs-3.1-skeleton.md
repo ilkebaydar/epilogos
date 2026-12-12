@@ -1,6 +1,12 @@
 # AI log — wbs-3.1-skeleton
 Member: Muhammed Yunus Doğru · WBS: 3.1 · PR: <link when opened>
 
+**Roles in this work**
+- Yunus: directed the work; reviewed every result; approved every commit, push, PR, review and merge.
+- Claude Code agent: wrote the code and the tests, ran the checks, wrote descriptive commit
+  messages and presented each step to Yunus for approval.
+- Gemini (Antigravity CLI): second-opinion code review.
+
 ## Prompts
 
 ### P1 — 2026-12-11 · Claude Code (claude-opus-5-5)
