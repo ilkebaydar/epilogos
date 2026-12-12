@@ -33,6 +33,43 @@ Then `stages_for_mode` skips diarizing in `cloud` only; `LOCAL_ONLY_STAGES` is r
 only"; it changes in a separate PR after the team agrees. `queue_position` is now 1-based in
 CONTRACTS (PR #6), not implemented yet.
 
+### P3 — 2026-12-12 · Claude Code (Opus 5.5)
+**Prompt:**
+> 3.2 kuyruk işi
+
+(Choice among the agent's proposals of work that does not wait for Abdul: write `queueing.py` on
+top of the WBS-1.1 models branch, PR #17, before it merges.)
+
+**Result:** The branch is rebased onto `feat/wbs-1.1-db-schema`. Tests first:
+`tests/integration/test_queueing.py`, 12 tests on PostgreSQL, seen failing (module missing). Then
+`app/workers/queueing.py`: `next_job` (interrupted jobs first, then `queued`, by `queue_seq`; row
+locked), `queue_position` (1-based, counts only `queued` jobs; None otherwise; AC-08) and
+`recover_interrupted` (worker start: a 4th interrupted attempt fails the job with `failed_stage`,
+the others are returned for resuming; FR-45, AC-55, AC-56). 43/43 integration tests pass,
+`queueing.py` 100 % covered.
+**Kept / changed / rejected:** Kept. Known limit, written in the module docstring: while the worker
+is down, interrupted jobs wait ahead of the queue but `queue_position` does not count them. The
+branch is pushed only after PR #17 merges and it is rebased onto `project-template`.
+
+### P4 — 2026-12-12 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, devam et
+
+(Answer to the agent's proposal to log P3 and then write `process_job` test-first.)
+
+**Result:** Tests first, seen failing: `tests/integration/test_process_job.py` (12 tests on
+PostgreSQL with fake stage runners) and `tests/unit/test_tasks.py`. Then `app/workers/tasks.py`:
+`run_job(db, job_id, runners=...)` sets and commits `jobs.status` before each stage, counts every
+attempt, retries a failed stage until its 4th attempt and then fails the job with `failed_stage`
+(FR-13, AC-09, AC-10), saves each stage's checkpoint with an upsert and resumes after the last
+resume point (FR-45, AC-53, AC-54). The error message holds only the error type, never its text.
+`STUB_RUNNERS` are placeholders for Yunus's WBS-3.4. `process_job(job_id)` is the Celery task:
+`asyncio.run` with `worker_session()`. Integration and task tests 57/57, `tasks.py` 96 %.
+**Kept / changed / rejected:** Changed: the agent found that the compose worker imports only
+`celery_app`, so it would not know `process_job`; a failing test was added first, then
+`include=["app.workers.tasks"]` in `celery_app.py`. Still open: dispatching (who sends
+`process_job` after an upload, and running `recover_interrupted` at worker start) and resubmit.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
