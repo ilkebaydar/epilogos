@@ -1,5 +1,5 @@
 # AI log — wbs-9.2-review-page
-Member: Abdul Akhundzada · WBS: 9.2 · PR: <link when opened>
+Member: Abdul Akhundzada · WBS: 9.2 · PR: https://github.com/ilkebaydar/epilogos/pull/48
 
 **Roles in this work**
 - Abdul: directed the work; reviews the result; approves every commit, push and PR.
@@ -41,5 +41,5 @@ exported" became "not exported". The items API (WBS-9.1) must accept approve on 
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-17 | Abdul Akhundzada | 9.2 | Claude Code / claude-opus-5-5 | 642 | 48.3k | 3.0m / 377.6k | $4.58 (est.) | `/usage`, "Session" block (this session only), read before the PR | <link when opened> |
-| 2026-12-17 | Abdul Akhundzada | 9.2 | Claude Code / claude-haiku-5-5 | 1.4k | 254 | 0 / 0 | $0.0003 (est.) | `/usage`, "Session" block | <link when opened> |
+| 2026-12-17 | Abdul Akhundzada | 9.2 | Claude Code / claude-opus-5-5 | 642 | 48.3k | 3.0m / 377.6k | $4.58 (est.) | `/usage`, "Session" block (this session only), read before the PR | #48 |
+| 2026-12-17 | Abdul Akhundzada | 9.2 | Claude Code / claude-haiku-5-5 | 1.4k | 254 | 0 / 0 | $0.0003 (est.) | `/usage`, "Session" block | #48 |
