@@ -35,7 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Checkpoint, Job, Meeting
 from app.db.session import worker_session
-from app.workers.celery_app import celery_app
+from app.workers.celery_app import PROCESS_NEXT_TASK, celery_app
 from app.workers.queueing import next_job, recover_interrupted
 from app.workers.stages import (
     MAX_ATTEMPTS,
@@ -188,15 +188,10 @@ async def _recover() -> list[uuid.UUID]:
         return await start_worker(db)
 
 
-@celery_app.task(name="app.workers.tasks.process_next")
+@celery_app.task(name=PROCESS_NEXT_TASK)
 def process_next() -> list[str]:
     """Celery entry point: run every waiting job in order."""
     return [str(job_id) for job_id in asyncio.run(_drain())]
-
-
-def kick_worker() -> None:
-    """Called by the API after a job is queued (upload, resubmit)."""
-    process_next.delay()
 
 
 @worker_ready.connect

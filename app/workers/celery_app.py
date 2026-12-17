@@ -11,6 +11,7 @@ from kombu import Exchange, Queue
 from app.core.config import get_settings
 
 HEAVY_QUEUE = "heavy"
+PROCESS_NEXT_TASK = "app.workers.tasks.process_next"
 
 celery_app = Celery(
     "epilogos", broker=get_settings().redis_url, include=["app.workers.tasks"]
@@ -22,3 +23,9 @@ celery_app.conf.update(
     task_default_routing_key=HEAVY_QUEUE,
     worker_prefetch_multiplier=1,
 )
+
+
+def kick_worker() -> None:
+    """Tell the worker a job waits (upload, re-submit). Sent by task name, so the API does not
+    import the pipeline; the order comes from the database (`queue_seq`), not from this message."""
+    celery_app.send_task(PROCESS_NEXT_TASK)
