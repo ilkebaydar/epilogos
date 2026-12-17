@@ -106,6 +106,25 @@ The test rows were deleted and compose was set back to `project-template`.
 **Kept / changed / rejected:** Kept; no code change needed. Resubmit still waits for auth
 (WBS-1.2).
 
+### P7 — 2026-12-17 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, başla
+
+(Answer to the agent's proposal to start the re-submit endpoint of WBS-3.2, tests first.)
+
+**Result:** The branch was rebased onto `project-template` (auth from WBS-1.2 is in). Tests first,
+seen failing: 15 integration tests in `test_job_resubmit.py` and a changed `kick_worker` test in
+`test_tasks.py`. Then `POST /api/meetings/{id}/job/resubmit` in `app/api/jobs.py` (FR-14, AC-10): a
+`failed` job becomes `queued` at the back of the queue, with its error and attempts cleared, and
+continues after its last checkpoint; any other status gives 409. `JobStatusOut` (CONTRACTS §2.8) is
+in `app/schemas/jobs.py`. `kick_worker` moved to `celery_app.py` and sends the task by name. 564
+tests pass, 10 skipped; total coverage 92 %.
+**Kept / changed / rejected:** Kept. Two decisions: a Member the meeting is shared with may
+re-submit (FR-14 says Admin or Member), and a job whose recording was deleted gives 409 unless its
+masked transcript is saved (not in the SRS or CONTRACTS). Not tried yet with parallel requests or
+the real Celery worker. `meetings.py` in PR #26 still has its own `kick_worker`, to be removed when
+both PRs are merged.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
