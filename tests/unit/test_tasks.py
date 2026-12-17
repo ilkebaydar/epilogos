@@ -5,7 +5,7 @@ import uuid
 import pytest
 
 from app.workers import tasks
-from app.workers.celery_app import HEAVY_QUEUE, celery_app
+from app.workers.celery_app import HEAVY_QUEUE, celery_app, kick_worker
 
 
 def test_process_job_is_registered_on_the_heavy_queue() -> None:
@@ -46,11 +46,12 @@ def test_process_next_drains_the_queue(monkeypatch: pytest.MonkeyPatch) -> None:
     assert tasks.process_next.run() == [str(j) for j in job_ids]
 
 
-def test_kick_worker_sends_process_next(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_kick_worker_sends_process_next_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    # By name: the API can wake the worker without importing the pipeline code.
     sent: list[str] = []
-    monkeypatch.setattr(tasks.process_next, "delay", lambda: sent.append("process_next"))
-    tasks.kick_worker()
-    assert sent == ["process_next"]
+    monkeypatch.setattr(celery_app, "send_task", lambda name: sent.append(name))
+    kick_worker()
+    assert sent == [tasks.process_next.name]
 
 
 def test_on_worker_ready_recovers_jobs_then_drains(monkeypatch: pytest.MonkeyPatch) -> None:
