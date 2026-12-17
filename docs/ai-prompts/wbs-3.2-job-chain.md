@@ -121,9 +121,21 @@ in `app/schemas/jobs.py`. `kick_worker` moved to `celery_app.py` and sends the t
 tests pass, 10 skipped; total coverage 92 %.
 **Kept / changed / rejected:** Kept. Two decisions: a Member the meeting is shared with may
 re-submit (FR-14 says Admin or Member), and a job whose recording was deleted gives 409 unless its
-masked transcript is saved (not in the SRS or CONTRACTS). Not tried yet with parallel requests or
-the real Celery worker. `meetings.py` in PR #26 still has its own `kick_worker`, to be removed when
-both PRs are merged.
+masked transcript is saved (not in the SRS or CONTRACTS). `meetings.py` in PR #26 still has its own
+`kick_worker`, to be removed when both PRs are merged.
+
+### P8 — 2026-12-17 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, dene
+
+(Answer to the agent's proposal to try the endpoint over HTTP with the real Celery worker.)
+
+**Result:** Docker Compose `api` and `worker` on this branch, with stub stages and a temporary
+`SECRET_KEY`: a failed job answered 202, the worker completed it after its `preprocessing`
+checkpoint with 1 attempt per stage, and a second re-submit gave 409. Five times, 10 requests at
+the same time for one failed job gave one 202 and nine 409. The test rows were deleted.
+**Kept / changed / rejected:** Kept; no code change needed. Found: compose sets no `SECRET_KEY`, so
+every endpoint that needs a login fails locally until the member sets one in `.env`.
 
 ## Token usage
 
