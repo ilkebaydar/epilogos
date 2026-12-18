@@ -62,6 +62,23 @@ the fake now counts them and the step asserts 2 items × 4 attempts. AC-41 write
 assignee and the approval straight to the database until the review endpoints (WBS-9.x) land;
 the step says so.
 
+### P4 — 2026-12-19 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, başla
+
+(Answer to the agent's proposal to write the upload and delete step definitions now, on a local
+branch that merges PR #26 into this one, and move the commits here once #26 is merged.)
+
+**Result:** Test first: AC-05, AC-06, AC-49, AC-35 and AC-36 were taken out of `pending.py`, with a
+unit test that keeps them out; committed and seen failing (7 scenarios without step definitions).
+Then `tests/acceptance/steps/uploads.py` through the real upload and delete endpoints. Only
+`probe` (FFmpeg) and `kick_worker` (Celery) are replaced. Sizes are scaled 1 : 1024 (the limit is
+read in kilobytes) so the 300 MB and 1.2 GB scenarios write no large files. AC-36 checks that
+Jira gets no request (`FakeJira` now counts all requests). AC-34 stays pending: it also checks the
+"recording no longer available" notice on the meeting page (WBS-9.x). Result: 31 passed,
+34 skipped in the acceptance and feature tests; whole suite 593 passed, 44 skipped.
+**Kept / changed / rejected:** Kept.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
