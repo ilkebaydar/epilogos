@@ -30,6 +30,7 @@ class FakeJira:
     users: list[dict] = field(default_factory=list)
     issues: dict[str, dict] = field(default_factory=dict)
     create_attempts: int = 0
+    search_attempts: int = 0  # duplicate checks (FR-35); one per creation round
     down: bool = False
 
     def add_issue(self, key: str, labels: tuple[str, ...] = ()) -> None:
@@ -43,6 +44,7 @@ class FakeJira:
         path = request.url.path
         creating = path == "/rest/api/3/issue" and request.method == "POST"
         self.create_attempts += creating
+        self.search_attempts += path in ("/rest/api/3/search", "/rest/api/3/search/jql")
         if self.down:
             return httpx.Response(500)
         if path == "/rest/api/3/myself":
@@ -300,8 +302,10 @@ def no_new_issues(ctx, connected, count) -> None:
 
 @then("the system retries the export")
 def retried(ctx, connected) -> None:
-    # Each of the 2 items: the first attempt plus MAX_CREATE_RETRIES retries.
-    assert connected.create_attempts == 2 * (jira_client.MAX_CREATE_RETRIES + 1)
+    # Each of the 2 items: the first round plus MAX_CREATE_RETRIES retries. Every round starts
+    # with the duplicate check; when that check fails, no issue is created in that round, so
+    # the rounds are counted by checks, not by POSTs.
+    assert connected.search_attempts == 2 * (jira_client.MAX_CREATE_RETRIES + 1)
 
 
 @then("the user is told which items were not exported")
