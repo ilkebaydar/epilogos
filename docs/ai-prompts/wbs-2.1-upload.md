@@ -42,6 +42,31 @@ reads it (AC-34 speaks of a completed meeting); and the worker is told with
 `app/workers/tasks.py`, which is in the unmerged PR #22, so this PR does not depend on it. If the
 broker cannot be reached the upload still succeeds and the job waits in the database.
 
+### P3 — 2026-12-18 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, başla
+
+(Answer to the agent's proposal to fix Abdul's review of PR #26 in this PR: the four must-fix
+points 1–4 and the follow-ups 6, 7 and 8, leaving 5 — the multipart body spooled to disk before
+auth — to Abdul's WBS-12.4 as he offered.)
+
+**Result:** Tests first, seen failing (12 new failures). Then:
+1. `DELETE /api/meetings/{id}` returns 409 while the job is waiting or running, like the
+   recording delete; both now lock the job row (`FOR UPDATE`) for the check.
+2. Titles over 255 characters or with a NUL character get a 422 naming the title rule, before
+   anything is stored.
+3. `kick_worker` runs in the thread pool, and the broker gets 2-second socket timeouts.
+4. "No audio track" and "duration could not be read" get their own messages (rules `audio`
+   and `duration`) instead of the format message; matched on probe's message for now.
+6. `remove_media_files` logs a file it cannot remove and goes on; the folder clean-up logs too.
+7. After a failed commit, files are removed only on `IntegrityError`/`DataError`; on any other
+   error the commit may have succeeded, so the file stays.
+8. The AC-36 test also checks that the `media_files` rows are gone.
+Full suite 543 passed, 10 skipped; ruff clean.
+**Kept / changed / rejected:** Changed once: the agent first used `shutil.rmtree(onexc=...)`,
+which needs Python 3.12; CI runs 3.11, so it was replaced before the commit. Point 4 should move
+to distinct error types from `probe`, to be agreed with Furkan.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
