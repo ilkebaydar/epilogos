@@ -25,3 +25,4 @@ stack kept running the WBS-3.2 code.
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
+| 2026-12-18 | Mehmet Enes Tekgöz | 12.1 | Claude Code / Opus 5.5 | 598.3K | 769.8K | 442.8M / 2.8M | $128.21 (5-hour limit 9%, weekly 36%) | usage report 2026-12-18T21:12Z; whole session, cumulative: includes the earlier rows of this session ($107.28 latest) and is the same total in the compose-secret-key, wbs-2.1 and wbs-12.3 logs, count only the latest, once | #49 |
