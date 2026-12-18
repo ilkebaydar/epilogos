@@ -86,3 +86,13 @@ def test_upload_and_delete_scenarios_are_not_pending() -> None:
     upload = {"AC-05", "AC-06", "AC-49", "AC-35", "AC-36"}
     assert upload <= _ac_tags().keys()
     assert not upload & set(PENDING)
+
+
+def test_queue_and_recovery_scenarios_are_not_pending() -> None:
+    """Background processing (03) runs against the worker (WBS-3.2); only AC-07 waits."""
+    from tests.acceptance.pending import PENDING
+
+    worker = {"AC-08", "AC-09", "AC-10", "AC-53", "AC-54", "AC-55", "AC-56"}
+    assert worker <= _ac_tags().keys()
+    assert not worker & set(PENDING)
+    assert "WBS-3.3" in PENDING["AC-07"]
