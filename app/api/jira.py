@@ -4,29 +4,27 @@ Owner: İlke (WBS-10.1/10.2). Mounted under `/api` by `app/main.py`: write paths
 e.g. `@router.get("/jira/connection")` serves `/api/jira/connection`.
 Contract: docs/CONTRACTS.md §2.6, §2.8.
 
-Until Abdul merges `app/core/crypto.py` (WBS-1.3), `app/api/deps.py` auth helpers (WBS-1.2), and
-`app/db/models/` (`JiraConnection`, WBS-1.1), this module imports them inside ``try/except
-ImportError`` and falls back to contract-compliant stubs so WBS-10.1 works without editing
-teammates' files.
+Crypto (WBS-1.3), auth/access helpers (WBS-1.2) and models (WBS-1.1) are Abdul's and merged.
+The module-level model names (``_JiraConnectionModel`` …) and the in-memory stores below are
+test seams: unit tests set the models to ``None`` to run the endpoints without PostgreSQL.
 """
 
-import base64
-import hashlib
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
-import jwt
-from cryptography.fernet import Fernet
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db
-from app.core.config import get_settings
+from app.api.deps import get_current_user, get_db, get_meeting_for_user, require_role
+from app.core.crypto import CryptoConfigError, DecryptionError
+from app.core.crypto import decrypt as decrypt_token
+from app.core.crypto import encrypt as encrypt_token
+from app.db.models import JiraConnection as _JiraConnectionModel
+from app.db.models import Meeting as _MeetingModel
 from app.schemas.jira import (
     JiraConfig,
     JiraConnectionIn,
@@ -38,108 +36,10 @@ from app.schemas.jira import (
 from app.services import export_service, jira_client
 from app.services.jira_client import JiraClientError
 
-# --- Contract fallback 1: app/core/crypto.py (Abdul, WBS-1.3)
-try:
-    from app.core.crypto import DecryptionError
-    from app.core.crypto import decrypt as decrypt_token
-    from app.core.crypto import encrypt as encrypt_token
-except ImportError:  # pragma: no cover - fallback until WBS-1.3 lands
-
-    class DecryptionError(ValueError):
-        pass
-
-    def _fernet() -> Fernet:
-        settings = get_settings()
-        raw_key = settings.jira_encryption_key.get_secret_value().strip()
-        if not raw_key:
-            if settings.app_env == "production":
-                raise ValueError("JIRA_ENCRYPTION_KEY must be set in production")
-            seed = settings.secret_key.get_secret_value().encode("utf-8") or b"epilogos-dev-jira"
-            derived = base64.urlsafe_b64encode(hashlib.sha256(seed).digest())
-            return Fernet(derived)
-        return Fernet(raw_key.encode("utf-8"))
-
-    def encrypt_token(plain: str) -> bytes:
-        return _fernet().encrypt(plain.encode("utf-8"))
-
-    def decrypt_token(token: bytes) -> str:
-        return _fernet().decrypt(token).decode("utf-8")
-
-
-# --- Contract fallback 2: app/api/deps.py auth dependencies (Abdul, WBS-1.2)
-try:
-    from app.api.deps import get_current_user, require_role
-except ImportError:  # pragma: no cover - fallback until WBS-1.2 lands
-
-    @dataclass
-    class _StubUser:
-        id: UUID
-        email: str
-        role: str
-
-    def _extract_bearer_or_cookie(request: Request) -> str | None:
-        auth = request.headers.get("authorization", "")
-        if auth.lower().startswith("bearer "):
-            token = auth[7:].strip()
-            if token:
-                return token
-        cookie_token = request.cookies.get("access_token")
-        return cookie_token.strip() if cookie_token else None
-
-    async def get_current_user(request: Request) -> Any:
-        token = _extract_bearer_or_cookie(request)
-        if not token:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Not authenticated",
-            )
-        secret = get_settings().secret_key.get_secret_value().strip()
-        if not secret:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Not authenticated",
-            )
-        try:
-            payload = jwt.decode(token, secret, algorithms=["HS256"])
-            user_id = UUID(str(payload["sub"]))
-            role = str(payload.get("role", "Member"))
-            email = str(payload.get("email", ""))
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication credentials",
-            ) from exc
-        return _StubUser(id=user_id, email=email, role=role)
-
-    def _user_role_name(user: Any) -> str:
-        role = getattr(user, "role", "")
-        if hasattr(role, "name"):
-            return str(role.name)
-        return str(role)
-
-    def require_role(*roles: str) -> Callable[..., Any]:
-        allowed = set(roles)
-
-        async def _dependency(user: Annotated[Any, Depends(get_current_user)]) -> Any:
-            if _user_role_name(user) not in allowed:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Insufficient permissions",
-                )
-            return user
-
-        return _dependency
-
-
-# --- Contract fallback 3: app/db/models/ JiraConnection & Meeting (Abdul, WBS-1.1)
-try:
-    from app.db.models import JiraConnection as _JiraConnectionModel  # type: ignore[attr-defined]
-    from app.db.models import Meeting as _MeetingModel  # type: ignore[attr-defined]
-    from app.db.models import MeetingShare as _MeetingShareModel  # type: ignore[attr-defined]
-except ImportError:  # pragma: no cover - fallback until WBS-1.1 lands
-    _JiraConnectionModel = None
-    _MeetingModel = None
-    _MeetingShareModel = None
+_MISSING_KEY_DETAIL = (
+    "The server cannot encrypt or decrypt the Jira token: JIRA_ENCRYPTION_KEY is missing or "
+    "invalid. Set it in the server environment and restart."
+)
 
 
 @dataclass
@@ -191,55 +91,6 @@ def seed_stub_meeting_for_export(
         shared_user_ids=set(shared_user_ids or ()),
         items=items,
     )
-
-
-try:
-    from app.api.deps import get_meeting_for_user
-except ImportError:  # pragma: no cover - fallback until WBS-1.2 lands
-
-    async def get_meeting_for_user(
-        db: AsyncSession,
-        meeting_id: UUID,
-        user: Any,
-        *,
-        write: bool = False,
-    ) -> Any:
-        role = getattr(user, "role", "")
-        role_name = str(role.name) if hasattr(role, "name") else str(role)
-        if write and role_name == "Viewer":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Viewers cannot modify or export meetings",
-            )
-
-        if _MeetingModel is not None:
-            result = await db.execute(select(_MeetingModel).where(_MeetingModel.id == meeting_id))
-            meeting = result.scalar_one_or_none()
-            if meeting is None:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meeting not found")
-            if role_name == "Admin" or meeting.owner_id == user.id:
-                return meeting
-            if _MeetingShareModel is not None:
-                share_res = await db.execute(
-                    select(_MeetingShareModel).where(
-                        _MeetingShareModel.meeting_id == meeting_id,
-                        _MeetingShareModel.user_id == user.id,
-                    )
-                )
-                if share_res.scalar_one_or_none() is not None:
-                    return meeting
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meeting not found")
-
-        stub_meeting = _STUB_MEETINGS.get(meeting_id)
-        if stub_meeting is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meeting not found")
-        if (
-            role_name == "Admin"
-            or stub_meeting.owner_id == user.id
-            or user.id in stub_meeting.shared_user_ids
-        ):
-            return stub_meeting
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Meeting not found")
 
 
 @dataclass
@@ -362,6 +213,10 @@ def _to_connection_out(row: Any | None) -> JiraConnectionOut:
 def _to_jira_config(row: Any) -> JiraConfig:
     try:
         plain_token = decrypt_token(row.api_token_encrypted)
+    except CryptoConfigError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=_MISSING_KEY_DETAIL
+        ) from None
     except DecryptionError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -403,7 +258,12 @@ async def save_jira_connection(
     """Create or update the single Jira connection row, encrypting any supplied API token."""
     existing = await _load_connection(db)
     if payload.api_token is not None:
-        encrypted = encrypt_token(payload.api_token)
+        try:
+            encrypted = encrypt_token(payload.api_token)
+        except CryptoConfigError:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=_MISSING_KEY_DETAIL
+            ) from None
     elif existing is not None and existing.api_token_encrypted:
         encrypted = existing.api_token_encrypted
     else:

@@ -4,6 +4,7 @@ Exports ``approved`` action items of a meeting to Jira Cloud, persisting ``jira_
 setting ``state = "exported"`` per item. Uses ``mask_text`` before sending text to Jira (FR-21).
 """
 
+import logging
 from collections.abc import Sequence
 from typing import Any
 from uuid import UUID, uuid4
@@ -12,33 +13,15 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-try:
-    from app.pipeline.masking import mask_text  # type: ignore[import-not-found]
-except ImportError:  # pragma: no cover - fallback until WBS-7.1 lands
-    from dataclasses import dataclass
-
-    @dataclass
-    class _MaskResult:
-        text: str
-        counts: dict[str, int]
-
-    import re as _re
-
-    def mask_text(text: str) -> _MaskResult:
-        masked, email_n = _re.subn(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[e-mail masked]", text)
-        masked, key_n = _re.subn(r"\bsk-[A-Za-z0-9_-]{8,}\b", "[API key masked]", masked)
-        return _MaskResult(
-            text=masked,
-            counts={"email": email_n, "api_key": key_n, "token": 0, "password": 0},
-        )
+from app.db.models import ActionItem as _ActionItemModel
+from app.pipeline.masking import mask_text
 from app.schemas.jira import ExportItemResult, JiraConfig
 from app.services import jira_client
 from app.services.jira_client import JiraClientError
 
-try:
-    from app.db.models import ActionItem as _ActionItemModel  # type: ignore[attr-defined]
-except ImportError:  # pragma: no cover - fallback until WBS-1.1 lands
-    _ActionItemModel = None
+logger = logging.getLogger(__name__)
+
+_UNEXPECTED_ERROR = "Unexpected error while creating the Jira issue; try the export again."
 
 
 async def export_meeting_action_items(
@@ -86,14 +69,13 @@ async def export_meeting_action_items(
                 export_ref=item.export_ref,
             )
         except JiraClientError as exc:
-            results.append(
-                ExportItemResult(
-                    item_id=item.id,
-                    status="failed",
-                    jira_issue_key=None,
-                    error=str(exc),
-                )
-            )
+            results.append(_failed(item.id, str(exc)))
+            continue
+        except Exception as exc:  # noqa: BLE001 - reported per item, see below
+            # One broken item must not hide the results of the others (FR-36). The message of an
+            # unknown error may contain request data, so only its type is logged and returned.
+            logger.warning("Jira export of one item failed (%s)", exc.__class__.__name__)
+            results.append(_failed(item.id, _UNEXPECTED_ERROR))
             continue
 
         item.jira_issue_key = issue_key
@@ -111,9 +93,11 @@ async def export_meeting_action_items(
     return results
 
 
+def _failed(item_id: UUID, error: str) -> ExportItemResult:
+    return ExportItemResult(item_id=item_id, status="failed", jira_issue_key=None, error=error)
+
+
 async def _load_meeting_items(db: AsyncSession, meeting_id: UUID) -> list[Any]:
-    if _ActionItemModel is None:
-        return []
     result = await db.execute(
         select(_ActionItemModel).where(_ActionItemModel.meeting_id == meeting_id)
     )
