@@ -79,6 +79,24 @@ Jira gets no request (`FakeJira` now counts all requests). AC-34 stays pending: 
 34 skipped in the acceptance and feature tests; whole suite 593 passed, 44 skipped.
 **Kept / changed / rejected:** Kept.
 
+### P5 — 2026-12-19 · Claude Code (Opus 5.5)
+**Prompt:**
+> Önce pipeline
+
+(Answer to the agent's offer to write the background-processing scenarios next, on the local
+branch that also merges PR #22.)
+
+**Result:** PR #22 was merged into the local branch without conflicts. Test first: AC-08, 09, 10
+and AC-53–56 were taken out of `pending.py`, with a unit test that keeps them out; committed and
+seen failing (7 scenarios without step definitions). AC-07 stays pending: showing the job status
+needs `GET /api/meetings/{id}/job` (WBS-3.3). Then `tests/acceptance/steps/processing.py` drives
+the real `run_job`, `drain_queue` and `start_worker`; only the stage runners are fakes. A stopped
+worker is a `BaseException` that `run_job` does not catch, so the job stays in its running status.
+Result: whole suite 687 passed, 37 skipped; Ruff clean.
+**Kept / changed / rejected:** Changed twice before the commit: set-up rows were only flushed,
+so the restart's rollback removed them (now committed, a savepoint in tests); and in AC-56 the
+"stops every time" fake also stopped the other queued job (now limited to the one job).
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
