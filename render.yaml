@@ -12,7 +12,7 @@ services:
     runtime: docker
     plan: free
     region: frankfurt
-    branch: main
+    branch: project-template  # until code freeze, so the deploy is tried before the demo; then main
     dockerfilePath: ./Dockerfile
     dockerCommand: bash scripts/render-start.sh
     healthCheckPath: /health
