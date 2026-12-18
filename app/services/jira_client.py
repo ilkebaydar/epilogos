@@ -18,6 +18,7 @@ REQUEST_TIMEOUT_SECONDS = 15.0
 MAX_CREATE_RETRIES = 3
 INITIAL_BACKOFF_SECONDS = 1.0
 MAX_BACKOFF_SECONDS = 30.0
+MAX_SUMMARY_LENGTH = 255
 _RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 _PRIORITY_MAP = {
     "high": "High",
@@ -207,19 +208,36 @@ def create_issue(
         return f"{cfg.project_key}-{issue_num}"
 
     label = f"epilogos-{export_ref}"
-    payload = _build_issue_payload(
-        cfg,
-        summary=summary,
-        description=description,
-        priority=priority,
-        assignee_account_id=assignee_account_id,
-        parent_key=parent_key,
-        label=label,
-    )
 
     with _build_client(cfg) as client:
+        issue_type = (
+            _resolve_subtask_issue_type(client, cfg)
+            if parent_key and parent_key.strip()
+            else {"name": cfg.issue_type}
+        )
+        payload = _build_issue_payload(
+            cfg,
+            summary=summary,
+            description=description,
+            priority=priority,
+            assignee_account_id=assignee_account_id,
+            parent_key=parent_key,
+            label=label,
+            issue_type=issue_type,
+        )
         for attempt in range(MAX_CREATE_RETRIES + 1):
-            existing_key = _find_existing_issue_key(client, label)
+            # Duplicate check first (FR-35): it also covers a POST that timed out or got a 5xx
+            # after Jira had already created the issue. If the check itself cannot run, never
+            # create blindly: back off and retry, or give up and report the item (FR-36).
+            try:
+                existing_key = _find_existing_issue_key(client, label)
+            except _RetryableJiraError as exc:
+                if attempt >= MAX_CREATE_RETRIES:
+                    raise JiraClientError(
+                        f"{exc.message} while checking for an existing issue."
+                    ) from None
+                _sleep(_compute_backoff_seconds(attempt, exc.response))
+                continue
             if existing_key is not None:
                 return existing_key
 
@@ -244,6 +262,7 @@ def create_issue(
             if resp.status_code >= 400:
                 raise JiraClientError(
                     f"Jira rejected issue creation (HTTP {resp.status_code})."
+                    f"{_auth_hint(resp.status_code) or _jira_error_hint(resp)}"
                 )
 
             try:
@@ -259,21 +278,46 @@ def create_issue(
     raise JiraClientError("Exhausted Jira issue creation retries.")
 
 
+class _RetryableJiraError(Exception):
+    """A transient failure (429/5xx/network) of a read-only Jira call inside ``create_issue``."""
+
+    def __init__(self, message: str, response: httpx.Response | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.response = response
+
+
+# Jira Cloud removed GET /rest/api/3/search in favour of /search/jql; the legacy path is only
+# tried when the new one does not exist on the site.
+_SEARCH_PATHS = ("/rest/api/3/search/jql", "/rest/api/3/search")
+
+
 def _find_existing_issue_key(client: httpx.Client, label: str) -> str | None:
+    """Key of the issue carrying ``label``; None when there is none.
+
+    Raises ``_RetryableJiraError`` for 429/5xx/network errors and ``JiraClientError`` for other
+    failures, so the caller never creates an issue without a successful duplicate check.
+    """
     params = {"jql": f'labels = "{label}"', "fields": "key", "maxResults": 1}
-    for path in ("/rest/api/3/search", "/rest/api/3/search/jql"):
+    for index, path in enumerate(_SEARCH_PATHS):
         try:
             resp = client.get(path, params=params)
-        except httpx.RequestError:
-            return None
-        if resp.status_code in (404, 410) and path == "/rest/api/3/search":
+        except httpx.RequestError as exc:
+            raise _RetryableJiraError(f"Could not reach Jira site ({exc.__class__.__name__})") from None
+        is_last = index == len(_SEARCH_PATHS) - 1
+        if resp.status_code in (404, 405, 410) and not is_last:
             continue
+        if resp.status_code in _RETRYABLE_STATUS_CODES:
+            raise _RetryableJiraError(f"Jira returned HTTP {resp.status_code}", resp)
         if resp.status_code >= 400:
-            return None
+            raise JiraClientError(
+                f"Jira returned HTTP {resp.status_code} while checking for an existing issue."
+                f"{_auth_hint(resp.status_code)}"
+            )
         try:
             data = resp.json()
-        except ValueError:
-            return None
+        except ValueError as exc:
+            raise JiraClientError("Jira returned an unexpected non-JSON response.") from exc
         issues = data.get("issues") if isinstance(data, dict) else None
         if isinstance(issues, list) and issues:
             first = issues[0]
@@ -281,6 +325,78 @@ def _find_existing_issue_key(client: httpx.Client, label: str) -> str | None:
                 return str(first["key"])
         return None
     return None
+
+
+def _resolve_subtask_issue_type(client: httpx.Client, cfg: JiraConfig) -> dict[str, str]:
+    """The project's sub-task issue type (FR-32, AC-47).
+
+    Company-managed projects call it "Sub-task", team-managed ones "Subtask", so it is looked up
+    by its ``subtask`` flag. Falls back to the name "Sub-task" if the lookup fails.
+    """
+    fallback = {"name": "Sub-task"}
+    try:
+        resp = client.get(f"/rest/api/3/project/{quote(cfg.project_key, safe='')}")
+        if resp.status_code >= 400:
+            return fallback
+        data = resp.json()
+    except (httpx.RequestError, ValueError):
+        return fallback
+    issue_types = data.get("issueTypes") if isinstance(data, dict) else None
+    if not isinstance(issue_types, list):
+        return fallback
+    for issue_type in issue_types:
+        if isinstance(issue_type, dict) and issue_type.get("subtask") is True:
+            if issue_type.get("id"):
+                return {"id": str(issue_type["id"])}
+            if issue_type.get("name"):
+                return {"name": str(issue_type["name"])}
+    return fallback
+
+
+def _auth_hint(status_code: int) -> str:
+    """What the user can do about a 401/403 (shown in the export result); empty otherwise."""
+    if status_code == 401:
+        return (
+            " Jira rejected the credentials: an Admin should check the API token and account"
+            " e-mail in /admin/jira and run Test connection."
+        )
+    if status_code == 403:
+        return (
+            " Jira denied access: an Admin should check the API token and the account's access"
+            " to the project in /admin/jira and run Test connection."
+        )
+    return ""
+
+
+def _jira_error_hint(resp: httpx.Response) -> str:
+    """Field names Jira complained about (no values), e.g. " Fields: priority, assignee."."""
+    try:
+        data = resp.json()
+    except ValueError:
+        return ""
+    errors = data.get("errors") if isinstance(data, dict) else None
+    if not isinstance(errors, dict) or not errors:
+        return ""
+    return " Fields: " + ", ".join(sorted(str(name) for name in errors)) + "."
+
+
+def _clean_summary(summary: str) -> str:
+    """Jira summaries are one line of at most 255 characters."""
+    single_line = " ".join(summary.split())
+    if len(single_line) <= MAX_SUMMARY_LENGTH:
+        return single_line
+    return single_line[: MAX_SUMMARY_LENGTH - 1].rstrip() + "…"
+
+
+def _description_doc(description: str) -> dict[str, Any]:
+    """Atlassian Document Format: one paragraph per non-empty line."""
+    lines = [line.strip() for line in description.splitlines() if line.strip()]
+    content: list[dict[str, Any]] = [
+        {"type": "paragraph", "content": [{"type": "text", "text": line}]} for line in lines
+    ]
+    if not content:
+        content = [{"type": "paragraph", "content": []}]
+    return {"type": "doc", "version": 1, "content": content}
 
 
 def _build_issue_payload(
@@ -292,21 +408,19 @@ def _build_issue_payload(
     assignee_account_id: str | None,
     parent_key: str | None,
     label: str,
+    issue_type: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     cleaned_parent = parent_key.strip() if parent_key else None
     cleaned_assignee = assignee_account_id.strip() if assignee_account_id else None
     mapped_priority = _PRIORITY_MAP.get(priority.strip().lower(), "Medium")
+    if issue_type is None:
+        issue_type = {"name": "Sub-task"} if cleaned_parent else {"name": cfg.issue_type}
 
-    paragraph_content = [{"type": "text", "text": description}] if description else []
     fields: dict[str, Any] = {
         "project": {"key": cfg.project_key},
-        "summary": summary,
-        "description": {
-            "type": "doc",
-            "version": 1,
-            "content": [{"type": "paragraph", "content": paragraph_content}],
-        },
-        "issuetype": {"name": "Sub-task" if cleaned_parent else cfg.issue_type},
+        "summary": _clean_summary(summary),
+        "description": _description_doc(description),
+        "issuetype": issue_type,
         "priority": {"name": mapped_priority},
         "labels": [label],
     }

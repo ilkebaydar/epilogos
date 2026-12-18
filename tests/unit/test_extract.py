@@ -354,7 +354,9 @@ def test_extract_calls_mask_text_on_every_non_none_text_field(
 
     def _spy_mask(text: str) -> Any:
         seen_inputs.append(text)
-        return extract_mod.MaskResult(
+        from app.pipeline.masking import MaskResult
+
+        return MaskResult(
             text=f"masked:{text}",
             counts={"email": 0, "api_key": 0, "token": 0, "password": 0},
         )
@@ -389,7 +391,10 @@ def test_extract_calls_mask_text_on_every_non_none_text_field(
 
     result = extract_mod.extract([RawSegment(start_ms=0, end_ms=1000, text="Discuss release.")])
 
-    assert seen_inputs == ["T1", "D1", "Ayse", "T2", "D2", "S1", "R1", "S2"]
+    # The transcript line is masked again before the LLM call (NFR-04), then every output field.
+    assert seen_inputs == [
+        "Discuss release.", "T1", "D1", "Ayse", "T2", "D2", "S1", "R1", "S2"
+    ]
     assert result.action_items[0].title == "masked:T1"
     assert result.action_items[0].description == "masked:D1"
     assert result.action_items[0].assignee_name == "masked:Ayse"
@@ -430,3 +435,39 @@ def test_extract_does_not_log_transcript_or_extracted_text(
 
     assert sentinel_transcript not in caplog.text
     assert sentinel_output not in caplog.text
+
+
+def test_extract_masks_transcript_again_before_the_llm_call_nfr04_ac15(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Defence in depth: a secret that slipped past the masking stage never reaches the LLM."""
+    import app.pipeline.extract as extract_mod
+
+    seeded_key = "sk-abcdef1234567890abcdef"
+    seeded_mail = "alice.secret@example.com"
+    captured: list[str] = []
+
+    def _fake_completion(
+        messages: list[dict[str, Any]], response_model: type[ExtractionResult]
+    ) -> ExtractionResult:
+        captured.append("\n".join(m["content"] for m in messages))
+        return ExtractionResult(action_items=[], decisions=[])
+
+    monkeypatch.setattr(extract_mod, "structured_completion", _fake_completion)
+
+    extract_mod.extract(
+        [
+            RawSegment(
+                start_ms=0,
+                end_ms=1000,
+                text=f"Use key {seeded_key} and mail {seeded_mail}.",
+                speaker="Speaker 1",
+            )
+        ]
+    )
+
+    assert len(captured) == 1
+    assert seeded_key not in captured[0]
+    assert seeded_mail not in captured[0]
+    assert "[API key masked]" in captured[0]
+    assert "[e-mail masked]" in captured[0]

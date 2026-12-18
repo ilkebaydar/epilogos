@@ -274,3 +274,37 @@ async def test_export_generates_export_ref_and_masks_text_before_jira_fr21(
     assert "[e-mail masked]" in captured["summary"]
     assert "sk-secret1234567890" not in captured["description"]
     assert "[API key masked]" in captured["description"]
+
+
+async def test_unexpected_jira_error_is_reported_per_item_and_export_continues_fr36(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    meeting_id = uuid4()
+    broken = _StubActionItem(
+        id=uuid4(), meeting_id=meeting_id, title="Broken", description="d", state="approved",
+        export_ref=uuid4(),
+    )
+    fine = _StubActionItem(
+        id=uuid4(), meeting_id=meeting_id, title="Fine", description="d", state="approved",
+        export_ref=uuid4(),
+    )
+
+    def _create_issue(cfg: JiraConfig, *, summary: str, **kwargs: Any) -> str:
+        if summary == "Broken":
+            raise RuntimeError("secret-jira-token leaked in an unexpected error")
+        return "EPI-50"
+
+    monkeypatch.setattr(export_service.jira_client, "create_issue", _create_issue)
+
+    results = await export_service.export_meeting_action_items(
+        _FakeSession(), meeting_id, _cfg(), items=[broken, fine]  # type: ignore[arg-type]
+    )
+
+    by_id = {r.item_id: r for r in results}
+    assert by_id[broken.id].status == "failed"
+    assert by_id[broken.id].error is not None
+    assert "secret-jira-token" not in by_id[broken.id].error
+    assert broken.state == "approved"
+    assert by_id[fine.id] == ExportItemResult(
+        item_id=fine.id, status="created", jira_issue_key="EPI-50", error=None
+    )

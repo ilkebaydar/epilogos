@@ -1,16 +1,16 @@
 """LLM action-item and decision extraction (docs/CONTRACTS.md §2.2, WBS-8.2).
 
-``extract(segments)`` takes already-masked ``RawSegment`` items, formats and chunks long
-transcripts at segment boundaries, invokes ``structured_completion`` with the WBS-8.1 prompts,
-merges/deduplicates items across chunks, ensures ``priority`` defaults to ``"Medium"``, and
-passes every returned text field through ``mask_text`` before returning (FR-21).
+``extract(segments)`` takes already-masked ``RawSegment`` items, re-masks each line (NFR-04,
+defence in depth), formats and chunks long transcripts at segment boundaries, invokes
+``structured_completion`` with the WBS-8.1 prompts, merges/deduplicates items across chunks,
+ensures ``priority`` defaults to ``"Medium"``, and passes every returned text field through
+``mask_text`` before returning (FR-21).
 """
 
 import logging
 import re
 
-from pydantic import BaseModel
-
+from app.pipeline.masking import mask_text
 from app.pipeline.prompts import build_extraction_messages
 from app.pipeline.types import RawSegment
 from app.schemas.extraction import (
@@ -20,65 +20,6 @@ from app.schemas.extraction import (
     Priority,
 )
 from app.services.llm_client import structured_completion
-
-try:
-    from app.pipeline.masking import MaskResult, mask_text
-except ImportError:  # pragma: no cover - temporary fallback until WBS-7.1 (masking.py) merges
-    _PLACEHOLDER_GUARD = r"(?!\[(?:e-mail|API key|token|password) masked\])"
-    _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-    _PREFIXED_API_KEY_RE = re.compile(
-        r"\b(?:(?:sk|pk|rk|ghp|gho|ghu|ghs|ghr|xox[baprs])-[A-Za-z0-9_-]{8,}"
-        r"|gsk_[A-Za-z0-9_-]{8,}"
-        r"|AKIA[0-9A-Z]{16}"
-        r"|AIza[0-9A-Za-z_-]{20,})\b"
-    )
-    _CUED_API_KEY_RE = re.compile(
-        rf"(?i)(\bapi[_\s-]?key\s*(?:is|:|=)\s*['\"]?){_PLACEHOLDER_GUARD}([A-Za-z0-9_.-]{{8,}})(['\"]?)"
-    )
-    _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b")
-    _BEARER_TOKEN_RE = re.compile(
-        rf"(?i)(\bBearer\s+){_PLACEHOLDER_GUARD}([A-Za-z0-9._~+/=-]{{8,}})"
-    )
-    _CUED_TOKEN_RE = re.compile(
-        rf"(?i)(\b(?:access[_\s-]?token|refresh[_\s-]?token|auth[_\s-]?token|token)"
-        rf"\s*(?:is|:|=)\s*['\"]?){_PLACEHOLDER_GUARD}([A-Za-z0-9._~+/=-]{{6,}})(['\"]?)"
-    )
-    _CUED_PASSWORD_RE = re.compile(
-        rf"(?i)(\b(?:password|passwd|pwd)\s*(?:is|:|=)\s*['\"]?)"
-        rf"{_PLACEHOLDER_GUARD}([^\s'\"]{{4,}})(['\"]?)"
-    )
-
-    class MaskResult(BaseModel):
-        """Contract-compatible fallback for ``app.pipeline.masking.MaskResult``."""
-
-        text: str
-        counts: dict[str, int]
-
-    def mask_text(text: str) -> MaskResult:
-        """Irreversibly mask common secrets per CONTRACTS.md §2.2 until WBS-7.1 lands."""
-        counts = {"email": 0, "api_key": 0, "token": 0, "password": 0}
-        masked = text
-
-        masked, n = _PREFIXED_API_KEY_RE.subn("[API key masked]", masked)
-        counts["api_key"] += n
-        masked, n = _CUED_API_KEY_RE.subn(r"\1[API key masked]\3", masked)
-        counts["api_key"] += n
-
-        masked, n = _JWT_RE.subn("[token masked]", masked)
-        counts["token"] += n
-        masked, n = _BEARER_TOKEN_RE.subn(r"\1[token masked]", masked)
-        counts["token"] += n
-        masked, n = _CUED_TOKEN_RE.subn(r"\1[token masked]\3", masked)
-        counts["token"] += n
-
-        masked, n = _CUED_PASSWORD_RE.subn(r"\1[password masked]\3", masked)
-        counts["password"] += n
-
-        masked, n = _EMAIL_RE.subn("[e-mail masked]", masked)
-        counts["email"] += n
-
-        return MaskResult(text=masked, counts=counts)
-
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +55,9 @@ def _format_segments(segments: list[RawSegment]) -> list[str]:
     ordered = sorted(segments, key=lambda seg: (seg.start_ms, seg.end_ms))
     lines: list[str] = []
     for seg in ordered:
-        text = seg.text.strip()
+        # Input is already masked (contract); masking again is idempotent and keeps any
+        # secret that slipped past the masking stage out of the LLM request (NFR-04).
+        text = mask_text(seg.text).text.strip()
         if not text:
             continue
         speaker = seg.speaker.strip() if seg.speaker else ""
