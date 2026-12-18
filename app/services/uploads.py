@@ -2,13 +2,14 @@
 
 No database here: `app/api/meetings.py` calls these helpers and creates the meeting, media_file
 and job rows. Every rejection names the violated rule (FR-08, FR-09, AC-06, AC-49):
-`format`, `file size`, `duration` or `title`.
+`format`, `file size`, `duration`, `audio` or `title`.
 
 `probe` is Furkan's `app/pipeline/preprocess.probe` (CONTRACTS §2.2). It is passed in, so this
 module only depends on its contract: it returns a MediaInfo (format, duration_s, size_bytes) or
 raises ValueError for a file that is not a valid MP4/MKV/WAV.
 """
 
+import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -21,9 +22,12 @@ from starlette.datastructures import UploadFile
 from app.core.config import Settings
 
 SUPPORTED_FORMATS = ("mp4", "mkv", "wav")
+MAX_TITLE_LENGTH = 255  # meetings.title is String(255)
 CHUNK_SIZE = 1024 * 1024  # 1 MiB per read while streaming to disk
 
-Rule = Literal["format", "file size", "duration", "title"]
+Rule = Literal["format", "file size", "duration", "audio", "title"]
+
+logger = logging.getLogger(__name__)
 
 
 class MediaInfoLike(Protocol):
@@ -72,10 +76,17 @@ def _format_rejected() -> UploadRejected:
 
 
 def check_title(title: str | None) -> str:
-    """FR-09: the title is required; surrounding spaces are removed."""
+    """FR-09: the title is required; surrounding spaces are removed. It must fit the column
+    (255 characters) and hold no NUL character, which PostgreSQL cannot store."""
     cleaned = (title or "").strip()
     if not cleaned:
         raise UploadRejected("title", "A title is required: enter a title for the meeting.", 422)
+    if len(cleaned) > MAX_TITLE_LENGTH:
+        raise UploadRejected(
+            "title", f"The title is too long: use at most {MAX_TITLE_LENGTH} characters.", 422
+        )
+    if "\x00" in cleaned:
+        raise UploadRejected("title", "The title contains a character that cannot be stored.", 422)
     return cleaned
 
 
@@ -113,10 +124,20 @@ def check_media(info: MediaInfoLike, limits: UploadLimits) -> None:
 
 def probe_and_check(path: Path, limits: UploadLimits, *, probe: Probe) -> MediaInfoLike:
     """Run `probe` on the stored file and apply `check_media`. A file probe cannot read is a
-    format violation."""
+    format violation, except the two cases probe names itself: no audio track, and a duration
+    it cannot read. Matched on probe's message (CONTRACTS §2.2 has no error types yet)."""
     try:
         info = probe(path)
     except ValueError as error:
+        reason = str(error).lower()
+        if "no audio" in reason:
+            raise UploadRejected(
+                "audio", "Rejected: the recording has no audio track, so there is nothing to transcribe.", 422
+            ) from error
+        if "duration" in reason:
+            raise UploadRejected(
+                "duration", "Rejected by the duration rule: the recording's duration could not be read.", 422
+            ) from error
         raise _format_rejected() from error
     check_media(info, limits)
     return info
@@ -152,13 +173,20 @@ async def save_upload(
     return size
 
 
-def remove_media_files(paths: Iterable[Path]) -> None:
+def remove_media_files(paths: Iterable[Path]) -> list[Path]:
     """FR-42, FR-43, NFR-20: delete the stored files for real. Missing files are ignored, and a
-    meeting folder that is left empty is removed too."""
+    meeting folder that is left empty is removed too. A file that cannot be removed is logged
+    and skipped, so the others still go; the ones left are returned."""
     folders = set()
+    failed: list[Path] = []
     for path in paths:
-        path.unlink(missing_ok=True)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            logger.error("Could not remove media file %s: %s", path, error)
+            failed.append(path)
         folders.add(path.parent)
     for folder in folders:
         if folder.is_dir() and not any(folder.iterdir()):
             folder.rmdir()
+    return failed

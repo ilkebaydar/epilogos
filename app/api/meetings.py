@@ -13,8 +13,8 @@ succeeds: the job waits in the database and the worker takes it at its next star
 
 Delete (FR-42, FR-43, NFR-20): owner or Admin (`get_meeting_for_user` + `require_owner_or_admin`).
 The rows are removed first, then the files on disk, so a failed commit never loses files that
-the database still points to. A recording cannot be deleted while its job is waiting or running
-(409): the worker still reads it.
+the database still points to. Neither the recording nor the meeting can be deleted while its job is
+waiting or running (409): the worker still reads and writes those files.
 """
 
 import logging
@@ -27,6 +27,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import delete, select
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -75,9 +76,23 @@ def _meeting_folder(meeting_id: UUID) -> Path:
 
 
 def _remove_meeting_files(meeting_id: UUID, paths: list[Path]) -> None:
-    """NFR-20: the stored files, and the meeting's folder with anything the pipeline left there."""
+    """NFR-20: the stored files, and the meeting's folder with anything the pipeline left there.
+    What cannot be removed is logged (by `remove_media_files` and here), not hidden."""
     remove_media_files(paths)
-    shutil.rmtree(_meeting_folder(meeting_id), ignore_errors=True)
+    folder = _meeting_folder(meeting_id)
+    shutil.rmtree(folder, ignore_errors=True)
+    if folder.exists():
+        logger.error("Could not remove all files in %s", folder)
+
+
+async def _ensure_job_finished(db: AsyncSession, meeting_id: UUID, message: str) -> None:
+    """409 while the worker may still read or write the meeting's files. The job row is locked
+    until commit, so the worker cannot pick the job up between this check and the delete."""
+    job_status = await db.scalar(
+        select(Job.status).where(Job.meeting_id == meeting_id).with_for_update()
+    )
+    if job_status is not None and job_status not in FINISHED_JOB:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=message)
 
 
 @router.post("/meetings", status_code=status.HTTP_201_CREATED, response_model=MeetingOut)
@@ -130,12 +145,16 @@ async def upload_meeting(
     db.add(job)
     try:
         await db.commit()
-    except BaseException:
+    except (IntegrityError, DataError):
+        # Refused by PostgreSQL, so nothing was saved: the file has no row and can go. Any other
+        # error (a lost connection, a cancelled request) may come after a COMMIT that succeeded;
+        # then the file is kept, because a saved job would need it.
         _remove_meeting_files(meeting_id, [dest])
         raise
 
     try:
-        kick_worker()
+        # send_task blocks: run it off the event loop, so a slow broker never stalls requests.
+        await run_in_threadpool(kick_worker)
     except Exception:  # noqa: BLE001 - the job is saved; the worker takes it at its next start
         logger.warning("Could not notify the worker; job %s stays queued.", job.id)
 
@@ -163,12 +182,9 @@ async def _managed_meeting(db: AsyncSession, meeting_id: UUID, user: User) -> Me
 async def delete_recording(meeting_id: UUID, user: CurrentUser, db: Db) -> Response:
     """FR-42: remove the recording and any audio extracted from it; the meeting stays."""
     await _managed_meeting(db, meeting_id, user)
-    job_status = await db.scalar(select(Job.status).where(Job.meeting_id == meeting_id))
-    if job_status is not None and job_status not in FINISHED_JOB:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="The recording is still being processed; delete it after processing ends.",
-        )
+    await _ensure_job_finished(
+        db, meeting_id, "The recording is still being processed; delete it after processing ends."
+    )
     files = (
         (await db.execute(select(MediaFile).where(MediaFile.meeting_id == meeting_id)))
         .scalars()
@@ -190,6 +206,9 @@ async def delete_meeting(meeting_id: UUID, user: CurrentUser, db: Db) -> Respons
     """FR-43: the meeting and everything linked to it (database cascade) and its files. Issues
     already created in Jira are not touched."""
     await _managed_meeting(db, meeting_id, user)
+    await _ensure_job_finished(
+        db, meeting_id, "The meeting is still being processed; delete it after processing ends."
+    )
     paths = [
         Path(p)
         for p in (
