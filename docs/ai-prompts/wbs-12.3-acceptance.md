@@ -35,6 +35,33 @@ strictly under 500 ms with no failed request. A trial run against the local comp
 **Kept / changed / rejected:** Kept. The trial run is not a Test Report result: the real NFR-06
 measurement runs once the main API endpoints are merged.
 
+### P3 — 2026-12-18 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, başla
+
+(Answer to the agent's two-phase plan for the rest of WBS-12.3: phase one now — shared fixtures
+in `tests/conftest.py` and step definitions for scenarios whose code is merged; phase two after
+PR #26 and PR #22 — upload, processing and the end-to-end test.)
+
+**Result:** Test first: `tests/integration/test_shared_fixtures.py`, `tests/acceptance/
+test_scenarios.py` (binds all ten feature files) and `tests/acceptance/pending.py` were committed
+and seen failing (58 scenarios without step definitions, 5 missing fixtures). Then:
+- `tests/conftest.py`: `run`, `test_secret`, `make_user`, `make_meeting`, `auth_headers`. They
+  wrap `tests/auth_helpers.py` (Abdul's file, left unchanged) instead of copying it. `run` lets
+  the synchronous pytest-bdd steps await on the same event loop as the async `db` fixture; this
+  was tried in a throwaway test before it was used.
+- `tests/acceptance/steps/accounts.py` (AC-01, 04, 37, 38, 44, 45, 50) and `steps/jira.py`
+  (AC-21…26, 41, 42, 46, 47) through the real API. For Jira only the network is replaced: a
+  `FakeJira` behind `httpx.MockTransport`.
+- 41 scenarios are skipped with the feature they wait for (`pending.py`); a unit test keeps
+  that list to real ACs and keeps the phase-one ACs out of it.
+- CI gets an "Acceptance scenarios" step. Result: 17 passed, 41 skipped; whole suite 521 passed.
+**Kept / changed / rejected:** Changed once: the first AC-26 check asserted zero create calls
+because the fake did not count requests during the outage; the agent caught it while reviewing,
+the fake now counts them and the step asserts 2 items × 4 attempts. AC-41 writes the chosen
+assignee and the approval straight to the database until the review endpoints (WBS-9.x) land;
+the step says so.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
