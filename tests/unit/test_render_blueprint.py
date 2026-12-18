@@ -41,8 +41,10 @@ def test_web_service_starts_api_and_embedded_worker_with_the_start_script(web: d
     assert "scripts/render-start.sh" in web["dockerCommand"]
 
 
-def test_web_service_deploys_main(web: dict) -> None:
-    assert web["branch"] == "main"
+def test_web_service_deploys_the_integration_branch(web: dict) -> None:
+    """Until code freeze, Render deploys project-template so the deploy is tried before the demo;
+    at freeze this becomes main (PR #20 review)."""
+    assert web["branch"] == "project-template"
 
 
 def test_cloud_mode_in_production(web: dict) -> None:
