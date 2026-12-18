@@ -52,6 +52,8 @@ jobs:
         run: ruff check .
       - name: Validate docker-compose.yml
         run: docker compose config --quiet
+        env:
+          SECRET_KEY: ci-compose-validation-only-not-a-real-key
       - name: Unit tests (no database, no network)
         run: pytest tests/unit
       - name: Integration and security tests (Postgres service)
