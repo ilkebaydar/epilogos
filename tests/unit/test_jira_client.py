@@ -614,3 +614,27 @@ def test_summary_is_single_line_within_jira_limit_and_description_keeps_lines(
     assert body["summary"].startswith("Update the CI pipeline and the docs")
     paragraphs = body["description"]["content"]
     assert [p["content"][0]["text"] for p in paragraphs] == ["First line.", "Second line."]
+
+
+@pytest.mark.parametrize("status_code", [401, 403])
+def test_auth_failure_on_duplicate_check_hints_at_the_token_and_permissions(
+    _cloud_mode: list[float], status_code: int
+) -> None:
+    cfg = _sample_config(api_token="secret-token")
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{_SITE}/rest/api/3/search/jql").mock(
+            return_value=httpx.Response(status_code)
+        )
+        create_route = mock.post(f"{_SITE}/rest/api/3/issue").mock(
+            return_value=httpx.Response(201, json={"key": "EPI-10"})
+        )
+        with pytest.raises(JiraClientError) as exc_info:
+            _create(cfg)
+
+    message = str(exc_info.value)
+    assert str(status_code) in message
+    assert "/admin/jira" in message
+    assert "token" in message.lower()
+    assert "secret-token" not in message
+    assert not create_route.called
+    assert _cloud_mode == []  # not a transient error: no retry
