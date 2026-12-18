@@ -50,3 +50,21 @@ def test_every_scenario_traces_to_a_requirement() -> None:
         if not any(tag.startswith(("FR-", "NFR-")) for tag in scenario.tags)
     ]
     assert untraced == []
+
+
+def test_pending_scenarios_are_real_acs_with_a_reason() -> None:
+    from tests.acceptance.pending import PENDING
+
+    assert set(PENDING) <= EXPECTED_ACS
+    assert all(reason.strip() for reason in PENDING.values())
+
+
+def test_phase_one_scenarios_are_not_pending() -> None:
+    """Accounts (01) and Jira (08) run against merged code; they must not be skipped."""
+    from tests.acceptance.pending import PENDING
+
+    phase_one = {"AC-01", "AC-04", "AC-37", "AC-38", "AC-44", "AC-45", "AC-50"} | {
+        "AC-21", "AC-22", "AC-23", "AC-24", "AC-25", "AC-26", "AC-41", "AC-42", "AC-46", "AC-47"
+    }
+    assert phase_one <= _ac_tags().keys()
+    assert not phase_one & set(PENDING)
