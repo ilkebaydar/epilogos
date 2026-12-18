@@ -31,6 +31,7 @@ class FakeJira:
     issues: dict[str, dict] = field(default_factory=dict)
     create_attempts: int = 0
     search_attempts: int = 0  # duplicate checks (FR-35); one per creation round
+    requests: int = 0  # every call, so a scenario can check Jira was not touched
     down: bool = False
 
     def add_issue(self, key: str, labels: tuple[str, ...] = ()) -> None:
@@ -41,6 +42,7 @@ class FakeJira:
         return [i for i in self.issues.values() if i.get("created")]
 
     def handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests += 1
         path = request.url.path
         creating = path == "/rest/api/3/issue" and request.method == "POST"
         self.create_attempts += creating

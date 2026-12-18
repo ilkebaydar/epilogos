@@ -13,6 +13,7 @@ from tests.acceptance.pending import PENDING
 from tests.acceptance.steps.accounts import *
 from tests.acceptance.steps.common import *
 from tests.acceptance.steps.jira import *
+from tests.acceptance.steps.uploads import *
 
 
 def pytest_configure(config: pytest.Config) -> None:
