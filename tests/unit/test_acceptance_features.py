@@ -68,3 +68,12 @@ def test_phase_one_scenarios_are_not_pending() -> None:
     }
     assert phase_one <= _ac_tags().keys()
     assert not phase_one & set(PENDING)
+
+
+def test_meeting_list_scenarios_wait_for_the_list_endpoint() -> None:
+    """GET /api/meetings and /api/meetings/{id} are Yunus's WBS-3.3, not the upload PR (#26)."""
+    from tests.acceptance.pending import PENDING
+
+    for ac in ("AC-02", "AC-30", "AC-31", "AC-32", "AC-33"):
+        assert "WBS-3.3" in PENDING[ac], ac
+        assert "#26" not in PENDING[ac], ac
