@@ -77,3 +77,12 @@ def test_meeting_list_scenarios_wait_for_the_list_endpoint() -> None:
     for ac in ("AC-02", "AC-30", "AC-31", "AC-32", "AC-33"):
         assert "WBS-3.3" in PENDING[ac], ac
         assert "#26" not in PENDING[ac], ac
+
+
+def test_upload_and_delete_scenarios_are_not_pending() -> None:
+    """Upload (02) and the delete scenarios of 10 run against the WBS-2.1 endpoints."""
+    from tests.acceptance.pending import PENDING
+
+    upload = {"AC-05", "AC-06", "AC-49", "AC-35", "AC-36"}
+    assert upload <= _ac_tags().keys()
+    assert not upload & set(PENDING)

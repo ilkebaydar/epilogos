@@ -5,18 +5,16 @@ lands and its steps are written; tests/unit/test_acceptance_features.py keeps th
 """
 
 _LIST = "GET /api/meetings and GET /api/meetings/{id} (WBS-3.3)"
-_UPLOAD = "upload and delete endpoints (WBS-2.1, PR #26)"
 _JOBS = "the job queue and progress endpoint (WBS-3.2, PR #22)"
 _REVIEW = "the transcript, item review and approval endpoints (WBS-9.x)"
 _PIPELINE = "an end-to-end processing run (WBS-2.1 #26 and WBS-3.2 #22)"
 _PLAYBACK = "the meeting page with synchronized playback (WBS-9.x)"
+_NO_RECORDING = "the playback area's \"recording no longer available\" notice (WBS-9.x)"
 
 PENDING: dict[str, str] = {
     # 01 accounts and access control
     "AC-02": _LIST,
     "AC-03": _REVIEW,
-    # 02 recording upload
-    **dict.fromkeys(["AC-05", "AC-06", "AC-49"], _UPLOAD),
     # 03 background processing and progress
     **dict.fromkeys(["AC-07", "AC-08", "AC-09", "AC-10", "AC-53", "AC-54", "AC-55", "AC-56"], _JOBS),
     # 04 transcript and speakers, 05 masking, 06 extraction
@@ -31,5 +29,6 @@ PENDING: dict[str, str] = {
     **dict.fromkeys(["AC-27", "AC-28", "AC-29"], _PLAYBACK),
     # 10 meeting access and data lifecycle
     **dict.fromkeys(["AC-30", "AC-31", "AC-32", "AC-33"], _LIST),
-    **dict.fromkeys(["AC-34", "AC-35", "AC-36"], _UPLOAD),
+    # AC-35 and AC-36 run; AC-34 also checks the meeting page, which is not built yet.
+    "AC-34": _NO_RECORDING,
 }
