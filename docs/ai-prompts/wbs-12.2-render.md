@@ -34,6 +34,20 @@ gate rejects when set above it.
 **Kept / changed / rejected:** Kept. Started without asking first; the member stopped it, the
 test file was kept after the member agreed to continue.
 
+### P3 — 2026-12-19 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, başla
+
+(Answer to the agent's plan for İlke's review comment on PR #20: rebase the branch on
+project-template so CI runs again, and point the Render blueprint at project-template so the
+deploy can be tried before the demo.)
+
+**Result:** The branch was rebased on project-template with the commit dates kept. Test first:
+`test_web_service_deploys_the_integration_branch` expects `branch: project-template` and was seen
+failing; then `render.yaml` was changed, with a comment that it becomes `main` at code freeze.
+Unit tests: 438 passed, 10 skipped; Ruff clean.
+**Kept / changed / rejected:** Kept.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
