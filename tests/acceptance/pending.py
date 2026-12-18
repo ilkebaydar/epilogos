@@ -4,7 +4,7 @@ tests/acceptance/conftest.py skips each one with its reason. Remove an entry onc
 lands and its steps are written; tests/unit/test_acceptance_features.py keeps this list honest.
 """
 
-_LIST = "GET /api/meetings and GET /api/meetings/{id} (WBS-2.1, PR #26)"
+_LIST = "GET /api/meetings and GET /api/meetings/{id} (WBS-3.3)"
 _UPLOAD = "upload and delete endpoints (WBS-2.1, PR #26)"
 _JOBS = "the job queue and progress endpoint (WBS-3.2, PR #22)"
 _REVIEW = "the transcript, item review and approval endpoints (WBS-9.x)"
