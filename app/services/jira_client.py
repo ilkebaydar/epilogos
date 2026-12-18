@@ -262,7 +262,7 @@ def create_issue(
             if resp.status_code >= 400:
                 raise JiraClientError(
                     f"Jira rejected issue creation (HTTP {resp.status_code})."
-                    f"{_jira_error_hint(resp)}"
+                    f"{_auth_hint(resp.status_code) or _jira_error_hint(resp)}"
                 )
 
             try:
@@ -312,6 +312,7 @@ def _find_existing_issue_key(client: httpx.Client, label: str) -> str | None:
         if resp.status_code >= 400:
             raise JiraClientError(
                 f"Jira returned HTTP {resp.status_code} while checking for an existing issue."
+                f"{_auth_hint(resp.status_code)}"
             )
         try:
             data = resp.json()
@@ -350,6 +351,21 @@ def _resolve_subtask_issue_type(client: httpx.Client, cfg: JiraConfig) -> dict[s
             if issue_type.get("name"):
                 return {"name": str(issue_type["name"])}
     return fallback
+
+
+def _auth_hint(status_code: int) -> str:
+    """What the user can do about a 401/403 (shown in the export result); empty otherwise."""
+    if status_code == 401:
+        return (
+            " Jira rejected the credentials: an Admin should check the API token and account"
+            " e-mail in /admin/jira and run Test connection."
+        )
+    if status_code == 403:
+        return (
+            " Jira denied access: an Admin should check the API token and the account's access"
+            " to the project in /admin/jira and run Test connection."
+        )
+    return ""
 
 
 def _jira_error_hint(resp: httpx.Response) -> str:
