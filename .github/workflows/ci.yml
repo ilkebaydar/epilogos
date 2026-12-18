@@ -56,3 +56,5 @@ jobs:
         run: pytest tests/unit
       - name: Integration and security tests (Postgres service)
         run: pytest tests/integration tests/security
+      - name: Acceptance scenarios (pytest-bdd, Postgres service)
+        run: pytest tests/acceptance -rs

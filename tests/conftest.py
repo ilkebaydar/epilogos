@@ -11,13 +11,19 @@ Fixtures:
   test. ``alembic upgrade head`` runs once per test session. Only ``tests/integration`` and
   ``tests/security`` use it (AGENTS.md §3: unit tests use no database).
 - ``db_client``: like ``client``, but the app's ``get_db`` yields the same rolled-back session.
+- ``run``: awaits a coroutine from sync code (pytest-bdd steps) on the test's event loop.
+- ``test_secret``: sets a test ``SECRET_KEY`` so tokens can be signed.
+- ``make_user`` / ``make_meeting``: create rows in ``db`` (``await make_user("Viewer")``).
+- ``auth_headers``: ``auth_headers(user)`` gives a ``Authorization: Bearer`` header.
 
-User/role factories and auth helpers are added after WBS-1.1 and WBS-1.2 land.
+The last four wrap tests/auth_helpers.py (WBS-1.2), so existing imports keep working.
 """
 
+import asyncio
 import os
 import warnings
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from functools import partial
 from pathlib import Path
 
 import httpx
@@ -102,3 +108,37 @@ async def db_client(db: AsyncSession) -> AsyncIterator[httpx.AsyncClient]:
             yield http
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.fixture
+async def run() -> Callable:
+    """``run(coro)`` awaits ``coro`` on this test's loop, the one the async fixtures use."""
+    return asyncio.get_running_loop().run_until_complete
+
+
+@pytest.fixture
+def test_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.auth_helpers import use_test_secret
+
+    use_test_secret(monkeypatch)
+
+
+@pytest.fixture
+def make_user(db: AsyncSession) -> Callable:
+    from tests.auth_helpers import make_user
+
+    return partial(make_user, db)
+
+
+@pytest.fixture
+def make_meeting(db: AsyncSession) -> Callable:
+    from tests.auth_helpers import make_meeting
+
+    return partial(make_meeting, db)
+
+
+@pytest.fixture
+def auth_headers(test_secret: None) -> Callable:
+    from tests.auth_helpers import bearer
+
+    return bearer
