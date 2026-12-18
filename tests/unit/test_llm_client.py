@@ -372,3 +372,64 @@ def test_secrets_and_messages_are_not_logged(
 
     assert "gsk-super-secret-api-key" not in caplog.text
     assert "TOP_SECRET_TRANSCRIPT_TEXT" not in caplog.text
+
+
+# --- WBS-12.4 audit fixes -------------------------------------------------------------------
+
+_VALID_ARGS = {
+    "summary": "Recovered",
+    "count": 1,
+    "confidence": 0.9,
+    "approved": True,
+    "items": [{"title": "Task", "priority": "Medium", "assignee": None}],
+}
+
+
+def _cloud_env(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    monkeypatch.setenv("INFERENCE_MODE", "cloud")
+    monkeypatch.setenv("INFERENCE_API_BASE", "https://api.example.com/v1")
+    monkeypatch.setenv("INFERENCE_API_KEY", "gsk-secret")
+    monkeypatch.setenv("LLM_MODEL", "llama-3.3-70b-versatile")
+    get_settings.cache_clear()
+    sleeps: list[float] = []
+    monkeypatch.setattr("app.services.llm_client.time.sleep", sleeps.append)
+    return sleeps
+
+
+@pytest.mark.parametrize(
+    "first_failure",
+    [
+        httpx.Response(503, json={"error": {"message": "over capacity"}}),
+        httpx.ConnectError("connection reset"),
+    ],
+    ids=["http-503", "connect-error"],
+)
+def test_transient_provider_errors_are_retried_with_backoff(
+    monkeypatch: pytest.MonkeyPatch, first_failure: object
+) -> None:
+    sleeps = _cloud_env(monkeypatch)
+    with respx.mock() as mock:
+        route = mock.post("https://api.example.com/v1/chat/completions").mock(
+            side_effect=[
+                first_failure,
+                httpx.Response(200, json=_tool_call_response("llama-3.3-70b-versatile", _VALID_ARGS)),
+            ]
+        )
+        result = structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
+
+    assert route.call_count == 2
+    assert len(sleeps) == 1
+    assert result.summary == "Recovered"
+
+
+def test_client_errors_other_than_429_are_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    sleeps = _cloud_env(monkeypatch)
+    with respx.mock() as mock:
+        route = mock.post("https://api.example.com/v1/chat/completions").mock(
+            return_value=httpx.Response(400, json={"error": {"message": "bad request"}})
+        )
+        with pytest.raises(openai.BadRequestError):
+            structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
+
+    assert route.call_count == 1
+    assert sleeps == []

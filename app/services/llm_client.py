@@ -26,6 +26,8 @@ MAX_RATE_LIMIT_RETRIES = 3
 INITIAL_BACKOFF_SECONDS = 1.0
 MAX_BACKOFF_SECONDS = 30.0
 REQUEST_TIMEOUT_SECONDS = 60.0
+# Transient provider answers retried with the same backoff as a 429 (cloud demo robustness).
+_TRANSIENT_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 
 
 def structured_completion(messages: list[dict[str, Any]], response_model: type[T]) -> T:
@@ -87,14 +89,17 @@ def _call_with_rate_limit_backoff(
                 max_retries=MAX_VALIDATION_RETRIES,
             )
         except Exception as exc:
-            rate_err = _extract_rate_limit_error(exc)
-            if rate_err is None:
-                raise
+            api_err = _extract_api_error(exc)
+            if api_err is None:
+                raise  # e.g. InstructorRetryException after the validation retries
+            if not _is_transient(api_err):
+                raise api_err from exc
             if attempt >= MAX_RATE_LIMIT_RETRIES:
-                raise rate_err from exc
-            delay = _compute_backoff_seconds(attempt, rate_err)
+                raise api_err from exc
+            delay = _compute_backoff_seconds(attempt, api_err)
             logger.warning(
-                "LLM rate-limited (429); retrying attempt %d/%d in %.2fs",
+                "LLM provider error (%s); retrying attempt %d/%d in %.2fs",
+                _describe(api_err),
                 attempt + 1,
                 MAX_RATE_LIMIT_RETRIES,
                 delay,
@@ -104,18 +109,31 @@ def _call_with_rate_limit_backoff(
     raise AssertionError("Unreachable rate-limit retry loop termination")
 
 
-def _extract_rate_limit_error(exc: BaseException) -> openai.APIStatusError | None:
+def _extract_api_error(exc: BaseException) -> openai.APIError | None:
+    """The OpenAI SDK error behind ``exc`` (Instructor may wrap it), or None."""
     current: BaseException | None = exc
-    while current is not None:
-        if isinstance(current, openai.RateLimitError):
-            return current
-        if isinstance(current, openai.APIStatusError) and current.status_code == 429:
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, (openai.APIStatusError, openai.APIConnectionError)):
             return current
         current = current.__cause__ or current.__context__
     return None
 
 
-def _compute_backoff_seconds(attempt: int, err: openai.APIStatusError) -> float:
+def _is_transient(err: openai.APIError) -> bool:
+    if isinstance(err, openai.APIConnectionError):  # includes APITimeoutError
+        return True
+    return isinstance(err, openai.APIStatusError) and err.status_code in _TRANSIENT_STATUS_CODES
+
+
+def _describe(err: openai.APIError) -> str:
+    if isinstance(err, openai.APIStatusError):
+        return f"HTTP {err.status_code}"
+    return err.__class__.__name__
+
+
+def _compute_backoff_seconds(attempt: int, err: openai.APIError) -> float:
     delay = min(INITIAL_BACKOFF_SECONDS * (2**attempt), MAX_BACKOFF_SECONDS)
     response = getattr(err, "response", None)
     if response is not None:
