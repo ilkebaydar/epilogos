@@ -198,3 +198,73 @@ def test_remove_media_files_keeps_a_folder_that_still_has_files(tmp_path: Path) 
     (folder / "keep.txt").write_bytes(b"k")
     remove_media_files([folder / "original.mp4"])
     assert (folder / "keep.txt").exists()
+
+
+# --- review of PR #26 (Abdul) ---
+
+
+def test_a_title_of_255_characters_is_accepted() -> None:
+    assert check_title("x" * 255) == "x" * 255
+
+
+def test_a_title_over_255_characters_is_rejected_naming_the_title_rule() -> None:
+    with pytest.raises(UploadRejected) as exc:
+        check_title("x" * 256)
+    assert exc.value.rule == "title"
+    assert exc.value.status_code == 422
+    assert "255" in exc.value.message
+
+
+def test_a_title_with_a_nul_character_is_rejected() -> None:
+    with pytest.raises(UploadRejected) as exc:
+        check_title("Sprint\x00review")
+    assert exc.value.rule == "title"
+    assert exc.value.status_code == 422
+
+
+def _probe_raising(message: str):
+    def probe(_path: Path):
+        raise ValueError(message)
+
+    return probe
+
+
+def test_a_recording_without_audio_gets_its_own_message(tmp_path: Path) -> None:
+    with pytest.raises(UploadRejected) as exc:
+        probe_and_check(tmp_path / "x.mp4", LIMITS, probe=_probe_raising("the recording has no audio track"))
+    assert exc.value.rule == "audio"
+    assert exc.value.status_code == 422
+    assert "no audio" in exc.value.message
+    assert "MP4, MKV or WAV" not in exc.value.message
+
+
+def test_an_unreadable_duration_is_a_duration_rejection(tmp_path: Path) -> None:
+    with pytest.raises(UploadRejected) as exc:
+        probe_and_check(
+            tmp_path / "x.mp4", LIMITS, probe=_probe_raising("could not read the recording duration")
+        )
+    assert exc.value.rule == "duration"
+    assert exc.value.status_code == 422
+    assert "MP4, MKV or WAV" not in exc.value.message
+
+
+def test_remove_media_files_keeps_going_when_a_file_cannot_be_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    locked, other = tmp_path / "locked.mp4", tmp_path / "audio.wav"
+    locked.write_bytes(b"v")
+    other.write_bytes(b"a")
+    real_unlink = Path.unlink
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if self == locked:
+            raise PermissionError("locked")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+    failed = remove_media_files([locked, other])
+
+    assert failed == [locked]
+    assert not other.exists()
+    assert "locked.mp4" in caplog.text

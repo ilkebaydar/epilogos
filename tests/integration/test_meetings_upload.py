@@ -340,6 +340,8 @@ async def test_the_owner_deletes_the_meeting_and_its_files_ac36(
     assert await db.get(Meeting, meeting_id) is None
     jobs = await db.execute(select(Job).where(Job.meeting_id == meeting_id))
     assert jobs.scalars().all() == []  # cascade (FR-43)
+    media = await db.execute(select(MediaFile).where(MediaFile.meeting_id == meeting_id))
+    assert media.scalars().all() == []  # cascade (FR-43)
     assert all(not f.exists() for f in files)
     assert not (_media_dir() / str(meeting_id)).exists()
 
@@ -359,3 +361,95 @@ async def test_only_the_owner_or_an_admin_deletes_a_meeting(
     assert all(f.exists() for f in files)
     assert (await db_client.delete(path, headers=bearer(admin))).status_code == 204
     assert all(not f.exists() for f in files)
+
+
+# --- review of PR #26 (Abdul) -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("status", ["queued", "transcribing"])
+async def test_the_meeting_cannot_be_deleted_while_it_is_processed(
+    db: AsyncSession, db_client: httpx.AsyncClient, calls: Calls, status: str
+) -> None:
+    """The worker would recreate the folder and write files no row points to (NFR-20)."""
+    owner = await make_user(db, "Member")
+    meeting_id, files = await _completed_meeting(db, db_client, owner)
+    job = (await db.execute(select(Job).where(Job.meeting_id == meeting_id))).scalar_one()
+    job.status = status
+    await db.flush()
+
+    response = await db_client.delete(f"/api/meetings/{meeting_id}", headers=bearer(owner))
+
+    assert response.status_code == 409
+    assert "processed" in response.json()["detail"]
+    assert await db.get(Meeting, meeting_id) is not None
+    assert all(f.exists() for f in files)
+
+
+async def test_a_title_over_255_characters_is_rejected_and_nothing_is_stored(
+    db: AsyncSession, db_client: httpx.AsyncClient, calls: Calls
+) -> None:
+    member = await make_user(db, "Member")
+    response = await _upload(db_client, member, title="x" * 300)
+    assert response.status_code == 422
+    assert "255" in response.json()["detail"]
+    assert await _meeting_rows(db) == 0
+    assert _stored_files() == []
+    assert calls.probed == []
+
+
+async def test_the_worker_is_told_outside_the_event_loop(
+    db: AsyncSession, db_client: httpx.AsyncClient, calls: Calls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """send_task is blocking; on the event loop a hanging Redis would stall every request."""
+    import threading
+
+    threads: list[threading.Thread] = []
+    monkeypatch.setattr(meetings, "kick_worker", lambda: threads.append(threading.current_thread()))
+    member = await make_user(db, "Member")
+
+    assert (await _upload(db_client, member)).status_code == 201
+
+    assert len(threads) == 1
+    assert threads[0] is not threading.main_thread()
+
+
+async def test_a_recording_without_audio_is_rejected_with_its_own_message(
+    db: AsyncSession, db_client: httpx.AsyncClient, calls: Calls
+) -> None:
+    member = await make_user(db, "Member")
+    calls.probe_error = ValueError("the recording has no audio track")
+    response = await _upload(db_client, member)
+    assert response.status_code == 422
+    assert "no audio" in response.json()["detail"]
+    assert _stored_files() == []
+
+
+async def test_files_are_kept_when_the_commit_outcome_is_unknown(
+    db: AsyncSession, db_client: httpx.AsyncClient, calls: Calls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dropped connection after COMMIT may have saved the meeting: its file must stay."""
+    member = await make_user(db, "Member")
+
+    async def lost_connection() -> None:
+        raise ConnectionResetError("connection lost during COMMIT")
+
+    monkeypatch.setattr(db, "commit", lost_connection)
+    with pytest.raises(ConnectionResetError):
+        await _upload(db_client, member)
+    assert len(_stored_files()) == 1
+
+
+async def test_files_are_removed_when_the_commit_is_refused(
+    db: AsyncSession, db_client: httpx.AsyncClient, calls: Calls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy.exc import DataError
+
+    member = await make_user(db, "Member")
+
+    async def refused() -> None:
+        raise DataError("INSERT", {}, Exception("value too long"))
+
+    monkeypatch.setattr(db, "commit", refused)
+    with pytest.raises(DataError):
+        await _upload(db_client, member)
+    assert _stored_files() == []
