@@ -3,8 +3,94 @@
 Owner: Yunus + Enes. Mounted under `/api` by `app/main.py`: write paths relative to it,
 e.g. `@router.get("/meetings/{meeting_id}/job")` serves `/api/meetings/{meeting_id}/job`.
 Contract: docs/CONTRACTS.md §2.6, §2.8.
+
+Re-submit (FR-14, AC-10): any Admin or Member who can open the meeting may re-submit its `failed`
+job. The job goes to the back of the queue with four new attempts per stage and continues after
+its last checkpoint. Without the recording (deleted, FR-42) that is only possible when the masked
+transcript is already saved.
 """
 
-from fastapi import APIRouter
+import logging
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_user, get_db, get_meeting_for_user
+from app.db.models import JOB_QUEUE_SEQ, Checkpoint, Job, MediaFile, User
+from app.schemas.jobs import JobStatusOut
+from app.workers.celery_app import kick_worker
+from app.workers.queueing import QUEUED, queue_position
+from app.workers.stages import STAGES
 
 router = APIRouter(tags=["jobs"])
+logger = logging.getLogger(__name__)
+
+
+async def _saved_stages(db: AsyncSession, job_id: UUID) -> list[str]:
+    """Stages with a saved checkpoint. `transcribing` and `diarizing` leave an empty row, because
+    unmasked text is never saved (FR-45); those do not count."""
+    rows = await db.execute(
+        select(Checkpoint.stage, Checkpoint.output).where(Checkpoint.job_id == job_id)
+    )
+    saved = {stage for stage, output in rows if output is not None}
+    return [stage for stage in STAGES if stage in saved]
+
+
+async def _has_recording(db: AsyncSession, meeting_id: UUID) -> bool:
+    query = select(MediaFile.id).where(MediaFile.meeting_id == meeting_id).limit(1)
+    return await db.scalar(query) is not None
+
+
+@router.post(
+    "/meetings/{meeting_id}/job/resubmit",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=JobStatusOut,
+)
+async def resubmit_job(
+    meeting_id: UUID,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> JobStatusOut:
+    await get_meeting_for_user(db, meeting_id, user, write=True)
+    # Locked, so of two clicks at the same time only the first one finds a failed job.
+    job = await db.scalar(select(Job).where(Job.meeting_id == meeting_id).with_for_update())
+    if job is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "This meeting has no processing job.")
+    if job.status != "failed":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Only a failed job can be re-submitted; this one is {job.status}.",
+        )
+    checkpoints = await _saved_stages(db, job.id)
+    if "masking" not in checkpoints and not await _has_recording(db, meeting_id):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "The recording was deleted, so this job cannot run again. Upload it as a new meeting.",
+        )
+
+    job.status = QUEUED
+    job.failed_stage = None
+    job.error_message = None
+    job.stage_attempts = {}
+    job.queue_seq = await db.scalar(JOB_QUEUE_SEQ.next_value())
+    await db.flush()
+    await db.refresh(job)
+    answer = JobStatusOut(
+        status=job.status,
+        failed_stage=job.failed_stage,
+        stage_attempts=job.stage_attempts,
+        queue_position=await queue_position(db, job),
+        error_message=job.error_message,
+        updated_at=job.updated_at,
+        checkpoints=checkpoints,
+    )
+    await db.commit()
+
+    try:
+        kick_worker()
+    except Exception:  # noqa: BLE001 - the job is saved; the worker takes it at its next start
+        logger.warning("Could not notify the worker; job %s stays queued.", job.id)
+    return answer
