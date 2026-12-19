@@ -145,6 +145,19 @@ the local stack with the new paths: PASS, 1020 requests, 0 errors, p95 25 ms ove
 p95 456 ms; list, detail and job p95 13–14 ms.
 **Kept / changed / rejected:** Kept. The agent noticed that AC-31 needs more than the list.
 
+### P8 — 2026-12-19 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, başla
+
+(Answer to the agent's proposal after PR #54 (WBS-9.1) and PR #56 merged: merge
+`project-template` into this branch, run AC-03 and the review scenarios, let AC-41 choose the
+assignee and approve through the API, and repeat the load test with the item and decision paths.)
+
+**Result:** `project-template` merged without conflicts. Tests first: AC-03, AC-18, AC-19, AC-20,
+AC-51 and AC-52 must not be pending. The AC-41 steps must use `/api/items/...` and must no longer
+write the Jira user or the state themselves. Red: 2 failed, 10 passed.
+**Kept / changed / rejected:** Kept.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |

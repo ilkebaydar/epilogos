@@ -103,3 +103,24 @@ def test_queue_and_recovery_scenarios_are_not_pending() -> None:
     worker = {"AC-08", "AC-09", "AC-10", "AC-53", "AC-54", "AC-55", "AC-56"}
     assert worker <= _ac_tags().keys()
     assert not worker & set(PENDING)
+
+
+def test_review_scenarios_are_not_pending() -> None:
+    """The review endpoints (WBS-9.1, PR #54) are merged: AC-03 and 07 run."""
+    from tests.acceptance.pending import PENDING
+
+    review = {"AC-03", "AC-18", "AC-19", "AC-20", "AC-51", "AC-52"}
+    assert review <= _ac_tags().keys()
+    assert not review & set(PENDING)
+
+
+def test_the_assignee_and_approval_of_ac41_go_through_the_api() -> None:
+    """AC-41 no longer writes the chosen Jira user and the approval into the database."""
+    import inspect
+
+    from tests.acceptance.steps import jira
+
+    source = inspect.getsource(jira.choose_assignee) + inspect.getsource(jira.approve_and_export)
+    assert ".jira_account_id =" not in source
+    assert ".state =" not in source
+    assert "/api/items/" in source
