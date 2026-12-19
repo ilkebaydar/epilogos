@@ -210,6 +210,19 @@ API key to the stub script and checks the stored segments and checkpoints. Green
 acceptance 52 passed and 6 skipped, integration + security 246, coverage 92 %.
 **Kept / changed / rejected:** Kept.
 
+### P11 — 2026-12-19 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, başla
+
+(Answer to the agent's proposal for the second batch: the six extraction scenarios, with a fake
+OpenAI-compatible server behind the real LLM client, so the request body can be inspected and
+the answer chosen per scenario.)
+
+**Result:** Test first: no scenario may be pending any more, and all 56 acceptance criteria must
+be tagged. This replaces the P10 test that expected the six extraction scenarios to wait.
+Red: 1 failed.
+**Kept / changed / rejected:** Kept.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |

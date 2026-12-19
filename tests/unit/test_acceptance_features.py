@@ -127,11 +127,12 @@ def test_dashboard_playback_and_recording_scenarios_are_not_pending() -> None:
     assert not page & set(PENDING)
 
 
-def test_only_the_extraction_scenarios_still_wait() -> None:
-    """Every feature is merged; the extraction scenarios wait only for their steps."""
+def test_no_scenario_waits_any_more() -> None:
+    """All 56 acceptance criteria run; the extraction scenarios use a fake LLM server."""
     from tests.acceptance.pending import PENDING
 
-    assert set(PENDING) == {"AC-15", "AC-39", "AC-40", "AC-16", "AC-17", "AC-48"}
+    assert PENDING == {}
+    assert len(_ac_tags()) == 56
 
 
 def test_transcript_speaker_and_stored_masking_scenarios_are_not_pending() -> None:
