@@ -6,6 +6,7 @@ No network: cloud mode is tested against ``respx`` mocks of the OpenAI-compatibl
 
 import sys
 import types
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -314,6 +315,271 @@ def test_cloud_needs_configuration(
     assert not respx.calls  # nothing was sent
 
 
+# --------------------------------------------------------------------------- cloud: clean-up
+# Issue 51: drop text invented over silence, then merge runs of very short segments.
+
+NORMAL = "This is a normal sentence."  # 5 words: never "short" when it lasts 1 s or more
+
+
+def _item(start: float, end: float, text: str, **scores: Any) -> dict[str, Any]:
+    return {"start": start, "end": end, "text": text, **scores}
+
+
+def _transcribe_items(chunks: list[AudioChunk], *per_chunk: list[dict[str, Any]]) -> list[Any]:
+    """Run cloud mode with one fake response per chunk; returns (start_ms, end_ms, text) rows."""
+    respx.post(URL).mock(
+        side_effect=[httpx.Response(200, json={"segments": items}) for items in per_chunk]
+    )
+    segments = transcribe(chunks[: len(per_chunk)])
+    assert all(isinstance(s, RawSegment) and s.speaker is None for s in segments)
+    return [(s.start_ms, s.end_ms, s.text) for s in segments]
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_drops_text_invented_over_silence(chunks: list[AudioChunk]) -> None:
+    rows = _transcribe_items(
+        chunks,
+        [
+            _item(0, 30, "Thank you for watching.", no_speech_prob=0.9, avg_logprob=-1.4),
+            _item(30, 34, NORMAL, no_speech_prob=0.01, avg_logprob=-0.2),
+        ],
+    )
+    assert rows == [(30_000, 34_000, NORMAL)]
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+@pytest.mark.parametrize(
+    ("no_speech_prob", "avg_logprob", "kept"),
+    [
+        (0.61, -1.01, False),  # just past both thresholds
+        (1, -2, False),  # JSON integers are numbers too
+        (0.6, -1.01, True),  # exactly on the no-speech threshold
+        (0.61, -1.0, True),  # exactly on the log-probability threshold
+        (0.6, -1.0, True),  # exactly on both
+        (0.95, -0.3, True),  # only "no speech": confident text stays
+        (0.1, -1.8, True),  # only "low confidence": unclear speech stays
+    ],
+)
+def test_cloud_silence_thresholds(
+    chunks: list[AudioChunk], no_speech_prob: float, avg_logprob: float, kept: bool
+) -> None:
+    item = _item(0, 4, NORMAL, no_speech_prob=no_speech_prob, avg_logprob=avg_logprob)
+    assert _transcribe_items(chunks, [item]) == ([(0, 4000, NORMAL)] if kept else [])
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+@pytest.mark.parametrize(
+    "scores",
+    [
+        {},
+        {"no_speech_prob": 0.9},
+        {"avg_logprob": -2.0},
+        {"no_speech_prob": None, "avg_logprob": -2.0},
+        {"no_speech_prob": 0.9, "avg_logprob": None},
+        {"no_speech_prob": "0.9", "avg_logprob": -2.0},
+        {"no_speech_prob": 0.9, "avg_logprob": "low"},
+        {"no_speech_prob": True, "avg_logprob": -2.0},
+    ],
+)
+def test_cloud_keeps_a_segment_without_usable_scores(
+    chunks: list[AudioChunk], scores: dict[str, Any]
+) -> None:
+    assert _transcribe_items(chunks, [_item(0, 4, NORMAL, **scores)]) == [(0, 4000, NORMAL)]
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_all_segments_dropped_gives_an_empty_transcript(chunks: list[AudioChunk]) -> None:
+    invented = _item(0, 30, "Thank you.", no_speech_prob=0.9, avg_logprob=-1.4)
+    assert _transcribe_items(chunks, [invented, {**invented, "start": 30, "end": 60}]) == []
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_merges_a_run_of_one_word_segments(chunks: list[AudioChunk]) -> None:
+    rows = _transcribe_items(
+        chunks,
+        [
+            _item(0.0, 3.0, NORMAL),
+            _item(3.0, 3.4, " We"),
+            _item(3.4, 3.9, " should"),
+            _item(4.0, 5.5, " ship"),  # longer than 1 s, but fewer than 3 words
+            _item(5.5, 6.0, " it on Friday."),  # 3 words, but shorter than 1 s
+            _item(6.0, 9.0, NORMAL),
+        ],
+    )
+    assert rows == [
+        (0, 3000, NORMAL),
+        (3000, 6000, "We should ship it on Friday."),
+        (6000, 9000, NORMAL),
+    ]
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+@pytest.mark.parametrize(
+    ("second", "merged"),
+    [
+        (_item(0.5, 1.499, "three more words"), True),  # 999 ms
+        (_item(0.5, 1.5, "three more words"), False),  # exactly 1 s and 3 words: not short
+        (_item(0.5, 2.5, "two words"), True),
+        (_item(0.5, 2.5, "now three words"), False),
+    ],
+)
+def test_cloud_what_counts_as_short(
+    chunks: list[AudioChunk], second: dict[str, Any], merged: bool
+) -> None:
+    rows = _transcribe_items(chunks, [_item(0, 0.5, "Well"), second])
+    end_ms, text = round(second["end"] * 1000), second["text"]
+    if merged:
+        assert rows == [(0, end_ms, f"Well {text}")]
+    else:
+        assert rows == [(0, 500, "Well"), (500, end_ms, text)]
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_does_not_merge_across_a_pause(chunks: list[AudioChunk]) -> None:
+    limit = tr.MERGE_MAX_PAUSE_MS / 1000
+    at_limit = [_item(0, 0.5, "one"), _item(0.5 + limit, 1.5, "two")]
+    over_limit = [_item(0, 0.5, "one"), _item(0.501 + limit, 1.5, "two")]
+
+    assert _transcribe_items(chunks, at_limit) == [(0, 1500, "one two")]
+    assert [text for _, _, text in _transcribe_items(chunks, over_limit)] == ["one", "two"]
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+@pytest.mark.parametrize("mark", [".", "?", "!"])
+def test_cloud_does_not_merge_past_a_sentence_end(chunks: list[AudioChunk], mark: str) -> None:
+    items = [
+        _item(0.0, 0.5, "Really"),
+        _item(0.5, 1.0, f"now{mark}"),
+        _item(1.0, 1.5, "Yes,"),  # a comma is not a sentence end
+        _item(1.5, 2.0, "please"),
+    ]
+    assert _transcribe_items(chunks, items) == [
+        (0, 1000, f"Really now{mark}"),
+        (1000, 2000, "Yes, please"),
+    ]
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_merged_segment_may_reach_but_not_exceed_the_maximum(
+    chunks: list[AudioChunk],
+) -> None:
+    limit = tr.MERGE_MAX_LENGTH_MS / 1000
+    reach = [_item(0, limit - 0.5, "one"), _item(limit - 0.5, limit, "two")]
+    exceed = [_item(0, limit - 0.5, "one"), _item(limit - 0.5, limit + 0.001, "two")]
+
+    assert _transcribe_items(chunks, reach) == [(0, tr.MERGE_MAX_LENGTH_MS, "one two")]
+    assert [text for _, _, text in _transcribe_items(chunks, exceed)] == ["one", "two"]
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_long_run_is_split_without_losing_or_reordering_words(
+    chunks: list[AudioChunk],
+) -> None:
+    # The case from the issue, longer: one word per segment for 35 s, no sentence end.
+    words = [f"w{i}" for i in range(50)]
+    rows = _transcribe_items(
+        chunks, [_item(i * 0.7, (i + 1) * 0.7, word) for i, word in enumerate(words)]
+    )
+
+    assert " ".join(text for _, _, text in rows).split() == words
+    assert 1 < len(rows) <= 5
+    assert all(end - start <= tr.MERGE_MAX_LENGTH_MS for start, end, _ in rows)
+    assert rows[0][0] == 0 and rows[-1][1] == 35_000
+    assert all(a[1] == b[0] for a, b in pairwise(rows))
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_dropped_segment_is_not_merged_into_its_neighbours(
+    chunks: list[AudioChunk],
+) -> None:
+    rows = _transcribe_items(
+        chunks,
+        [
+            _item(0.0, 0.5, "before"),
+            _item(0.5, 5.0, "you", no_speech_prob=0.9, avg_logprob=-1.4),
+            _item(5.0, 5.5, "after"),
+        ],
+    )
+    # Dropping comes first, so the silence it covered counts as a pause.
+    assert rows == [(0, 500, "before"), (5000, 5500, "after")]
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_merges_across_a_chunk_boundary_with_correct_offsets(
+    chunks: list[AudioChunk],
+) -> None:
+    # Chunks are cut at a fixed time, so a phrase can continue in the next one (offset 600 s).
+    rows = _transcribe_items(
+        chunks,
+        [_item(595.0, 599.0, NORMAL), _item(599.5, 600.0, "we")],
+        [_item(0.0, 0.4, "agree."), _item(0.4, 0.9, "Next"), _item(2.0, 5.0, NORMAL)],
+    )
+    assert rows == [
+        (595_000, 599_000, NORMAL),
+        (599_500, 600_400, "we agree."),
+        (600_400, 600_900, "Next"),
+        (602_000, 605_000, NORMAL),
+    ]
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_pause_at_a_chunk_boundary_is_measured_in_recording_time(
+    chunks: list[AudioChunk],
+) -> None:
+    # 400 ms before the cut + 400 ms after it = one 800 ms pause.
+    rows = _transcribe_items(chunks, [_item(599, 599.6, "one")], [_item(0.4, 0.9, "two")])
+    assert rows == [(599_000, 599_600, "one"), (600_400, 600_900, "two")]
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_merges_in_time_order_even_if_chunks_are_not(chunks: list[AudioChunk]) -> None:
+    rows = _transcribe_items(
+        list(reversed(chunks)), [_item(0.0, 0.4, "agree")], [_item(599.5, 600.0, "we")]
+    )
+    assert rows == [(599_500, 600_400, "we agree")]
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_merging_overlapping_segments_keeps_the_later_end(chunks: list[AudioChunk]) -> None:
+    rows = _transcribe_items(chunks, [_item(0.0, 2.0, "one two"), _item(0.5, 0.9, "three")])
+    assert rows == [(0, 2000, "one two three")]
+
+
+@pytest.mark.usefixtures("cloud")
+@respx.mock
+def test_cloud_maximum_length_uses_the_later_end_of_overlapping_segments(
+    chunks: list[AudioChunk],
+) -> None:
+    too_long = tr.MERGE_MAX_LENGTH_MS + 1
+    rows = _transcribe_items(
+        chunks, [_item(0.0, too_long / 1000, "one two"), _item(0.5, 0.9, "three")]
+    )
+    assert rows == [(0, too_long, "one two"), (500, 900, "three")]
+
+
+def test_stub_segments_are_not_merged(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = ((0, 400, "one"), (400, 800, "two"))
+    monkeypatch.setattr(tr, "STUB_SCRIPT", script)
+    _use_settings(monkeypatch, inference_mode="stub")
+    segments = transcribe([AudioChunk(path=Path("a.wav"), offset_ms=0)])
+    assert [(s.start_ms, s.end_ms, s.text) for s in segments] == list(script)
+
+
 # --------------------------------------------------------------------------- local
 
 
@@ -406,3 +672,27 @@ def test_local_without_faster_whisper_installed(monkeypatch: pytest.MonkeyPatch)
 
     with pytest.raises(RuntimeError, match=r"\[local\]"):
         transcribe([AudioChunk(path=Path("audio.wav"), offset_ms=0)])
+
+
+def test_local_segments_are_neither_dropped_nor_merged(
+    monkeypatch: pytest.MonkeyPatch, fake_faster_whisper: type[_FakeWhisperModel]
+) -> None:
+    # Speakers are assigned later (align.py): merging here could join two people's words.
+    # Invented text is handled by faster-whisper itself (vad_filter=True).
+    words = [_FakeSegment(0.0, 0.4, "yes"), _FakeSegment(0.4, 0.8, "no")]
+    for word in words:
+        word.no_speech_prob, word.avg_logprob = 0.9, -1.4
+    options: list[dict[str, Any]] = []
+
+    def fake_transcribe(self: Any, audio: str, **kwargs: Any) -> tuple[Any, Any]:
+        options.append(kwargs)
+        return iter(words), types.SimpleNamespace(language="en")
+
+    monkeypatch.setattr(fake_faster_whisper, "transcribe", fake_transcribe)
+    _use_settings(monkeypatch, inference_mode="local")
+
+    assert transcribe([AudioChunk(path=Path("audio.wav"), offset_ms=0)]) == [
+        RawSegment(start_ms=0, end_ms=400, text="yes"),
+        RawSegment(start_ms=400, end_ms=800, text="no"),
+    ]
+    assert options[0]["vad_filter"] is True
