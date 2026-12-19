@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import Checkpoint, Job, Meeting
 from app.db.session import worker_session
 from app.workers.celery_app import PROCESS_NEXT_TASK, celery_app
+from app.workers.errors import failure_message
 from app.workers.queueing import next_job, recover_interrupted
 from app.workers.stages import (
     MAX_ATTEMPTS,
@@ -132,10 +133,8 @@ async def run_job(
                     continue
                 job.status = "failed"
                 job.failed_stage = stage
-                # Only the error type: a message may quote transcript text.
-                job.error_message = (
-                    f"{stage} failed after {MAX_ATTEMPTS} attempts ({type(exc).__name__})."
-                )
+                # The exception's text masked and shortened: it may quote meeting text.
+                job.error_message = failure_message(stage, exc, attempts=MAX_ATTEMPTS)
                 await db.commit()
                 return job.status
             await _save_checkpoint(db, job.id, stage, result.checkpoint)
