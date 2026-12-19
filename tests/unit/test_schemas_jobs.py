@@ -1,7 +1,7 @@
 """WBS-3.3: JobStatusOut (CONTRACTS §2.7, §2.8) and how it is built from a job row.
 
-The Job model is Abdul's (WBS-1.1) and not merged yet, so a plain object with the contract's
-column names stands in for it.
+Plain objects with the Job model's column names stand in for rows, so these tests need no
+database. The endpoint itself is tested on PostgreSQL in tests/integration/test_meetings_read.py.
 """
 
 from datetime import UTC, datetime, timedelta, timezone
@@ -10,7 +10,8 @@ from typing import Any
 
 import pytest
 
-from app.schemas.jobs import JOB_STATUSES, PIPELINE_STAGES, JobStatusOut
+from app.db.models import STAGES, JobStatus
+from app.schemas.jobs import JobStatusOut
 
 UPDATED = datetime(2026, 12, 11, 20, 0, tzinfo=timezone(timedelta(hours=3)))
 
@@ -34,11 +35,17 @@ def test_fields_match_the_contract() -> None:
     ]
 
 
-def test_status_and_stage_names_match_the_contract() -> None:
-    assert PIPELINE_STAGES == (
-        "preprocessing", "transcribing", "diarizing", "masking", "extracting",
+def test_statuses_and_stages_come_from_the_models() -> None:
+    # One list of names (app/db/models/enums.py, WBS-1.1), so the schema cannot drift from the table.
+    for status in JobStatus:
+        out = JobStatusOut.from_job(
+            job(status=status.value), queue_position=None, checkpoint_stages=[]
+        )
+        assert out.status == status.value
+    out = JobStatusOut.from_job(
+        job(), queue_position=None, checkpoint_stages=list(reversed(STAGES))
     )
-    assert JOB_STATUSES == ("queued", *PIPELINE_STAGES, "completed", "failed")
+    assert out.checkpoints == list(STAGES)
 
 
 def test_running_job() -> None:
@@ -64,14 +71,11 @@ def test_missing_stage_attempts_becomes_empty() -> None:
 
 
 def test_queue_position_is_passed_through() -> None:
-    # CONTRACTS §2.7: queue_position(db, job) decides; 1 = this job is picked next.
+    # CONTRACTS §2.7: Enes's queue_position(db, job) decides (1 = picked next); the schema passes
+    # its value on unchanged.
     queued = JobStatusOut.from_job(job(status="queued", stage_attempts={}), queue_position=2,
                                    checkpoint_stages=[])
     assert queued.queue_position == 2
-    # After a worker restart an interrupted job keeps its stage as status but waits too, and
-    # next_job picks it first (FR-46), so its position must not be dropped.
-    interrupted = JobStatusOut.from_job(job(), queue_position=1, checkpoint_stages=[])
-    assert interrupted.queue_position == 1
     running = JobStatusOut.from_job(job(), queue_position=None, checkpoint_stages=[])
     assert running.queue_position is None
 

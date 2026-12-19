@@ -1,8 +1,8 @@
 """WBS-3.3: MeetingOut (CONTRACTS §2.8) and how it is built from a meeting row.
 
-The Meeting model is Abdul's (WBS-1.1) and not merged yet, so a plain object with the contract's
-column names stands in for it. The query that collects owner e-mail, job status, media kinds and
-counts comes with the routers, once the models are on project-template.
+Plain objects with the Meeting model's column names stand in for rows, so these tests need no
+database. The query that adds owner e-mail, job status, recording and counts is tested on
+PostgreSQL in tests/integration/test_meetings_read.py.
 """
 
 import uuid
@@ -33,7 +33,7 @@ def build(m: SimpleNamespace | None = None, **overrides: Any) -> MeetingOut:
     kwargs: dict[str, Any] = {
         "owner_email": "member@example.com",
         "job_status": "completed",
-        "media_kinds": ["original", "extracted_audio"],
+        "has_recording": True,
         "action_item_count": 6,
         "decision_count": 3,
     }
@@ -68,18 +68,10 @@ def test_meeting_date_is_optional() -> None:
     assert build(meeting(meeting_date=None)).meeting_date is None
 
 
-@pytest.mark.parametrize(
-    ("kinds", "has"),
-    [
-        (["original", "extracted_audio"], True),
-        (["original"], True),
-        # FR-42 removes both files; only the original is the playable recording.
-        (["extracted_audio"], False),
-        ([], False),
-    ],
-)
-def test_has_recording_means_the_original_file_is_kept(kinds: list[str], has: bool) -> None:
-    assert build(media_kinds=kinds).has_recording is has
+@pytest.mark.parametrize("has", [True, False])
+def test_has_recording_is_passed_through(has: bool) -> None:
+    # The query decides (the original file is still stored; FR-42 removes it).
+    assert build(has_recording=has).has_recording is has
 
 
 def test_unknown_job_status_is_rejected() -> None:
