@@ -117,9 +117,28 @@ completion tokens (425 of them reasoning), 1,609 in total; the 4 failed calls wi
 model returned no usage.
 **Kept / changed / rejected:** Kept. Model choice noted for the LLM client's owner (WBS-8.0).
 
+### P4 — 2026-12-19 · Claude Code (claude-opus-5-5), team decision on the stored error message
+**Prompt (word for word; items 1 and 3 of the same message were about merging #53 and the 11.2 PR):**
+> 2. Decision for #55: the stored error message keeps only the stage and the exception type,
+> e.g. "extracting failed after 4 attempts (NotFoundError)". No exception text in the DB or
+> the UI (masking has known gaps); full detail only in the worker log. Test-first on
+> feat/wbs-3.4-pipeline-chain, commit, show me the diff, then push to #55 after my yes.
+
+**Result:** Test-first (6 unit tests and 3 changed integration assertions red, then green).
+`failure_message` now gives `<stage> failed after <n> attempts (<Type>).` and nothing else. The
+detail goes to the worker log through `log_failed_attempt`, for every failed attempt (a warning
+while it will be retried, an error for the last): job id, stage, attempt, the traceback and the
+exception text. AGENTS.md allows no unmasked transcript text in logs, so that text still goes
+through `mask_text` (not shortened), validation errors still show only field names and error types,
+and the record carries no `exc_info`, so no handler prints the unmasked exception again. The one
+call in `tasks.py` now logs before deciding retry or fail. This replaces the masked 200-character
+text described in P3.
+**Kept / changed / rejected:** Kept.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
 | 2026-12-19 | Muhammed Yunus Doğru | 3.4 | Claude Code / claude-opus-5-5 | 228 | 104818 | 20259053 / 238573 | $8.06 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-19 10:14 (UTC+3) minus the 09:24 reading (total 106924250 − 86321578 = 20602672). Same session also covered pushing PRs #53 and #54 and their PR-number commits | #55 |
 | 2026-12-19 | Muhammed Yunus Doğru | 3.4 | Antigravity CLI / Gemini (default model) | 30693 | 68956 (thinking_tokens 62773; total_tokens 99649) | 35263 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | #55 |
+| 2026-12-19 | Muhammed Yunus Doğru | 3.4 | Claude Code / claude-opus-5-5 | 58 | 20656 | 4925277 / 197844 | $2.98 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-19 16:33 (UTC+3) minus the 10:58 reading (total 137545788 − 132401953 = 5143835). Same session also covered pushing PR #57 and its PR-number commit and merging PR #53 (P4) | #55 |
