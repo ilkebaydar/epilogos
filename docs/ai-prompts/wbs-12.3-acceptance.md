@@ -243,6 +243,19 @@ reuses the MP4 from FFmpeg, `FakeLLM` and `FakeJira`.)
 
 **Result:** Test first: a CI workflow test expects a pytest step that runs `tests/e2e` and
 measures coverage. Red: 1 failed.
+Then `tests/e2e/test_full_flow.py`, one test through the API, worker and PostgreSQL:
+- upload an FFmpeg MP4, then see the job queued;
+- drain the queue with `PIPELINE_RUNNERS` and `FakeLLM`; the job completes;
+- read the transcript, masked and with speakers;
+- choose a Jira user, approve one item and reject the other;
+- save the Jira connection and export to `FakeJira`.
+`FakeJira` is switched on only after processing, because it sets `INFERENCE_MODE=cloud`. The CI
+acceptance step now runs `tests/acceptance tests/e2e`.
+
+The test passed on its first run, so two throwaway runs checked that it can fail. With masking
+off, it failed at the transcript check. With approvals saved as pending, it failed at the export
+(no item exported). A first try at the second check replaced the route and only produced a 422,
+so it was redone. Green: unit 716, acceptance + e2e 59, integration + security 246, coverage 92 %.
 **Kept / changed / rejected:** Kept.
 
 ## Token usage

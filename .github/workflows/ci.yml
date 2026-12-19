@@ -60,8 +60,8 @@ jobs:
       - name: Unit tests (no database, no network)
         run: pytest tests/unit --cov=app --cov-report=
       # -rs lists each skipped acceptance criterion with the feature it waits for.
-      - name: Acceptance scenarios (pytest-bdd, Postgres service)
-        run: pytest tests/acceptance -rs --cov=app --cov-append --cov-report=
+      - name: Acceptance scenarios and the end-to-end test (Postgres service)
+        run: pytest tests/acceptance tests/e2e -rs --cov=app --cov-append --cov-report=
       # NFR-16: backend line coverage over all test steps above and this one must stay >= 70 %.
       - name: Integration and security tests (Postgres service), coverage gate
         run: >-
