@@ -79,14 +79,6 @@ def test_meeting_list_and_job_status_scenarios_are_not_pending() -> None:
     assert not listed & set(PENDING)
 
 
-def test_a_shared_meeting_waits_for_its_transcript_and_items() -> None:
-    """AC-31 also reads the transcript (WBS-11.2) and the items (WBS-9.1)."""
-    from tests.acceptance.pending import PENDING
-
-    assert "WBS-11.2" in PENDING["AC-31"]
-    assert "WBS-9.1" in PENDING["AC-31"]
-
-
 def test_upload_and_delete_scenarios_are_not_pending() -> None:
     """Upload (02) and the delete scenarios of 10 run against the WBS-2.1 endpoints."""
     from tests.acceptance.pending import PENDING

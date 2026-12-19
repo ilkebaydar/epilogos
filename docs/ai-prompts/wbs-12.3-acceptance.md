@@ -176,6 +176,15 @@ AC-31 and AC-34 first, before the pipeline scenarios of 04–06.)
 **Result:** `project-template` merged without conflicts. Tests first: AC-27, AC-28, AC-29, AC-31
 and AC-34 must not be pending, and the only scenarios still waiting are the eleven of 04–06.
 Red: 2 failed, 12 passed.
+Then `tests/acceptance/steps/playback.py`. AC-27 reads the list. AC-31 shares through the
+API, and the Viewer then lists, reads the transcript and reads the items. AC-34 deletes the
+recording and checks the files, the rows, the media 404 and `has_recording`. No browser runs in
+the tests, so AC-28, AC-29 and the notice of AC-34 run the page's own rules from
+`transcript.js` in Node, on the data the API returned: `formatTime`, `seekSeconds`,
+`activeIndex` and `pageSetup`. The `<video>` element itself is not covered. The P7 unit test
+that kept AC-31 waiting contradicted the new one and was removed here; it should have gone in
+the test commit. `pending.py` now lists only the eleven pipeline scenarios. Green: unit 713,
+acceptance 47 passed and 11 skipped, integration + security 246, coverage 92 %.
 **Kept / changed / rejected:** Kept.
 
 ## Token usage
