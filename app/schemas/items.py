@@ -10,7 +10,14 @@ reject and the Jira export.
 from typing import Any, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from app.db.models import Priority
 
@@ -53,20 +60,21 @@ class ActionItemUpdate(BaseModel):
     jira_account_id: str | None = Field(default=None, max_length=128, pattern=ACCOUNT_ID)
     parent_issue_key: str | None = Field(default=None, max_length=32, pattern=ISSUE_KEY)
 
-    @field_validator("title", "assignee_name", mode="before")
+    @field_validator("title", mode="before")
     @classmethod
     def _trim(cls, value: Any) -> Any:
         return value.strip() if isinstance(value, str) else value
 
-    @field_validator("assignee_name", mode="after")
+    @field_validator("assignee_name", "jira_account_id", "parent_issue_key", mode="before")
     @classmethod
-    def _blank_is_none(cls, value: str | None) -> str | None:
+    def _blank_is_none(cls, value: Any, info: ValidationInfo) -> Any:
+        """Optional fields: trimmed, and blank clears them. Issue keys are upper-cased."""
+        if not isinstance(value, str):
+            return value
+        value = value.strip()
+        if info.field_name == "parent_issue_key":
+            value = value.upper()
         return value or None
-
-    @field_validator("parent_issue_key", mode="before")
-    @classmethod
-    def _upper_key(cls, value: Any) -> Any:
-        return value.strip().upper() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def _required_not_cleared(self) -> Self:

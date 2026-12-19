@@ -13,7 +13,10 @@ Contract: docs/CONTRACTS.md §2.6, §2.8. The UI is Abdul's review tab (WBS-9.2,
   undone. An edit that changes an `approved` item sets it back to `pending` (AC-52).
 - Edits are masked before they are saved (FR-21): title, description and assignee name go through
   `mask_text`. Jira account ids and issue keys are checked against their format instead.
-- Each action locks the item row, so two requests for one item are applied one after the other.
+- A new assignee name sent without a Jira user drops the old Jira user, so the export cannot
+  assign the issue to the previous person.
+- Each action locks the item row after the access check, so two requests for one item are applied
+  one after the other, and nobody who cannot open the meeting can hold the lock.
 """
 
 from typing import Annotated
@@ -36,6 +39,7 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 ITEM_NOT_FOUND = "Item not found"
 EXPORTED_IS_FINAL = "An exported item cannot be changed."
 MASKED_FIELDS = ("title", "description", "assignee_name")
+ASSIGNEE_NAME_MAX = 255  # action_items.assignee_name is VARCHAR(255); masking can make text longer
 
 
 @router.get("/meetings/{meeting_id}/items", response_model=list[ActionItemOut])
@@ -58,15 +62,18 @@ async def list_decisions(meeting_id: UUID, user: CurrentUser, db: Db) -> list[De
 
 async def _item_to_change(db: AsyncSession, item_id: UUID, user: User) -> ActionItem:
     """The item, locked, if the user may change it; 404 / 403 / 409 otherwise."""
-    item = await db.scalar(select(ActionItem).where(ActionItem.id == item_id).with_for_update())
-    if item is None:
+    meeting_id = await db.scalar(select(ActionItem.meeting_id).where(ActionItem.id == item_id))
+    if meeting_id is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, ITEM_NOT_FOUND)
     try:
-        await get_meeting_for_user(db, item.meeting_id, user, write=True)
+        await get_meeting_for_user(db, meeting_id, user, write=True)
     except HTTPException as error:
         if error.status_code == status.HTTP_404_NOT_FOUND:  # same answer as a missing item
             raise HTTPException(status.HTTP_404_NOT_FOUND, ITEM_NOT_FOUND) from None
         raise
+    item = await db.scalar(select(ActionItem).where(ActionItem.id == item_id).with_for_update())
+    if item is None:  # deleted in the meantime
+        raise HTTPException(status.HTTP_404_NOT_FOUND, ITEM_NOT_FOUND)
     if item.state == ItemState.EXPORTED:
         raise HTTPException(status.HTTP_409_CONFLICT, EXPORTED_IS_FINAL)
     return item
@@ -84,10 +91,21 @@ async def update_item(
     item_id: UUID, body: ActionItemUpdate, user: CurrentUser, db: Db
 ) -> ActionItemOut:
     item = await _item_to_change(db, item_id, user)
+    changes = body.changes()
+    for name in MASKED_FIELDS:
+        if changes.get(name) is not None:
+            changes[name] = mask_text(changes[name]).text
+    if len(changes.get("assignee_name") or "") > ASSIGNEE_NAME_MAX:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"The assignee name is longer than {ASSIGNEE_NAME_MAX} characters after masking.",
+        )
+    if "jira_account_id" not in changes and changes.get("assignee_name", item.assignee_name) != (
+        item.assignee_name
+    ):
+        changes["jira_account_id"] = None  # the old Jira user belonged to the old name
     changed = False
-    for name, value in body.changes().items():
-        if name in MASKED_FIELDS and value is not None:
-            value = mask_text(value).text
+    for name, value in changes.items():
         if getattr(item, name) != value:
             setattr(item, name, value)
             changed = True
