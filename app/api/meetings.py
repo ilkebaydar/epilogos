@@ -11,6 +11,12 @@ the size limit; then Furkan's `probe` checks format and duration. Every rejectio
 created, and the worker is told (`kick_worker`, a `process_next` message). If the broker cannot be reached the upload still
 succeeds: the job waits in the database and the worker takes it at its next start.
 
+List and detail (FR-37, FR-44, NFR-18): the list holds the meetings the user owns or that are
+shared with them; an Admin sees all of them. The detail goes through `get_meeting_for_user`, so a
+meeting the user may not open answers the same 404 as one that does not exist. Both return the
+same `MeetingOut`, newest upload first in the list; `has_recording` means the original file is
+still stored (FR-42 deletes it).
+
 Delete (FR-42, FR-43, NFR-20): owner or Admin (`get_meeting_for_user` + `require_owner_or_admin`).
 The rows are removed first, then the files on disk, so a failed commit never loses files that
 the database still points to. Neither the recording nor the meeting can be deleted while its job is
@@ -26,19 +32,32 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import delete, select
+from sqlalchemy import Row, Select, delete, exists, func, or_, select
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
+    MEETING_NOT_FOUND,
     get_current_user,
     get_db,
     get_meeting_for_user,
     require_owner_or_admin,
     require_role,
+    role_name,
 )
 from app.core.config import get_settings
-from app.db.models import Job, MediaFile, Meeting, RoleName, User
+from app.db.models import (
+    ActionItem,
+    Decision,
+    Job,
+    JobStatus,
+    MediaFile,
+    MediaKind,
+    Meeting,
+    MeetingShare,
+    RoleName,
+    User,
+)
 from app.pipeline.preprocess import probe
 from app.schemas.meetings import MeetingOut
 from app.services.uploads import (
@@ -221,3 +240,63 @@ async def delete_meeting(meeting_id: UUID, user: CurrentUser, db: Db) -> Respons
     await db.commit()
     _remove_meeting_files(meeting_id, paths)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _meeting_out_query() -> Select:
+    """Meetings with what `MeetingOut` adds to the row: owner e-mail, job status, whether the
+    recording is still stored, and the item and decision counts."""
+    items = select(func.count(ActionItem.id)).where(ActionItem.meeting_id == Meeting.id)
+    decisions = select(func.count(Decision.id)).where(Decision.meeting_id == Meeting.id)
+    recording = exists().where(
+        MediaFile.meeting_id == Meeting.id, MediaFile.kind == MediaKind.ORIGINAL
+    )
+    return (
+        select(
+            Meeting,
+            User.email,
+            Job.status,
+            recording,
+            items.scalar_subquery(),
+            decisions.scalar_subquery(),
+        )
+        .join(User, User.id == Meeting.owner_id)
+        .outerjoin(Job, Job.meeting_id == Meeting.id)
+    )
+
+
+def _meeting_out(row: Row) -> MeetingOut:
+    meeting, owner_email, job_status, has_recording, item_count, decision_count = row
+    return MeetingOut.from_meeting(
+        meeting,
+        owner_email=owner_email,
+        # The upload creates the job in the same commit as the meeting. Without one nothing will
+        # ever process the meeting, so it is shown as failed rather than waiting forever.
+        job_status=job_status or JobStatus.FAILED,
+        has_recording=has_recording,
+        action_item_count=item_count,
+        decision_count=decision_count,
+    )
+
+
+@router.get("/meetings", response_model=list[MeetingOut])
+async def list_meetings(user: CurrentUser, db: Db) -> list[MeetingOut]:
+    """FR-37: owned and shared meetings; an Admin sees all (AC-27, AC-30, AC-31, AC-33)."""
+    query = _meeting_out_query()
+    if role_name(user) != RoleName.ADMIN:
+        shared = exists().where(
+            MeetingShare.meeting_id == Meeting.id, MeetingShare.user_id == user.id
+        )
+        query = query.where(or_(Meeting.owner_id == user.id, shared))
+    rows = await db.execute(query.order_by(Meeting.uploaded_at.desc(), Meeting.id))
+    return [_meeting_out(row) for row in rows]
+
+
+@router.get("/meetings/{meeting_id}", response_model=MeetingOut)
+async def get_meeting(meeting_id: UUID, user: CurrentUser, db: Db) -> MeetingOut:
+    """One meeting the user may open; otherwise 404 (FR-44, AC-30)."""
+    await get_meeting_for_user(db, meeting_id, user)
+    query = _meeting_out_query().where(Meeting.id == meeting_id)
+    row = (await db.execute(query)).one_or_none()
+    if row is None:  # deleted after the access check
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MEETING_NOT_FOUND)
+    return _meeting_out(row)
