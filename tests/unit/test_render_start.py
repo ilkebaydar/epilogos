@@ -5,17 +5,22 @@ called, so the script runs here without a database, a broker or the network.
 """
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "render-start.sh"
+# Looked up on PATH: on Windows a bare "bash" starts System32's WSL launcher, which fails
+# without a WSL distribution; the lookup finds Git Bash instead (PR #20 review).
+BASH = shutil.which("bash")
+pytestmark = pytest.mark.skipif(BASH is None, reason="bash is not installed")
 
 
 def normalize(url: str) -> str:
     out = subprocess.run(
-        ["bash", "-c", f'source "{SCRIPT}"; normalize_database_url "$1"', "_", url],
+        [BASH, "-c", f'source "{SCRIPT.as_posix()}"; normalize_database_url "$1"', "_", url],
         capture_output=True, text=True, check=True,
     )
     return out.stdout.strip()
@@ -43,7 +48,7 @@ def test_bash_is_found_on_path_not_by_bare_name() -> None:
 
 
 def test_script_is_valid_bash() -> None:
-    subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
+    subprocess.run([BASH, "-n", str(SCRIPT)], check=True)
 
 
 def _fake(bin_dir: Path, name: str, body: str) -> None:
@@ -56,8 +61,9 @@ def _fake(bin_dir: Path, name: str, body: str) -> None:
 def fakes(tmp_path: Path) -> Path:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    log = tmp_path / "log"
-    log.mkdir()
+    log_dir = tmp_path / "log"
+    log_dir.mkdir()
+    log = log_dir.as_posix()  # written into bash scripts: forward slashes on Windows too
     # The worker keeps running; the web server exits at once, as if it crashed. `exec` keeps the
     # worker one process, like the real Celery solo pool, so stopping it closes its output too.
     _fake(
@@ -72,12 +78,12 @@ def fakes(tmp_path: Path) -> Path:
 def run_script(workdir: Path) -> subprocess.CompletedProcess[str]:
     environment = {
         **os.environ,
-        "PATH": f"{workdir / 'bin'}:{os.environ['PATH']}",
+        "PATH": f"{workdir / 'bin'}{os.pathsep}{os.environ['PATH']}",
         "PORT": "1234",
         "DATABASE_URL": "postgres://u:p@h/db",
     }
     return subprocess.run(
-        ["bash", str(SCRIPT)], check=False, cwd=workdir, env=environment,
+        [BASH, str(SCRIPT)], check=False, cwd=workdir, env=environment,
         capture_output=True, text=True, timeout=20,
     )
 
