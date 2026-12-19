@@ -1,5 +1,5 @@
 # AI log — wbs-5.1-transcript-cleanup
-Member: Furkan Kural · WBS: 5.1 · Issue: https://github.com/ilkebaydar/epilogos/issues/51 · PR: <link when opened>
+Member: Furkan Kural · WBS: 5.1 · Issue: https://github.com/ilkebaydar/epilogos/issues/51 · PR: https://github.com/ilkebaydar/epilogos/pull/61
 
 ## Prompts
 
@@ -61,4 +61,4 @@ Hepsi geçerse (test_render_start.py'deki bilinen Windows hatası hariç) iki co
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-19 | Furkan Kural | 5.1 | Claude Code / Opus 5.5 | 3K | 25.2K | 1.6M / 94K | $1.59 | `/usage` (this session) | <#…> |
+| 2026-12-19 | Furkan Kural | 5.1 | Claude Code / Opus 5.5 | 3K | 25.2K | 1.6M / 94K | $1.59 | `/usage` (this session) | #61 |
