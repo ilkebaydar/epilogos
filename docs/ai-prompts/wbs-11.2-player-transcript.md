@@ -84,9 +84,33 @@ Edge and Firefox, full suite as below.
 passed, 30 skipped, coverage 91.41 %; one local-only failure, the masking speed test (over 2 s only
 under coverage; passes alone) and the Windows-only `test_render_start` case deselected.
 
+### P3 — 2026-12-19 · Claude Code (claude-opus-5-5), review on #57: the player after the session expires
+**Prompt (word for word):**
+> Review on #57: after the 30-minute session expires, /media returns 401, the <video> error removes the player and every line becomes unclickable ("could not be played"). Fix test-first:
+>
+> on a media error with code 2 (NETWORK) or 4 (SRC_NOT_SUPPORTED): first call apiFetch(base + '/media', { method: 'HEAD' }) — this refreshes the session on 401. If it succeeds, reload the video once and seek back to the second it was at (keep paused/playing state). Only if that fails too, show the notice.
+> only one retry per error, so a really unsupported file (e.g. MKV) still shows the notice and doesn't loop.
+> check it in the browser by expiring the session by hand (as the reviewer did), in Edge and Firefox.
+> commit, show me, push to #57 after my yes.
+
+**Result:** Test-first: a pure `playbackRetry(code, retried)` (5 Node tests red, then green) and a
+Playwright check that removes the `access_token` cookie by hand during playback (4 checks, all
+failed on the old code). The player remembers the second it was at (on `seeking` and
+`timeupdate`) and whether it was playing. On error 2 or 4 it sends `HEAD /media` through
+`apiFetch`, which refreshes the session on 401; if that answers 200 it reloads the video once,
+seeks back and plays again only if it was playing. `loadeddata` clears the retry flag, so a later
+expiry is retried again; a second error before that, or a failed HEAD, shows the notice as before.
+Browser check, Edge and Firefox, 20-minute fictional WAV: session expired while playing and
+while paused, then a far seek: `GET /media 401` → `HEAD 401` → `POST /api/auth/refresh 200` →
+`HEAD 200` → `GET /media 206`, same second, same paused/playing state; an unplayable MKV: one
+HEAD, then the notice, no loop; with the refresh token gone too: the page goes to the login. The
+13 earlier player checks still pass in both browsers. Full suite: 741 passed, 30 skipped.
+**Kept / changed / rejected:** Kept.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
 | 2026-12-19 | Muhammed Yunus Doğru | 11.2 | Claude Code / claude-opus-5-5 | 238 | 98148 | 25140332 / 238985 | $8.90 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-19 10:58 (UTC+3) minus the 10:14 reading (total 132401953 − 106924250 = 25477703). Same session also covered pushing PR #55 and its PR-number commit, and stopping the 3.4 test containers | #57 |
 | 2026-12-19 | Muhammed Yunus Doğru | 11.2 | Antigravity CLI / Gemini (default model) | 31457 | 61024 (thinking_tokens 58330; total_tokens 92481) | 36415 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | #57 |
+| 2026-12-19 | Muhammed Yunus Doğru | 11.2 | Claude Code / claude-opus-5-5 | 62 | 23089 | 6207573 / 30753 | $1.95 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-19 17:16 (UTC+3) minus the 16:33 reading (total 143807265 − 137545788 = 6261477). Same session also covered pushing the error-message change to PR #55 and checking and deleting a local test image that contained `.env` (P3) | #57 |
