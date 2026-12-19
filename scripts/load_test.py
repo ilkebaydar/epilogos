@@ -40,7 +40,7 @@ DEFAULT_PATHS = ("/health",)
 LIMIT_MS = 500.0
 LOGIN = "POST /api/auth/login"
 NOT_BUILT = (404, 405)  # the path is not built yet (or not merged): not measured
-API_PATHS = ("/api/auth/me", "/api/meetings", "/api/users")
+API_PATHS = ("/api/auth/me", "/api/meetings")  # a Member account: no Admin-only paths
 MEETING_PATHS = (
     "/api/meetings/{id}",
     "/api/meetings/{id}/job",

@@ -117,6 +117,12 @@ token; the script takes the token from one of the timed logins instead, and the 
 to match. Green: 22 passed; unit 565, acceptance 31, integration + security 138, coverage 92 %.
 A run against the local compose stack stopped at login with a 500: that API container was
 started before #49 and has no `SECRET_KEY`.
+After the stack was recreated with a `SECRET_KEY` on `project-template`, `/api/users` failed every
+request with 403: it is Admin-only, and the run's account is a Member. A test now keeps
+Admin-only paths out, and the path was removed. Local result: PASS. Logins p95 455 ms (20 logins,
+10 at a time), other paths p95 under 30 ms, overall p95 50 ms, 0 errors. The list, detail, job,
+item and decision paths were not available yet (#53, #54) and the transcript path is not built.
+The set-up meetings were deleted; the test accounts stay in the local database.
 **Kept / changed / rejected:** Kept. The agent first proposed a new script; after finding the
 P1 script it proposed extending that instead.
 
