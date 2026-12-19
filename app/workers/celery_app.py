@@ -18,4 +18,6 @@ celery_app.conf.update(
     task_default_exchange=HEAVY_QUEUE,
     task_default_routing_key=HEAVY_QUEUE,
     worker_prefetch_multiplier=1,
+    # The API sends `process_next` on upload: an unresponsive Redis must fail fast, not hang.
+    broker_transport_options={"socket_connect_timeout": 2, "socket_timeout": 2},
 )
