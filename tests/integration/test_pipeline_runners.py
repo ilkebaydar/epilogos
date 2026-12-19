@@ -328,7 +328,7 @@ async def test_extracted_items_and_decisions_are_saved_pending_and_masked(
                 priority="High",
                 assignee_name="Ali",
             ),
-            ActionItemDraft(title=f"Mail {EMAIL}", description="", assignee_name="x" * 300),
+            ActionItemDraft(title=f"Mail {EMAIL}", description="Today", assignee_name="x" * 300),
         ],
         decisions=[DecisionDraft(statement="Demo moves to Tuesday", rationale=f"ask {EMAIL}")],
     )
@@ -382,7 +382,7 @@ async def test_a_job_stopped_during_extracting_does_not_transcribe_again_ac53(
     def fake_extract(segments: list[RawSegment]) -> ExtractionResult:
         seen.append(segments)
         return ExtractionResult(
-            action_items=[ActionItemDraft(title="Fix", description="")], decisions=[]
+            action_items=[ActionItemDraft(title="Fix", description="Soon")], decisions=[]
         )
 
     monkeypatch.setattr(runners, "transcribe", no_transcription)
