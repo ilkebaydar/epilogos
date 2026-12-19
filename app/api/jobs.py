@@ -19,6 +19,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -111,7 +112,8 @@ async def resubmit_job(
     await db.commit()
 
     try:
-        kick_worker()
+        # send_task blocks: run it off the event loop, so a slow broker never stalls requests.
+        await run_in_threadpool(kick_worker)
     except Exception:  # noqa: BLE001 - the job is saved; the worker takes it at its next start
         logger.warning("Could not notify the worker; job %s stays queued.", job.id)
     return answer

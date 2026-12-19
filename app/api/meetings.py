@@ -71,7 +71,7 @@ from app.services.uploads import (
     resolve_meeting_date,
     save_upload,
 )
-from app.workers.celery_app import celery_app
+from app.workers.celery_app import kick_worker
 
 router = APIRouter(tags=["meetings"])
 logger = logging.getLogger(__name__)
@@ -81,13 +81,6 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 Uploader = Annotated[User, Depends(require_role(RoleName.ADMIN, RoleName.MEMBER))]
 
 FINISHED_JOB = ("completed", "failed")
-PROCESS_NEXT_TASK = "app.workers.tasks.process_next"  # WBS-3.2: drains the queue in order
-
-
-def kick_worker() -> None:
-    """Tell the worker a job waits. Sent by task name, so the API does not import the worker
-    code; the order still comes from the database (`queue_seq`), not from this message."""
-    celery_app.send_task(PROCESS_NEXT_TASK)
 
 
 def _meeting_folder(meeting_id: UUID) -> Path:
