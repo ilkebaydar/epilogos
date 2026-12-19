@@ -606,3 +606,24 @@ async def test_preprocessing_with_the_real_ffmpeg(db: AsyncSession, tmp_path: Pa
     audio = Path(saved["audio"])
     with wave.open(str(audio), "rb") as wav:
         assert (wav.getnchannels(), wav.getframerate()) == (1, 16_000)
+
+
+@pytest.mark.parametrize(
+    "function", ["extract_audio", "transcribe", "diarize", "mask_segments", "extract"]
+)
+async def test_every_stage_can_be_retried_after_a_failed_attempt(
+    db: AsyncSession,
+    tmp_path: Path,
+    ffmpeg: FakeFFmpeg,
+    monkeypatch: pytest.MonkeyPatch,
+    function: str,
+) -> None:
+    # A failed attempt rolls the session back, which expires the rows the chain loaded; the next
+    # attempt must not read them lazily (an async session refuses that: MissingGreenlet).
+    original = getattr(runners, function)
+    monkeypatch.setattr(runners, function, _failing(1, RuntimeError("boom"), original))
+    job = await _job(db, tmp_path)
+
+    assert await run_job(db, job.id, runners=PIPELINE_RUNNERS) == "completed", job.error_message
+
+    assert 2 in job.stage_attempts.values()
