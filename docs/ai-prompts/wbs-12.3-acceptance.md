@@ -156,6 +156,13 @@ assignee and approve through the API, and repeat the load test with the item and
 **Result:** `project-template` merged without conflicts. Tests first: AC-03, AC-18, AC-19, AC-20,
 AC-51 and AC-52 must not be pending. The AC-41 steps must use `/api/items/...` and must no longer
 write the Jira user or the state themselves. Red: 2 failed, 10 passed.
+Then `tests/acceptance/steps/review.py` for AC-03 and the review scenarios (AC-03's Viewer gets
+the meeting shared, so the answer is the 403 of FR-05 and not the 404 of FR-44). AC-41 now
+chooses the assignee with `PATCH /api/items/{id}` and approves with `POST .../approve`. Green:
+unit 615, acceptance 42 passed and 16 skipped, integration + security 185, coverage 91 %. PR #55
+merged meanwhile; with it merged in a throwaway copy, 905 passed, AC-09 included. Load test on
+the local stack (now with #54 and #55): PASS, 1420 requests, 0 errors, p95 16 ms overall; logins
+p95 456 ms; items and decisions p95 11–13 ms.
 **Kept / changed / rejected:** Kept.
 
 ## Token usage

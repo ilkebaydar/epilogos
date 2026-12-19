@@ -15,6 +15,7 @@ from tests.acceptance.steps.common import *
 from tests.acceptance.steps.jira import *
 from tests.acceptance.steps.meetings import *
 from tests.acceptance.steps.processing import *
+from tests.acceptance.steps.review import *
 from tests.acceptance.steps.uploads import *
 
 

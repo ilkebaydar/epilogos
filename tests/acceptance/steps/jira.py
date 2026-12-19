@@ -240,14 +240,17 @@ def choose_assignee(ctx, db_client, db, run, query, name) -> None:
     )
     assert response.status_code == 200, response.text
     chosen = next(u for u in response.json() if u["display_name"] == name)
-    # Until the review endpoints land (WBS-9.x), the choice is written as review would store it.
-    ctx["items"][0].jira_account_id = chosen["account_id"]
+    body = {"assignee_name": chosen["display_name"], "jira_account_id": chosen["account_id"]}
+    edit = run(db_client.patch(f"/api/items/{ctx['items'][0].id}", json=body,
+                               headers=ctx["member_headers"]))
+    assert edit.status_code == 200, edit.text
 
 
 @when("the Member approves and exports the item")
 def approve_and_export(ctx, db, db_client, run) -> None:
-    ctx["items"][0].state = "approved"  # review endpoint: WBS-9.x
-    run(db.flush())
+    approve = run(db_client.post(f"/api/items/{ctx['items'][0].id}/approve",
+                                 headers=ctx["member_headers"]))
+    assert approve.status_code == 200, approve.text
     export(ctx, db_client, run)
 
 
