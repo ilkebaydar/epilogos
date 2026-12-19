@@ -77,7 +77,7 @@ def test_blank_optional_text_clears_the_field() -> None:
         {"priority": "Urgent"},  # High, Medium or Low (CONTRACTS §1)
         {"parent_issue_key": "not a key"},
         {"parent_issue_key": "EPI-0"},
-        {"parent_issue_key": "A" * 30 + "-1"},  # longer than the 32-character column
+        {"parent_issue_key": "A" * 31 + "-1"},  # 33 characters, the column holds 32
         {"jira_account_id": "id with spaces"},
         {"jira_account_id": "x" * 129},
         {"assignee_name": "x" * 256},
