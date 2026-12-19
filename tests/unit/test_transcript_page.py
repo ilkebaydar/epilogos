@@ -215,6 +215,22 @@ def test_the_skip_buttons_stay_inside_the_recording(
     assert js("skipTo(a[0], a[1], a[2])", now, delta, duration) == expected
 
 
+
+# --- recovering the player after a media error (review on #57) --------------------------------
+# MediaError codes: 1 aborted, 2 network, 3 decode, 4 source not supported. An expired session
+# makes /media answer 401, which the browser reports as 2 (during playback) or 4 (on load).
+
+
+@pytest.mark.parametrize("code", [2, 4])
+def test_a_network_or_source_error_is_retried_once(code: int) -> None:
+    assert js("playbackRetry(a[0], false)", code) is True
+    assert js("playbackRetry(a[0], true)", code) is False  # an unsupported file does not loop
+
+
+@pytest.mark.parametrize("code", [1, 3, None])
+def test_other_errors_are_not_retried(code: int | None) -> None:
+    assert js("playbackRetry(a[0], false)", code) is False
+
 # --- what the page sets up from the meeting header and the user ------------------------------
 
 MEMBER = {"role": "Member"}
