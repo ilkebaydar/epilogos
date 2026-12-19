@@ -26,10 +26,12 @@ class Settings(BaseSettings):
 
     # Inference: stub = fake outputs, no network (CI); cloud = demo; local = CPU models
     inference_mode: InferenceMode = "stub"
-    inference_api_base: str = ""  # OpenAI-compatible endpoint (Groq in cloud mode)
+    # OpenAI-compatible endpoint. No default: local mode must name its own server and never fall
+    # back to the cloud (NFR-05); .env.example has the Groq address for cloud mode.
+    inference_api_base: str = ""
     inference_api_key: SecretStr = SecretStr("")
-    stt_model: str = ""
-    llm_model: str = ""
+    stt_model: str = "whisper-large-v3"  # Groq STT (cloud mode), agreed with the team
+    llm_model: str = "openai/gpt-oss-120b"  # Groq extraction model (cloud mode), agreed with İlke
     local_whisper_model: str = "small"  # faster-whisper size in local mode
     hf_token: SecretStr = SecretStr("")  # pyannote models (local mode)
 
