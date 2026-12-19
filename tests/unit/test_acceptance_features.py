@@ -70,13 +70,21 @@ def test_phase_one_scenarios_are_not_pending() -> None:
     assert not phase_one & set(PENDING)
 
 
-def test_meeting_list_scenarios_wait_for_the_list_endpoint() -> None:
-    """GET /api/meetings and /api/meetings/{id} are Yunus's WBS-3.3, not the upload PR (#26)."""
+def test_meeting_list_and_job_status_scenarios_are_not_pending() -> None:
+    """The list, detail and job status endpoints (WBS-3.3, PR #53) are merged."""
     from tests.acceptance.pending import PENDING
 
-    for ac in ("AC-02", "AC-30", "AC-31", "AC-32", "AC-33"):
-        assert "WBS-3.3" in PENDING[ac], ac
-        assert "#26" not in PENDING[ac], ac
+    listed = {"AC-02", "AC-07", "AC-30", "AC-32", "AC-33"}
+    assert listed <= _ac_tags().keys()
+    assert not listed & set(PENDING)
+
+
+def test_a_shared_meeting_waits_for_its_transcript_and_items() -> None:
+    """AC-31 also reads the transcript (WBS-11.2) and the items (WBS-9.1)."""
+    from tests.acceptance.pending import PENDING
+
+    assert "WBS-11.2" in PENDING["AC-31"]
+    assert "WBS-9.1" in PENDING["AC-31"]
 
 
 def test_upload_and_delete_scenarios_are_not_pending() -> None:
@@ -89,10 +97,9 @@ def test_upload_and_delete_scenarios_are_not_pending() -> None:
 
 
 def test_queue_and_recovery_scenarios_are_not_pending() -> None:
-    """Background processing (03) runs against the worker (WBS-3.2); only AC-07 waits."""
+    """Background processing (03) runs against the worker (WBS-3.2)."""
     from tests.acceptance.pending import PENDING
 
     worker = {"AC-08", "AC-09", "AC-10", "AC-53", "AC-54", "AC-55", "AC-56"}
     assert worker <= _ac_tags().keys()
     assert not worker & set(PENDING)
-    assert "WBS-3.3" in PENDING["AC-07"]
