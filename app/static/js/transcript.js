@@ -106,6 +106,14 @@ function pageSetup(meeting, user) {
   };
 }
 
+// A media error worth one retry: 2 (network) or 4 (source not supported). An expired session
+// makes /media answer 401, which the browser reports as one of these; after a refresh the same
+// URL plays again. One retry per error, so a file the browser really cannot play (some MKV)
+// still ends in the notice instead of a loop.
+function playbackRetry(code, retried) {
+  return !retried && (code === 2 || code === 4);
+}
+
 // −10 / +10 buttons: stay between 0 and the end of the recording.
 function skipTo(now, delta, duration) {
   const t = Math.max(0, now + delta);
@@ -165,13 +173,51 @@ function initTranscript() {
     video.addEventListener('loadedmetadata', () => {
       if (!video.videoWidth) video.className = 'h-14 w-full'; // audio only: just the controls
     });
-    video.addEventListener('error', () => {
+    // Where playback was and whether it ran, to come back to after a reload.
+    let position = 0;
+    let wasPlaying = false;
+    let retried = false;
+    const remember = () => {
+      if (Number.isFinite(video.currentTime)) position = video.currentTime;
+    };
+    video.addEventListener('seeking', remember);
+    video.addEventListener('play', () => { wasPlaying = true; });
+    video.addEventListener('pause', () => { if (!video.error) wasPlaying = false; });
+    video.addEventListener('loadeddata', () => { retried = false; }); // playing again: next error may retry
+
+    function giveUp() {
       $('player-box').replaceChildren();
       player = null;
       showNotice('The recording could not be played in this browser. The transcript stays readable.');
       renderTranscript(); // the lines become plain text, nothing left to seek
+    }
+
+    video.addEventListener('error', async () => {
+      if (!playbackRetry(video.error && video.error.code, retried)) {
+        giveUp();
+        return;
+      }
+      retried = true;
+      const at = position;
+      const resume = wasPlaying;
+      try {
+        // Refreshes the session on 401 (and goes to the login if that fails too).
+        const res = await apiFetch(base + '/media', { method: 'HEAD' });
+        if (!res.ok) throw new Error(String(res.status));
+      } catch {
+        giveUp();
+        return;
+      }
+      video.addEventListener('loadedmetadata', () => {
+        video.currentTime = skipTo(at, 0, video.duration);
+        if (resume) video.play().catch(() => {});
+      }, { once: true });
+      video.load();
     });
-    video.addEventListener('timeupdate', () => highlight(video.currentTime * 1000, !video.paused));
+    video.addEventListener('timeupdate', () => {
+      remember();
+      highlight(video.currentTime * 1000, !video.paused);
+    });
     video.addEventListener('seeked', () => highlight(video.currentTime * 1000, false));
 
     const skip = (delta) => () => { video.currentTime = skipTo(video.currentTime, delta, video.duration); };
