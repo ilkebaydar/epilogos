@@ -92,7 +92,10 @@ async def rename_speaker(
     return out
 
 
-@router.api_route("/meetings/{meeting_id}/media", methods=["GET", "HEAD"])
+# HEAD is registered as its own route, left out of the API schema, so the schema keeps one
+# operation with one unique id (one route with both methods gives a duplicate id).
+@router.head("/meetings/{meeting_id}/media", include_in_schema=False)
+@router.get("/meetings/{meeting_id}/media")
 async def stream_media(meeting_id: UUID, user: CurrentUser, db: Db) -> FileResponse:
     await get_meeting_for_user(db, meeting_id, user)
     original = await db.scalar(
