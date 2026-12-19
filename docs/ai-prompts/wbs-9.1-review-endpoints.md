@@ -69,5 +69,5 @@ Jira user without a name stays allowed, because the page shows it as "Jira user"
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-19 | Muhammed Yunus Doğru | 9.1 | Claude Code / claude-opus-5-5 | 70 | 29187 | 11464496 / 50284 | $3.28 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-19 09:24 (UTC+3) minus the 09:15 reading (total 86321578 − 74777541 = 11544037); the 9.1 work before 09:15 is counted in wbs-3.3-job-status.md | #… |
-| 2026-12-19 | Muhammed Yunus Doğru | 9.1 | Antigravity CLI / Gemini (default model) | 25614 | 44024 (thinking_tokens 40771; total_tokens 69638) | 15701 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | #… |
+| 2026-12-19 | Muhammed Yunus Doğru | 9.1 | Claude Code / claude-opus-5-5 | 70 | 29187 | 11464496 / 50284 | $3.28 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-19 09:24 (UTC+3) minus the 09:15 reading (total 86321578 − 74777541 = 11544037); the 9.1 work before 09:15 is counted in wbs-3.3-job-status.md | #54 |
+| 2026-12-19 | Muhammed Yunus Doğru | 9.1 | Antigravity CLI / Gemini (default model) | 25614 | 44024 (thinking_tokens 40771; total_tokens 69638) | 15701 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | #54 |
