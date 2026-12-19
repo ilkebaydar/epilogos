@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 include = ["app*"]
 
 [tool.setuptools.package-data]
-app = ["templates/**/*.html", "static/**/*"]
+app = ["templates/**/*.html", "static/**/*", "pipeline/assets/*"]
 
 [project]
 name = "epilogos"
@@ -31,6 +31,8 @@ dependencies = [
     "cryptography>=43.0.0",
     "openai>=1.54.0",
     "instructor>=1.6.0",
+    "numpy>=1.26.0",
+    "onnxruntime>=1.19.0",
 ]
 
 [project.optional-dependencies]
