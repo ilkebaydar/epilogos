@@ -1,0 +1,24 @@
+# AI log — wbs-3.2-kick-worker
+Member: Mehmet Enes Tekgöz · WBS: 3.2 (fix) · PR: (opened after this log)
+
+## Prompts
+
+### P1 — 2026-12-19 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, başla
+
+(Answer to the agent's proposal to remove the duplicate `kick_worker`, which waited for PR #22:
+`app/api/meetings.py` (WBS-2.1) and `app/workers/celery_app.py` (WBS-3.2) each defined it,
+with the task name twice.)
+
+**Result:** Tests first: the upload and the re-submit must use the one `kick_worker` in
+`celery_app.py`, `meetings.py` must not define the task name, and the re-submit must tell the
+worker off the event loop, as the upload already does (`send_task` blocks; a hanging Redis would
+stall every request). Red: 3 failed.
+**Kept / changed / rejected:** Kept. The agent found the re-submit's blocking call while
+comparing the two call sites.
+
+## Token usage
+
+| Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
+|---|---|---|---|---|---|---|---|---|---|

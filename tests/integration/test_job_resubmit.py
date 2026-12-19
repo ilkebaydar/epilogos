@@ -243,3 +243,20 @@ async def test_an_unknown_meeting_or_a_meeting_without_a_job_gives_404(
     unknown = await db_client.post(f"/api/meetings/{uuid4()}/job/resubmit", headers=bearer(owner))
     assert unknown.status_code == 404
     assert (await _resubmit(db_client, await make_meeting(db, owner), owner)).status_code == 404
+
+
+async def test_the_worker_is_told_outside_the_event_loop(
+    db: AsyncSession, db_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """send_task is blocking; on the event loop a hanging Redis would stall every request."""
+    import threading
+
+    threads: list[threading.Thread] = []
+    monkeypatch.setattr(jobs, "kick_worker", lambda: threads.append(threading.current_thread()))
+    owner = await make_user(db)
+    meeting, _ = await _job(db, owner)
+
+    assert (await _resubmit(db_client, meeting, owner)).status_code == 202
+
+    assert len(threads) == 1
+    assert threads[0] is not threading.main_thread()
