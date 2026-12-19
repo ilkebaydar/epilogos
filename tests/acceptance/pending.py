@@ -7,7 +7,7 @@ lands and its steps are written; tests/unit/test_acceptance_features.py keeps th
 _LIST = "GET /api/meetings and GET /api/meetings/{id} (WBS-3.3)"
 _JOB_STATUS = "GET /api/meetings/{id}/job, the job status endpoint (WBS-3.3)"
 _REVIEW = "the transcript, item review and approval endpoints (WBS-9.x)"
-_PIPELINE = "an end-to-end processing run (WBS-2.1 #26 and WBS-3.2 #22)"
+_PIPELINE = "an end-to-end run through the real pipeline stages (WBS-3.4)"
 _PLAYBACK = "the meeting page with synchronized playback (WBS-9.x)"
 _NO_RECORDING = "the playback area's \"recording no longer available\" notice (WBS-9.x)"
 
