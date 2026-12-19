@@ -221,6 +221,16 @@ the answer chosen per scenario.)
 **Result:** Test first: no scenario may be pending any more, and all 56 acceptance criteria must
 be tagged. This replaces the P10 test that expected the six extraction scenarios to wait.
 Red: 1 failed.
+Then `tests/acceptance/steps/extraction.py`. `FakeLLM` is an `httpx` transport behind the real
+LLM client (Instructor and the OpenAI SDK, cloud settings only inside `llm_client`). It records
+each request body and answers with the result a scenario sets. AC-15 records the end of masking
+and each LLM request, then checks their order and the request body. AC-17 answers without a title
+every time, so the stage fails after the validation retries and nothing is listed. AC-40 answers
+as a model that obeyed the injection would; the scenario checks schema validation and masking,
+not the model. All 58 scenarios passed on the first run, so masking was disabled in a throwaway
+run as a check: AC-14, AC-15, AC-39 and AC-40 then failed. `pending.py` is now empty. Green: unit
+715, acceptance 58, integration + security 246, coverage 92 %. The pushed CI run of `748221a`
+passed, so the FFmpeg step works on the runner.
 **Kept / changed / rejected:** Kept.
 
 ## Token usage

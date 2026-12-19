@@ -12,6 +12,7 @@ from tests.acceptance.pending import PENDING
 # Steps are fixtures: importing them here makes them visible to every scenario.
 from tests.acceptance.steps.accounts import *
 from tests.acceptance.steps.common import *
+from tests.acceptance.steps.extraction import *
 from tests.acceptance.steps.jira import *
 from tests.acceptance.steps.meetings import *
 from tests.acceptance.steps.pipeline import *
