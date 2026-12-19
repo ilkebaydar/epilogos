@@ -122,13 +122,16 @@ async def test_lists_follow_meeting_access_fr44(db: AsyncSession, db_client: Asy
     meeting = await add_meeting(db, owner, shared_with=(viewer,))
     await add_item(db, meeting)
 
+    admin = await make_user(db, "Admin")
     for kind in ("items", "decisions"):
         url = f"/api/meetings/{meeting.id}/{kind}"
-        assert (await db_client.get(url, headers=bearer(viewer))).status_code == 200
-        assert (await db_client.get(url, headers=bearer(stranger))).status_code == 404
+        for reader in (owner, viewer, admin):
+            assert (await db_client.get(url, headers=bearer(reader))).status_code == 200
+        other = await db_client.get(url, headers=bearer(stranger))
+        missing = await db_client.get(f"/api/meetings/{uuid4()}/{kind}", headers=bearer(stranger))
+        assert other.status_code == missing.status_code == 404
+        assert other.json() == missing.json()
         assert (await db_client.get(url)).status_code == 401
-        missing = await db_client.get(f"/api/meetings/{uuid4()}/{kind}", headers=bearer(owner))
-        assert missing.status_code == 404
 
 
 # --- state changes ---------------------------------------------------------------------------
@@ -191,6 +194,19 @@ async def test_editing_an_approved_item_sets_it_back_to_pending_ac52(
     assert response.status_code == 200
     assert response.json()["state"] == "pending"
     assert response.json()["description"] == "Also the README"
+    assert (await reload(db, item)).state == "pending"
+
+
+async def test_editing_a_rejected_item_keeps_it_rejected(
+    db: AsyncSession, db_client: AsyncClient
+) -> None:
+    member = await make_user(db)
+    item = await add_item(db, await add_meeting(db, member), state="rejected")
+
+    response = await patch(db_client, item, member, {"title": "Mail a@b.co later"})
+    assert response.status_code == 200
+    assert response.json()["state"] == "rejected"
+    assert response.json()["title"] == "Mail [e-mail masked] later"
 
 
 async def test_saving_the_same_values_keeps_an_approved_item_approved(
@@ -289,6 +305,48 @@ async def test_edited_text_is_masked_before_it_is_saved_fr21(
     assert response.json()["title"] == stored.title
 
 
+async def test_a_new_name_without_a_jira_user_drops_the_old_jira_user(
+    db: AsyncSession, db_client: AsyncClient
+) -> None:
+    # Otherwise the export would assign the issue to the previous person.
+    member = await make_user(db)
+    meeting = await add_meeting(db, member)
+    renamed = await add_item(db, meeting, assignee_name="Elif Yılmaz", jira_account_id=ACCOUNT_ID)
+    same = await add_item(db, meeting, assignee_name="Elif Yılmaz", jira_account_id=ACCOUNT_ID)
+
+    body = (await patch(db_client, renamed, member, {"assignee_name": "Furkan"})).json()
+    assert (body["assignee_name"], body["jira_account_id"]) == ("Furkan", None)
+    body = (await patch(db_client, same, member, {"assignee_name": "Elif Yılmaz"})).json()
+    assert body["jira_account_id"] == ACCOUNT_ID  # the same name: nothing changes
+
+
+async def test_blank_parent_and_jira_user_clear_the_field(
+    db: AsyncSession, db_client: AsyncClient
+) -> None:
+    member = await make_user(db)
+    item = await add_item(
+        db, await add_meeting(db, member), jira_account_id=ACCOUNT_ID, parent_issue_key="EPI-1"
+    )
+
+    response = await patch(
+        db_client, item, member, {"jira_account_id": "  ", "parent_issue_key": " "}
+    )
+    assert response.status_code == 200
+    assert (response.json()["jira_account_id"], response.json()["parent_issue_key"]) == (None, None)
+
+
+async def test_a_name_that_grows_past_the_column_when_masked_is_422(
+    db: AsyncSession, db_client: AsyncClient
+) -> None:
+    # 250 characters pass the schema; "[e-mail masked]" makes it 259, the column holds 255.
+    member = await make_user(db)
+    item = await add_item(db, await add_meeting(db, member))
+
+    response = await patch(db_client, item, member, {"assignee_name": "x" * 244 + " a@b.co"})
+    assert response.status_code == 422
+    assert (await reload(db, item)).assignee_name is None
+
+
 async def test_invalid_body_is_422_and_changes_nothing(
     db: AsyncSession, db_client: AsyncClient
 ) -> None:
@@ -322,6 +380,24 @@ async def test_viewers_can_read_but_not_change_items_fr05(
     assert (await reload(db, item)).state == "pending"
 
 
+async def test_access_is_checked_before_the_exported_state(
+    db: AsyncSession, db_client: AsyncClient
+) -> None:
+    owner = await make_user(db)
+    viewer = await make_user(db, "Viewer")
+    outsider_viewer = await make_user(db, "Viewer")
+    item = await add_item(
+        db, await add_meeting(db, owner, shared_with=(viewer,)), state="exported",
+        jira_issue_key="EPI-41",
+    )
+
+    assert (await post(db_client, item, viewer, "approve")).status_code == 403
+    for user in (outsider_viewer, await make_user(db)):  # cannot open the meeting
+        response = await patch(db_client, item, user, {"title": "x"})
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Item not found"}
+
+
 async def test_shared_member_and_admin_can_review(
     db: AsyncSession, db_client: AsyncClient
 ) -> None:
@@ -353,6 +429,8 @@ async def test_someone_elses_item_looks_like_a_missing_one_fr44(
         assert other.status_code == gone.status_code == 404
         assert other.json() == gone.json() == {"detail": "Item not found"}
     assert (await db_client.post(path(item, "/approve"))).status_code == 401
+    assert (await db_client.post(path(item, "/reject"))).status_code == 401
+    assert (await db_client.patch(path(item), json={"title": "x"})).status_code == 401
 
 
 async def test_decisions_cannot_be_approved_or_exported_fr28(
