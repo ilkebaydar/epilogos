@@ -55,10 +55,21 @@ def test_chunks_come_back_from_the_audio_checkpoint(tmp_path: Path) -> None:
     assert runners.audio_from_checkpoint(saved) == tmp_path / "audio.wav"
 
 
-@pytest.mark.parametrize("saved", [None, {}, {"stub": True}, {"audio": "a.wav"}])
+@pytest.mark.parametrize(
+    "saved",
+    [None, {}, {"stub": True}, {"audio": "a.wav"}, {"audio": "a.wav", "chunks": []}],
+)
 def test_an_unusable_audio_checkpoint_is_an_error(saved: object) -> None:
     with pytest.raises(RuntimeError):
         runners.chunks_from_checkpoint(saved)
+
+
+@pytest.mark.parametrize("audio", [None, "", "  ", 5])
+def test_an_audio_checkpoint_without_an_audio_path_is_an_error(audio: object) -> None:
+    saved = {"audio": audio, "chunks": [{"path": "a.wav", "offset_ms": 0}]}
+
+    with pytest.raises(RuntimeError):
+        runners.audio_from_checkpoint(saved)
 
 
 # --- diarizing checkpoint: times and labels only ---------------------------------------------
@@ -151,6 +162,32 @@ def test_the_extraction_checkpoint_round_trips() -> None:
     )
 
     assert ExtractionResult.model_validate(runners.extraction_checkpoint(result)) == result
+
+
+def test_every_text_field_of_the_extraction_is_masked_fr21() -> None:
+    result = ExtractionResult(
+        action_items=[
+            ActionItemDraft(
+                title=f"Mail {EMAIL}",
+                description=f"to {EMAIL}",
+                priority="Low",
+                assignee_name=EMAIL,
+            ),
+            ActionItemDraft(title="Plain", description="Plain"),
+        ],
+        decisions=[
+            DecisionDraft(statement=f"Ask {EMAIL}", rationale=f"{EMAIL} knows"),
+            DecisionDraft(statement="Plain"),
+        ],
+    )
+
+    masked = runners.masked_extraction(result)
+
+    assert EMAIL not in masked.model_dump_json()
+    assert masked.action_items[0].assignee_name == "[e-mail masked]"
+    assert masked.action_items[0].priority == "Low"
+    assert masked.action_items[1] == result.action_items[1]
+    assert masked.decisions[1].rationale is None
 
 
 def test_a_long_assignee_name_is_cut_to_the_column_size() -> None:

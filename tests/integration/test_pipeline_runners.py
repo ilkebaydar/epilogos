@@ -37,7 +37,7 @@ from app.schemas.extraction import ActionItemDraft, DecisionDraft, ExtractionRes
 from app.services import llm_client
 from app.workers import runners
 from app.workers.runners import PIPELINE_RUNNERS
-from app.workers.tasks import run_job
+from app.workers.tasks import StageContext, run_job
 
 EMAIL = "alice@example.com"  # in the stub transcript (transcribe.STUB_SCRIPT)
 HAS_FFMPEG = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
@@ -505,6 +505,7 @@ async def test_without_the_recording_preprocessing_fails(
 
     assert job.failed_stage == "preprocessing"
     assert job.stage_attempts == {"preprocessing": 4}
+    assert job.error_message == "preprocessing failed after 4 attempts (FileNotFoundError)."
     assert ffmpeg.calls == []
 
 
@@ -627,3 +628,118 @@ async def test_every_stage_can_be_retried_after_a_failed_attempt(
     assert await run_job(db, job.id, runners=PIPELINE_RUNNERS) == "completed", job.error_message
 
     assert 2 in job.stage_attempts.values()
+
+
+# --- review points (WBS-3.4 review) ----------------------------------------------------------
+
+
+async def test_no_transaction_is_open_while_ffmpeg_or_diarization_runs(
+    db: AsyncSession, tmp_path: Path, ffmpeg: FakeFFmpeg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # These calls can take minutes; an open transaction would sit "idle in transaction".
+    seen: dict[str, bool] = {}
+
+    def checked(name: str, function: Callable[..., Any]) -> Callable[..., Any]:
+        def run(*args: Any, **kwargs: Any) -> Any:
+            seen[name] = db.in_transaction()
+            return function(*args, **kwargs)
+
+        return run
+
+    monkeypatch.setattr(runners, "extract_audio", checked("extract_audio", ffmpeg))
+    monkeypatch.setattr(runners, "diarize", checked("diarize", dz.diarize))
+    job = await _job(db, tmp_path)
+
+    assert await run_job(db, job.id, runners=PIPELINE_RUNNERS) == "completed"
+
+    assert seen == {"extract_audio": False, "diarize": False}
+
+
+async def test_masking_without_the_diarized_transcript_fails_outside_cloud_mode(
+    db: AsyncSession, tmp_path: Path
+) -> None:
+    job = await _job(db, tmp_path)
+    meeting = await db.get(Meeting, job.meeting_id)
+    raw = [RawSegment(start_ms=0, end_ms=1_000, text="Hello.")]
+    ctx = StageContext(db=db, job=job, meeting=meeting, carried={"transcribing": raw})
+
+    with pytest.raises(RuntimeError):
+        await PIPELINE_RUNNERS["masking"](ctx)
+
+
+async def test_a_job_stopped_during_masking_transcribes_and_diarizes_again_ac54(
+    db: AsyncSession, tmp_path: Path, ffmpeg: FakeFFmpeg
+) -> None:
+    audio = tmp_path / "work" / "audio.wav"
+    _write_wav(audio)
+    old_turns = runners.turns_checkpoint([SpeakerTurn(start_ms=0, end_ms=1, label="Speaker 9")])
+    job = await _job(
+        db,
+        tmp_path,
+        status="masking",
+        stage_attempts={"preprocessing": 1, "transcribing": 1, "diarizing": 1, "masking": 1},
+        checkpoints={
+            "preprocessing": runners.audio_checkpoint(audio, [AudioChunk(path=audio, offset_ms=0)]),
+            "transcribing": None,
+            "diarizing": old_turns,
+        },
+    )
+
+    assert await run_job(db, job.id, runners=PIPELINE_RUNNERS) == "completed"
+
+    assert job.stage_attempts["transcribing"] == 2
+    assert job.stage_attempts["diarizing"] == 2
+    assert (await _checkpoints(db, job))["diarizing"] != old_turns
+    assert len(await _segments(db, job)) == 4
+
+
+async def test_a_new_run_keeps_reviewed_items_and_updates_the_extracted_audio_row(
+    db: AsyncSession, tmp_path: Path, ffmpeg: FakeFFmpeg
+) -> None:
+    job = await _job(db, tmp_path)
+    kept = [
+        ActionItem(
+            meeting_id=job.meeting_id,
+            title=state,
+            description="",
+            state=state,
+            jira_issue_key=f"EPI-{n}" if state == "exported" else None,
+        )
+        for n, state in enumerate(("approved", "rejected", "exported"), start=1)
+    ]
+    stale = MediaFile(
+        meeting_id=job.meeting_id,
+        kind="extracted_audio",
+        storage_path=str(tmp_path / "old.wav"),
+        format="wav",
+        size_bytes=1,
+    )
+    db.add_all([*kept, stale])
+    await db.flush()
+
+    assert await run_job(db, job.id, runners=PIPELINE_RUNNERS) == "completed"
+
+    titles = (
+        (await db.execute(select(ActionItem.title).where(ActionItem.meeting_id == job.meeting_id)))
+        .scalars()
+        .all()
+    )
+    assert {"approved", "rejected", "exported"} <= set(titles)
+    await db.refresh(stale)
+    assert Path(stale.storage_path) == ffmpeg.calls[0]["work_dir"] / "audio.wav"
+    assert stale.size_bytes == Path(stale.storage_path).stat().st_size
+
+
+async def test_the_extraction_checkpoint_holds_no_unmasked_text(
+    db: AsyncSession, tmp_path: Path, ffmpeg: FakeFFmpeg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    leaky = ExtractionResult(
+        action_items=[ActionItemDraft(title="Mail", description=f"to {EMAIL}")],
+        decisions=[DecisionDraft(statement=f"Ask {EMAIL}")],
+    )
+    monkeypatch.setattr(runners, "extract", lambda segments: leaky)
+    job = await _job(db, tmp_path)
+
+    await run_job(db, job.id, runners=PIPELINE_RUNNERS)
+
+    assert EMAIL not in json.dumps((await _checkpoints(db, job))["extracting"])
