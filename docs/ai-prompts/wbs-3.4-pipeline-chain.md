@@ -121,5 +121,5 @@ model returned no usage.
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-19 | Muhammed Yunus Doğru | 3.4 | Claude Code / claude-opus-5-5 | 228 | 104818 | 20259053 / 238573 | $8.06 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-19 10:14 (UTC+3) minus the 09:24 reading (total 106924250 − 86321578 = 20602672). Same session also covered pushing PRs #53 and #54 and their PR-number commits | #… |
-| 2026-12-19 | Muhammed Yunus Doğru | 3.4 | Antigravity CLI / Gemini (default model) | 30693 | 68956 (thinking_tokens 62773; total_tokens 99649) | 35263 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | #… |
+| 2026-12-19 | Muhammed Yunus Doğru | 3.4 | Claude Code / claude-opus-5-5 | 228 | 104818 | 20259053 / 238573 | $8.06 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-19 10:14 (UTC+3) minus the 09:24 reading (total 106924250 − 86321578 = 20602672). Same session also covered pushing PRs #53 and #54 and their PR-number commits | #55 |
+| 2026-12-19 | Muhammed Yunus Doğru | 3.4 | Antigravity CLI / Gemini (default model) | 30693 | 68956 (thinking_tokens 62773; total_tokens 99649) | 35263 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | #55 |
