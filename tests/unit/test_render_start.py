@@ -33,6 +33,15 @@ def test_render_database_url_gets_the_async_driver(given: str, expected: str) ->
     assert normalize(given) == expected
 
 
+def test_bash_is_found_on_path_not_by_bare_name() -> None:
+    """On Windows a bare "bash" starts System32's WSL launcher; the PATH lookup finds Git Bash."""
+    import shutil
+    import sys
+
+    module = sys.modules[__name__]
+    assert module.BASH == shutil.which("bash")
+
+
 def test_script_is_valid_bash() -> None:
     subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
 
