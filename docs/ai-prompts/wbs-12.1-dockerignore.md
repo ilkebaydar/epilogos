@@ -18,6 +18,10 @@ virtual environments, `.git`, caches, coverage output and local media are left o
 checks that `.env.example` and every tracked file the app runs from (`app/`, `scripts/`,
 `pyproject.toml`, `alembic.ini`, `Dockerfile`) stay in: Render builds the same Dockerfile.
 Red: 16 failed (no `.dockerignore` yet).
+Then `.dockerignore` with the list from the issue, grouped and commented. Green: 16 passed.
+Checked with a real build: with a fake `.env`, `.env.local` and `.venv` in the folder, the image's
+`/app` had none of them, nor `.git`, while `.env.example`, `app/`, `scripts/render-start.sh`,
+`pyproject.toml` and `alembic.ini` were there (1.4 MB). The fake files and the image were removed.
 **Kept / changed / rejected:** Kept.
 
 ## Token usage
