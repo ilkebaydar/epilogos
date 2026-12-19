@@ -37,6 +37,7 @@ from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
+    MEETING_NOT_FOUND,
     get_current_user,
     get_db,
     get_meeting_for_user,
@@ -294,5 +295,8 @@ async def list_meetings(user: CurrentUser, db: Db) -> list[MeetingOut]:
 async def get_meeting(meeting_id: UUID, user: CurrentUser, db: Db) -> MeetingOut:
     """One meeting the user may open; otherwise 404 (FR-44, AC-30)."""
     await get_meeting_for_user(db, meeting_id, user)
-    row = (await db.execute(_meeting_out_query().where(Meeting.id == meeting_id))).one()
+    query = _meeting_out_query().where(Meeting.id == meeting_id)
+    row = (await db.execute(query)).one_or_none()
+    if row is None:  # deleted after the access check
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MEETING_NOT_FOUND)
     return _meeting_out(row)
