@@ -15,6 +15,9 @@ with the task name twice.)
 `celery_app.py`, `meetings.py` must not define the task name, and the re-submit must tell the
 worker off the event loop, as the upload already does (`send_task` blocks; a hanging Redis would
 stall every request). Red: 3 failed.
+Then `meetings.py` imports `kick_worker` from `celery_app.py` (its own copy and the task name
+are gone), and the re-submit awaits `run_in_threadpool(kick_worker)`. Green: unit 535,
+integration + security 134, coverage 92 %; no merge conflict with #21, #53 or #55.
 **Kept / changed / rejected:** Kept. The agent found the re-submit's blocking call while
 comparing the two call sites.
 
