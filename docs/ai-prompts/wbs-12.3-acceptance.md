@@ -233,6 +233,18 @@ run as a check: AC-14, AC-15, AC-39 and AC-40 then failed. `pending.py` is now e
 passed, so the FFmpeg step works on the runner.
 **Kept / changed / rejected:** Kept.
 
+### P12 — 2026-12-19 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, başla
+
+(Answer to the agent's proposal to write `tests/e2e/`, the last open part of WBS-12.3: one test
+of the whole flow, upload → job completes (stub) → items → approve → export (mocked Jira). It
+reuses the MP4 from FFmpeg, `FakeLLM` and `FakeJira`.)
+
+**Result:** Test first: a CI workflow test expects a pytest step that runs `tests/e2e` and
+measures coverage. Red: 1 failed.
+**Kept / changed / rejected:** Kept.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
