@@ -65,6 +65,10 @@ def _resolve_client_config(settings: Settings) -> tuple[str, str | None, str]:
     if settings.inference_mode == "cloud":
         if not api_key:
             raise ValueError("INFERENCE_API_KEY must be configured in cloud mode")
+        if not base_url:
+            # Without it the OpenAI SDK falls back to api.openai.com and would send the key and
+            # the masked transcript to a provider nobody configured.
+            raise ValueError("INFERENCE_API_BASE must be configured in cloud mode")
         return api_key, base_url, model
 
     if not base_url:

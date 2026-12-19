@@ -184,6 +184,28 @@ def test_cloud_mode_requires_api_key_and_model(monkeypatch: pytest.MonkeyPatch) 
         structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
 
 
+@pytest.mark.parametrize("api_base", ["", "   "])
+def test_cloud_mode_requires_api_base_and_never_falls_back_to_openai(
+    monkeypatch: pytest.MonkeyPatch, api_base: str
+) -> None:
+    # Without an address the OpenAI SDK would use its own default (api.openai.com) and send the
+    # Groq key and the masked transcript to a provider nobody configured (NFR-05).
+    monkeypatch.setenv("INFERENCE_MODE", "cloud")
+    monkeypatch.setenv("INFERENCE_API_BASE", api_base)
+    monkeypatch.setenv("INFERENCE_API_KEY", "gsk-secret-test-key")
+    monkeypatch.setenv("LLM_MODEL", "openai/gpt-oss-120b")
+    get_settings.cache_clear()
+
+    with respx.mock(assert_all_called=False) as mock:
+        openai_route = mock.route(host="api.openai.com").mock(return_value=httpx.Response(401))
+        with pytest.raises(ValueError, match="INFERENCE_API_BASE") as excinfo:
+            structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
+
+    assert not openai_route.called
+    assert not mock.calls
+    assert "gsk-secret-test-key" not in str(excinfo.value)
+
+
 def test_local_mode_requires_api_base_and_model(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("INFERENCE_MODE", "local")
     monkeypatch.setenv("INFERENCE_API_BASE", "")
