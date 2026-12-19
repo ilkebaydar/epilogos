@@ -217,14 +217,20 @@ async def test_a_blank_name_restores_the_generated_label(
     owner = await make_user(db)
     meeting = await make_meeting(db, owner)
     (speaker,) = await _speakers(db, meeting, "Speaker 1")
-    speaker.display_name = "Ayşe"
-    await db.flush()
+    await _segments(db, meeting, [(0, 1_000, speaker, "a")])
 
     for body in ({"display_name": "  "}, {"display_name": None}):
+        speaker.display_name = "Ayşe"
+        await db.flush()
+
         response = await _rename(db_client, owner, meeting, speaker.id, body)
+
+        assert response.status_code == 200, body
         assert response.json()["display_name"] is None
-    await db.refresh(speaker)
-    assert speaker.display_name is None
+        await db.refresh(speaker)
+        assert speaker.display_name is None
+        transcript = await _get(db_client, owner, f"/api/meetings/{meeting.id}/transcript")
+        assert [s["speaker_name"] for s in transcript.json()] == ["Speaker 1"]
 
 
 async def test_a_new_name_is_masked_fr21(db: AsyncSession, db_client: AsyncClient) -> None:
@@ -319,6 +325,23 @@ async def test_renaming_in_someone_elses_meeting_is_404_and_without_login_401(
     assert anonymous.status_code == 401
 
 
+async def test_renaming_in_someone_elses_meeting_is_the_same_404_as_a_missing_meeting_fr44(
+    db: AsyncSession, db_client: AsyncClient
+) -> None:
+    stranger = await make_user(db)
+    meeting = await make_meeting(db, await make_user(db))
+    (speaker,) = await _speakers(db, meeting, "Speaker 1")
+    body = {"display_name": "Ayşe"}
+
+    hidden = await _rename(db_client, stranger, meeting, speaker.id, body)
+    missing = await db_client.patch(
+        f"/api/meetings/{uuid4()}/speakers/{speaker.id}", json=body, headers=bearer(stranger)
+    )
+
+    assert hidden.status_code == missing.status_code == 404
+    assert hidden.json() == missing.json()
+
+
 # --- media stream (FR-38, FR-39, AC-28, AC-34, NFR-18) ----------------------------------------
 
 
@@ -338,6 +361,8 @@ async def test_the_recording_streams_with_its_type_and_range_support(
     assert response.status_code == 200
     assert response.headers["content-type"].startswith(content_type)
     assert response.headers["accept-ranges"] == "bytes"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
     assert response.content == path.read_bytes()
 
 
@@ -484,3 +509,52 @@ async def test_someone_elses_recording_is_404_and_without_login_401(
 
     assert (hidden.status_code, hidden.json()) == (404, {"detail": "Meeting not found"})
     assert anonymous.status_code == 401
+
+
+async def test_someone_elses_recording_is_the_same_404_as_a_missing_meeting_fr44(
+    db: AsyncSession, db_client: AsyncClient, tmp_path: Path
+) -> None:
+    stranger = await make_user(db)
+    meeting = await make_meeting(db, await make_user(db))
+    await _recording(db, meeting, tmp_path)
+
+    hidden = await _get(db_client, stranger, f"/api/meetings/{meeting.id}/media")
+    missing = await _get(db_client, stranger, f"/api/meetings/{uuid4()}/media")
+
+    assert hidden.status_code == missing.status_code == 404
+    assert hidden.json() == missing.json()
+
+
+async def test_head_checks_access_and_the_recording_like_get(
+    db: AsyncSession, db_client: AsyncClient, tmp_path: Path
+) -> None:
+    owner = await make_user(db)
+    stranger = await make_user(db)
+    playable = await make_meeting(db, owner)
+    await _recording(db, playable, tmp_path)
+    deleted = await make_meeting(db, owner)
+
+    anonymous = await db_client.head(f"/api/meetings/{playable.id}/media")
+    hidden = await db_client.head(f"/api/meetings/{playable.id}/media", headers=bearer(stranger))
+    gone = await db_client.head(f"/api/meetings/{deleted.id}/media", headers=bearer(owner))
+
+    assert anonymous.status_code == 401
+    assert hidden.status_code == 404
+    assert gone.status_code == 404
+
+
+async def test_a_recording_path_that_is_a_folder_is_404(
+    db: AsyncSession, db_client: AsyncClient, tmp_path: Path
+) -> None:
+    owner = await make_user(db)
+    meeting = await make_meeting(db, owner)
+    path = await _recording(db, meeting, tmp_path)
+    path.unlink()
+    path.mkdir()
+
+    response = await _get(db_client, owner, f"/api/meetings/{meeting.id}/media")
+
+    assert (response.status_code, response.json()) == (
+        404,
+        {"detail": "This meeting has no recording."},
+    )

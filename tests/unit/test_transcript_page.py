@@ -119,6 +119,13 @@ def test_the_segment_being_played_is_found_ac29(ms: int, index: int) -> None:  #
     assert js("activeIndex(a[0], a[1])", SEGMENTS, ms) == index
 
 
+@pytest.mark.parametrize(("ms", "index"), [(1_000, 0), (3_000, 1), (6_000, 0), (10_000, -1)])
+def test_an_overlapping_segment_stays_highlighted_while_it_plays(ms: int, index: int) -> None:
+    # Two speakers at once: segment 0 runs 0–10 s, segment 1 runs 2–4 s inside it.
+    overlapping = [segment(0, 0, 10_000), segment(1, 2_000, 4_000)]
+    assert js("activeIndex(a[0], a[1])", overlapping, ms) == index
+
+
 def test_no_segment_is_active_in_an_empty_transcript() -> None:
     assert js("activeIndex([], 1000)") == -1
 
@@ -206,3 +213,37 @@ def test_the_skip_buttons_stay_inside_the_recording(
     now: float, delta: float, duration: float | None, expected: float
 ) -> None:
     assert js("skipTo(a[0], a[1], a[2])", now, delta, duration) == expected
+
+
+# --- what the page sets up from the meeting header and the user ------------------------------
+
+MEMBER = {"role": "Member"}
+LOCAL = {"has_recording": True, "job_status": "completed", "inference_mode": "local"}
+
+
+def test_a_normal_meeting_gets_the_player_and_the_rename_panel() -> None:
+    setup = js("pageSetup(a[0], a[1])", LOCAL, MEMBER)
+    assert setup == {
+        "player": True,
+        "notice": None,
+        "warning": None,
+        "jobStatus": "completed",
+        "editable": True,
+    }
+
+
+def test_a_deleted_recording_gets_the_notice_and_no_player_ac34() -> None:
+    setup = js("pageSetup(a[0], a[1])", {**LOCAL, "has_recording": False}, MEMBER)
+    assert setup["player"] is False
+    assert "no longer available" in setup["notice"]
+
+
+def test_when_the_meeting_header_fails_nothing_is_claimed_about_the_meeting() -> None:
+    setup = js("pageSetup(a[0], a[1])", None, MEMBER)
+    # The player is still tried (its own error notice covers a missing recording), but the page
+    # does not say the job completed and does not offer renaming without knowing the mode.
+    assert setup["player"] is True
+    assert setup["jobStatus"] is None
+    assert setup["editable"] is False
+    assert "could not be loaded" in setup["warning"]
+    assert js("transcriptState(a[0], 0)", setup["jobStatus"]) == "unknown"
