@@ -4,6 +4,10 @@ Owner: Yunus + Enes. Mounted under `/api` by `app/main.py`: write paths relative
 e.g. `@router.get("/meetings/{meeting_id}/job")` serves `/api/meetings/{meeting_id}/job`.
 Contract: docs/CONTRACTS.md §2.6, §2.8.
 
+Status (FR-11, AC-07, AC-08): anyone who can open the meeting (Viewers too) reads its job: status,
+attempts per stage, failed stage and error, the saved checkpoints, and the queue position, which
+comes from `queue_position(db, job)` in `app/workers/queueing.py` and is not computed here.
+
 Re-submit (FR-14, AC-10): any Admin or Member who can open the meeting may re-submit its `failed`
 job. The job goes to the back of the queue with four new attempts per stage and continues after
 its last checkpoint. Without the recording (deleted, FR-42) that is only possible when the masked
@@ -42,6 +46,23 @@ async def _saved_stages(db: AsyncSession, job_id: UUID) -> list[str]:
 async def _has_recording(db: AsyncSession, meeting_id: UUID) -> bool:
     query = select(MediaFile.id).where(MediaFile.meeting_id == meeting_id).limit(1)
     return await db.scalar(query) is not None
+
+
+@router.get("/meetings/{meeting_id}/job", response_model=JobStatusOut)
+async def get_job_status(
+    meeting_id: UUID,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> JobStatusOut:
+    await get_meeting_for_user(db, meeting_id, user)
+    job = await db.scalar(select(Job).where(Job.meeting_id == meeting_id))
+    if job is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "This meeting has no processing job.")
+    return JobStatusOut.from_job(
+        job,
+        queue_position=await queue_position(db, job),
+        checkpoint_stages=await _saved_stages(db, job.id),
+    )
 
 
 @router.post(

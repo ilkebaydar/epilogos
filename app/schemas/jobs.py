@@ -5,23 +5,11 @@
 
 from collections.abc import Iterable
 from datetime import UTC, datetime
-from typing import Protocol, Self
+from typing import Self
 
 from pydantic import BaseModel, PositiveInt, field_validator
 
-# The stages in the order the chain runs them; diarizing runs in local mode only (CONTRACTS §2.7).
-PIPELINE_STAGES = ("preprocessing", "transcribing", "diarizing", "masking", "extracting")
-JOB_STATUSES = ("queued", *PIPELINE_STAGES, "completed", "failed")
-
-
-class JobRow(Protocol):
-    """The columns of a ``jobs`` row that the response needs (CONTRACTS §1)."""
-
-    status: str
-    failed_stage: str | None
-    stage_attempts: dict[str, int] | None
-    error_message: str | None
-    updated_at: datetime
+from app.db.models import STAGES, Job, JobStatus
 
 
 def to_utc(value: datetime) -> datetime:
@@ -32,7 +20,7 @@ def to_utc(value: datetime) -> datetime:
 
 
 def check_job_status(value: str) -> str:
-    if value not in JOB_STATUSES:
+    if value not in set(JobStatus):
         raise ValueError(f"unknown job status {value!r}")
     return value
 
@@ -44,7 +32,7 @@ class JobStatusOut(BaseModel):
     queue_position: PositiveInt | None  # 1-based, from queue_position(db, job) (CONTRACTS §2.7)
     error_message: str | None
     updated_at: datetime
-    checkpoints: list[str]  # stages whose checkpoint is saved, in pipeline order
+    checkpoints: list[str]  # stages whose checkpoint is saved, in stage order
 
     @field_validator("status")
     @classmethod
@@ -59,14 +47,14 @@ class JobStatusOut(BaseModel):
     @field_validator("checkpoints")
     @classmethod
     def _pipeline_order(cls, stages: list[str]) -> list[str]:
-        unknown = sorted(set(stages) - set(PIPELINE_STAGES))
+        unknown = sorted(set(stages) - set(STAGES))
         if unknown:
             raise ValueError(f"unknown stage in checkpoints: {', '.join(unknown)}")
-        return [s for s in PIPELINE_STAGES if s in stages]
+        return [s for s in STAGES if s in stages]
 
     @classmethod
     def from_job(
-        cls, job: JobRow, *, queue_position: int | None, checkpoint_stages: Iterable[str]
+        cls, job: Job, *, queue_position: int | None, checkpoint_stages: Iterable[str]
     ) -> Self:
         """Build the response from a job row, Enes's ``queue_position`` and its checkpoints."""
         return cls(

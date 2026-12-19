@@ -4,24 +4,14 @@
 too (201).
 """
 
-from collections.abc import Iterable
 from datetime import date, datetime
-from typing import Protocol, Self
+from typing import Self
 from uuid import UUID
 
 from pydantic import BaseModel, NonNegativeInt, field_validator
 
+from app.db.models import Meeting
 from app.schemas.jobs import check_job_status, to_utc
-
-
-class MeetingRow(Protocol):
-    """The columns of a ``meetings`` row that the response needs (CONTRACTS §1)."""
-
-    id: UUID
-    title: str
-    meeting_date: date | None
-    uploaded_at: datetime
-    inference_mode: str
 
 
 class MeetingOut(BaseModel):
@@ -49,19 +39,15 @@ class MeetingOut(BaseModel):
     @classmethod
     def from_meeting(
         cls,
-        meeting: MeetingRow,
+        meeting: Meeting,
         *,
         owner_email: str,
         job_status: str,
-        media_kinds: Iterable[str],
+        has_recording: bool,
         action_item_count: int,
         decision_count: int,
     ) -> Self:
-        """Build the response from a meeting row and the values the list query joins in.
-
-        ``media_kinds`` are the ``media_files.kind`` values still stored for the meeting. The
-        recording is the ``original`` file: deleting the recording (FR-42) removes it.
-        """
+        """Build the response from a meeting row and the values the list query adds to it."""
         return cls(
             id=meeting.id,
             title=meeting.title,
@@ -70,7 +56,7 @@ class MeetingOut(BaseModel):
             owner_email=owner_email,
             inference_mode=meeting.inference_mode,
             job_status=job_status,
-            has_recording="original" in set(media_kinds),
+            has_recording=has_recording,
             action_item_count=action_item_count,
             decision_count=decision_count,
         )
