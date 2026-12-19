@@ -137,6 +137,12 @@ and repeat the load test with those paths.)
 **Result:** `project-template` merged without conflicts. Tests first: AC-02, AC-07, AC-30,
 AC-32 and AC-33 must not be pending any more. AC-31 still waits, because it also reads the
 transcript (WBS-11.2, PR #57) and the items (WBS-9.1, PR #54). Red: 2 failed, 8 passed.
+Then `tests/acceptance/steps/meetings.py`: an expired access token (AC-02), a meeting
+not shared with the reader (AC-30), stopping a share (AC-32), the Admin list (AC-33), and the
+job status read before and after the worker drains the queue (AC-07). Green: unit 590,
+acceptance 36 passed and 22 skipped, integration + security 159, coverage 92 %. Load test on
+the local stack with the new paths: PASS, 1020 requests, 0 errors, p95 25 ms overall; logins
+p95 456 ms; list, detail and job p95 13–14 ms.
 **Kept / changed / rejected:** Kept. The agent noticed that AC-31 needs more than the list.
 
 ## Token usage
