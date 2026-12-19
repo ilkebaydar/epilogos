@@ -201,6 +201,13 @@ proposed installing it in CI rather than faking FFmpeg, and the user agreed.)
 AC-12, AC-13, AC-43 and AC-14 must not be pending. The only scenarios still waiting are the six
 extraction scenarios (AC-15, AC-16, AC-17, AC-39, AC-40, AC-48); this replaces the P9 test that
 expected all eleven. Red: 3 failed.
+Then the CI step `Install FFmpeg` before dependencies, and `tests/acceptance/steps/pipeline.py`.
+FFmpeg makes a 22-second MP4 with video and audio. It goes through the upload endpoint (the real
+`probe`), and the worker drains the queue with `PIPELINE_RUNNERS`, with FFmpeg in preprocessing
+and stub transcription and diarization. AC-12 and AC-43 set the meeting's `inference_mode`,
+which decides whether diarizing runs; the models stay stubs. AC-14 adds an e-mail address and an
+API key to the stub script and checks the stored segments and checkpoints. Green: unit 715,
+acceptance 52 passed and 6 skipped, integration + security 246, coverage 92 %.
 **Kept / changed / rejected:** Kept.
 
 ## Token usage

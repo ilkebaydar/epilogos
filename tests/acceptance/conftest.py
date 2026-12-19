@@ -14,6 +14,7 @@ from tests.acceptance.steps.accounts import *
 from tests.acceptance.steps.common import *
 from tests.acceptance.steps.jira import *
 from tests.acceptance.steps.meetings import *
+from tests.acceptance.steps.pipeline import *
 from tests.acceptance.steps.playback import *
 from tests.acceptance.steps.processing import *
 from tests.acceptance.steps.review import *

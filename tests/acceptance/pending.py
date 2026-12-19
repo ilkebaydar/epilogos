@@ -4,12 +4,12 @@ tests/acceptance/conftest.py skips each one with its reason. Remove an entry onc
 lands and its steps are written; tests/unit/test_acceptance_features.py keeps this list honest.
 """
 
-_PIPELINE = "steps for a run through the real pipeline stages (WBS-3.4, merged in PR #55)"
+_EXTRACTION = "steps with a fake OpenAI-compatible server for the extraction stage (WBS-3.4, WBS-8.1)"
 
-# Every other scenario runs: 01–03 and 07–10 against the merged endpoints and worker.
+# Every other scenario runs: 01–04, 07–10 and AC-14 against the merged endpoints, worker and
+# pipeline stages.
 PENDING: dict[str, str] = dict.fromkeys(
-    # 04 transcript and speakers, 05 masking, 06 extraction
-    ["AC-11", "AC-12", "AC-13", "AC-43", "AC-14", "AC-15", "AC-39", "AC-40", "AC-16", "AC-17",
-     "AC-48"],
-    _PIPELINE,
+    # 05 masking (the LLM side), 06 extraction
+    ["AC-15", "AC-39", "AC-40", "AC-16", "AC-17", "AC-48"],
+    _EXTRACTION,
 )
