@@ -164,3 +164,153 @@ def test_main_tests_health_by_default(lt, capsys) -> None:
     app = InFlightApp()
     assert lt.main(["--requests", "2"], transport=httpx.ASGITransport(app=app)) == 0
     assert app.paths == ["/health", "/health"]
+
+
+# --- authenticated API mode (--api): account, login, a meeting, missing endpoints, files ---
+
+MEETING_ID = "11111111-2222-3333-4444-555555555555"
+
+
+class FakeEpilogos:
+    """Register, login, upload, delete and the read endpoints; the transcript is not built yet."""
+
+    def __init__(self) -> None:
+        self.registered: list[dict] = []
+        self.logins = 0
+        self.uploads: list[bytes] = []
+        self.deleted: list[str] = []
+        self.unauthenticated_gets: list[str] = []
+
+    async def _json(self, send, status: int, body: object) -> None:
+        import json
+
+        await send({
+            "type": "http.response.start",
+            "status": status,
+            "headers": [(b"content-type", b"application/json")],
+        })
+        await send({"type": "http.response.body", "body": json.dumps(body).encode()})
+
+    async def __call__(self, scope, receive, send) -> None:
+        import json
+
+        body = b""
+        while True:
+            message = await receive()
+            body += message.get("body", b"")
+            if not message.get("more_body"):
+                break
+        method, path = scope["method"], scope["path"]
+        headers = dict(scope["headers"])
+        if method == "POST" and path == "/api/auth/register":
+            self.registered.append(json.loads(body))
+            return await self._json(send, 201, {"id": "u1"})
+        if method == "POST" and path == "/api/auth/login":
+            self.logins += 1
+            return await self._json(send, 200, {"access_token": "tok", "refresh_token": "r"})
+        if headers.get(b"authorization") != b"Bearer tok":
+            self.unauthenticated_gets.append(path)
+            return await _send_status(send, 401)
+        if method == "POST" and path == "/api/meetings":
+            self.uploads.append(body)
+            return await self._json(send, 201, {"id": MEETING_ID})
+        if method == "DELETE":
+            self.deleted.append(path)
+            return await _send_status(send, 204)
+        if path.endswith("/transcript"):
+            return await _send_status(send, 404)
+        return await self._json(send, 200, [])
+
+
+def test_api_paths_without_a_meeting_need_no_id(lt) -> None:
+    paths = lt.api_paths(None)
+    assert "/api/auth/me" in paths
+    assert "/api/meetings" in paths
+    assert not any("{" in p or "/api/meetings/" in p for p in paths)
+
+
+def test_api_paths_with_a_meeting_fill_in_its_id(lt) -> None:
+    paths = lt.api_paths(MEETING_ID)
+    assert f"/api/meetings/{MEETING_ID}" in paths
+    assert f"/api/meetings/{MEETING_ID}/job" in paths
+    assert f"/api/meetings/{MEETING_ID}/items" in paths
+    assert not any("{" in p for p in paths)
+
+
+async def test_a_path_answering_404_or_405_is_not_available_yet(lt) -> None:
+    async def app(scope, receive, send) -> None:
+        status = {"/gone": 404, "/wrong-method": 405, "/broken": 500}.get(scope["path"], 200)
+        await _send_status(send, status)
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        available, missing = await lt.probe(c, ["/ok", "/gone", "/wrong-method", "/broken"])
+    assert available == ["/ok", "/broken"]  # a 500 is measured and fails the run
+    assert missing == ["/gone", "/wrong-method"]
+
+
+async def test_each_run_registers_a_new_account_with_a_random_password(lt) -> None:
+    app = FakeEpilogos()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        first = await lt.create_account(c)
+        second = await lt.create_account(c)
+    assert first.email != second.email and first.password != second.password
+    assert len(first.password) >= 16
+    assert [r["email"] for r in app.registered] == [first.email, second.email]
+
+
+async def test_logins_are_timed_and_give_a_token(lt) -> None:
+    app = FakeEpilogos()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        account = await lt.create_account(c)
+        samples, token = await lt.time_logins(c, account, count=5, concurrency=2)
+    assert token == "tok"
+    assert app.logins == 5
+    assert [s.path for s in samples] == [lt.LOGIN] * 5
+    assert all(s.status == 200 for s in samples)
+
+
+async def test_the_set_up_meeting_is_a_small_wav_upload(lt) -> None:
+    app = FakeEpilogos()
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://t", headers={"Authorization": "Bearer tok"}
+    ) as c:
+        meeting_id = await lt.create_meeting(c)
+    assert meeting_id == MEETING_ID
+    assert b"RIFF" in app.uploads[0] and b'filename="load-test.wav"' in app.uploads[0]
+
+
+def test_api_mode_logs_in_measures_and_lists_missing_endpoints(lt, capsys, tmp_path) -> None:
+    app = FakeEpilogos()
+    md, js = tmp_path / "load.md", tmp_path / "load.json"
+    code = lt.main(
+        ["--api", "--requests", "3", "--logins", "4", "--out-md", str(md), "--out-json", str(js)],
+        transport=httpx.ASGITransport(app=app),
+    )
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert app.unauthenticated_gets == []
+    assert app.logins == 1 + 4  # one to get the token, four timed
+    assert app.deleted == [f"/api/meetings/{MEETING_ID}"]  # the set-up meeting is removed
+    assert f"/api/meetings/{MEETING_ID}/transcript" in out  # listed as not available
+    password = app.registered[0]["password"]
+    report = md.read_text()
+    for text in (out, report, js.read_text()):
+        assert password not in text
+    assert "| path |" in report and "PASS" in report and lt.LOGIN in report
+    import json
+
+    data = json.loads(js.read_text())
+    assert data["passed"] is True
+    assert data["not_available"] == [f"/api/meetings/{MEETING_ID}/transcript"]
+    assert data["paths"][lt.LOGIN]["count"] == 4
+
+
+def test_api_mode_without_a_meeting_skips_the_upload(lt, capsys) -> None:
+    app = FakeEpilogos()
+    code = lt.main(
+        ["--api", "--no-meeting", "--requests", "2", "--logins", "1"],
+        transport=httpx.ASGITransport(app=app),
+    )
+    assert code == 0
+    assert app.uploads == [] and app.deleted == []

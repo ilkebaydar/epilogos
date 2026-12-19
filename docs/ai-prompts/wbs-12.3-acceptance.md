@@ -97,6 +97,23 @@ Result: whole suite 687 passed, 37 skipped; Ruff clean.
 so the restart's rollback removed them (now committed, a savepoint in tests); and in AC-56 the
 "stops every time" fake also stopped the other queued job (now limited to the one job).
 
+### P6 — 2026-12-19 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, başla
+
+(Answer to the agent's proposal to extend the NFR-06 load test from P1. That script was written
+before authentication existed, so every `/api` path would answer 401 and the run would fail.)
+
+**Result:** Test first: 8 new tests in `tests/unit/test_load_test.py` for an `--api` mode.
+The script registers a new account with a random password, which is never printed or written.
+It times the logins (`--logins`) and sends the other requests with the token. It uploads a
+one-second WAV as the set-up meeting (`--no-meeting` skips it) and deletes it afterwards. A
+path that answers 404 or 405 is listed as not available instead of failing the run. The report
+can be written as Markdown (`--out-md`) and as JSON (`--out-json`) for the Test Report.
+Red: 8 failed, 14 passed.
+**Kept / changed / rejected:** Kept. The agent first proposed a new script; after finding the
+P1 script it proposed extending that instead.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
