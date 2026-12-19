@@ -7,6 +7,7 @@ the real FFmpeg when it is installed.
 """
 
 import json
+import logging
 import shutil
 import wave
 from collections.abc import Callable
@@ -461,8 +462,7 @@ async def test_resuming_without_the_extracted_audio_fails_the_stage(
     assert await run_job(db, job.id, runners=PIPELINE_RUNNERS) == "failed"
 
     assert job.failed_stage == "transcribing"
-    assert job.error_message.startswith("transcribing failed after 4 attempts (FileNotFoundError: ")
-    assert job.error_message.endswith("audio.wav).")
+    assert job.error_message == "transcribing failed after 4 attempts (FileNotFoundError)."
 
 
 # --- attempts (FR-13, AC-09, AC-10) ----------------------------------------------------------
@@ -482,22 +482,30 @@ async def test_a_stage_that_fails_three_times_completes_on_its_fourth_attempt(
 
 
 async def test_a_fourth_failure_fails_the_job_without_quoting_meeting_text(
-    db: AsyncSession, tmp_path: Path, ffmpeg: FakeFFmpeg, monkeypatch: pytest.MonkeyPatch
+    db: AsyncSession,
+    tmp_path: Path,
+    ffmpeg: FakeFFmpeg,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     broken = _failing(99, RuntimeError(f"could not parse: send it to {EMAIL}"), tr.transcribe)
     monkeypatch.setattr(runners, "transcribe", broken)
     job = await _job(db, tmp_path)
 
-    assert await run_job(db, job.id, runners=PIPELINE_RUNNERS) == "failed"
+    with caplog.at_level(logging.WARNING, logger="app.workers.errors"):
+        assert await run_job(db, job.id, runners=PIPELINE_RUNNERS) == "failed"
 
     assert broken.calls["n"] == 4  # type: ignore[attr-defined]
     assert job.failed_stage == "transcribing"
     assert job.stage_attempts["transcribing"] == 4
-    assert job.error_message == (
-        "transcribing failed after 4 attempts "
-        "(RuntimeError: could not parse: send it to [e-mail masked])."
-    )
+    assert job.error_message == "transcribing failed after 4 attempts (RuntimeError)."
     assert await _count(db, TranscriptSegment, job) == 0
+    # The detail is in the worker log only: every failed attempt, masked, the last as an error.
+    levels = [r.levelname for r in caplog.records]
+    assert levels == ["WARNING", "WARNING", "WARNING", "ERROR"]
+    last = caplog.records[-1].getMessage()
+    assert "RuntimeError: could not parse: send it to [e-mail masked]" in last
+    assert EMAIL not in caplog.text
 
 
 async def test_without_the_recording_preprocessing_fails(
@@ -509,9 +517,7 @@ async def test_without_the_recording_preprocessing_fails(
 
     assert job.failed_stage == "preprocessing"
     assert job.stage_attempts == {"preprocessing": 4}
-    assert job.error_message == (
-        "preprocessing failed after 4 attempts (FileNotFoundError: the meeting has no recording)."
-    )
+    assert job.error_message == "preprocessing failed after 4 attempts (FileNotFoundError)."
     assert ffmpeg.calls == []
 
 
