@@ -308,3 +308,166 @@ async def test_unexpected_jira_error_is_reported_per_item_and_export_continues_f
     assert by_id[fine.id] == ExportItemResult(
         item_id=fine.id, status="created", jira_issue_key="EPI-50", error=None
     )
+
+
+# --- an item changed while its Jira issue was being created (FR-27, FR-28) -------------------
+# Items loaded from the database are read again under a row lock before they are marked
+# exported. The review page (PATCH /api/items/{id}, WBS-9.1) locks the same row, so an edit that
+# lands during the Jira call is seen here and is never overwritten by "exported".
+
+
+def _approved(meeting_id: UUID, title: str = "Update CI pipeline") -> _StubActionItem:
+    return _StubActionItem(
+        id=uuid4(), meeting_id=meeting_id, title=title, description="Run ruff.",
+        state="approved", export_ref=uuid4(),
+    )
+
+
+def _export_from_db(
+    monkeypatch: pytest.MonkeyPatch,
+    items: list[_StubActionItem],
+    current: Any,
+    *,
+    key: str = "EPI-7",
+) -> list[UUID]:
+    """Export ``items`` as if loaded from the DB; the locked re-read returns ``current(item)``."""
+    reloaded: list[UUID] = []
+
+    async def _load(db: Any, meeting_id: UUID) -> list[Any]:
+        return list(items)
+
+    async def _reload(db: Any, item: Any) -> Any:
+        reloaded.append(item.id)
+        return current(item)
+
+    monkeypatch.setattr(export_service, "_load_meeting_items", _load)
+    monkeypatch.setattr(export_service, "_reload_for_update", _reload)
+    monkeypatch.setattr(export_service.jira_client, "create_issue", lambda cfg, **kw: key)
+    return reloaded
+
+
+async def test_unchanged_item_is_reread_under_lock_and_marked_exported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    item = _approved(uuid4())
+    reloaded = _export_from_db(monkeypatch, [item], lambda i: i)
+
+    results = await export_service.export_meeting_action_items(
+        _FakeSession(), item.meeting_id, _cfg()  # type: ignore[arg-type]
+    )
+
+    assert reloaded == [item.id]
+    assert results == [
+        ExportItemResult(item_id=item.id, status="created", jira_issue_key="EPI-7", error=None)
+    ]
+    assert item.state == "exported"
+    assert item.jira_issue_key == "EPI-7"
+
+
+async def test_item_set_back_to_pending_during_export_is_not_marked_exported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    item = _approved(uuid4())
+    old_ref = item.export_ref
+
+    def _edited(i: _StubActionItem) -> _StubActionItem:
+        i.title, i.state = "Update CI pipeline and docs", "pending"  # PATCH by another user
+        return i
+
+    _export_from_db(monkeypatch, [item], _edited)
+    db = _FakeSession()
+
+    [result] = await export_service.export_meeting_action_items(
+        db, item.meeting_id, _cfg()  # type: ignore[arg-type]
+    )
+
+    assert result.status == "failed"
+    assert result.jira_issue_key is None
+    assert result.error is not None
+    assert "changed during the export" in result.error
+    assert "EPI-7" in result.error  # the issue with the old text, for the user to delete
+    assert "Update CI pipeline" not in result.error  # no item text in the error
+    assert item.state == "pending"
+    assert item.jira_issue_key is None
+    # A new export_ref: exporting the edited item later creates a new issue with the new text
+    # instead of finding the old issue by its idempotency label (FR-35).
+    assert item.export_ref != old_ref
+    assert db.commits >= 1
+
+
+async def test_item_edited_and_approved_again_during_export_is_not_marked_exported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    item = _approved(uuid4())
+    old_ref = item.export_ref
+
+    def _edited_and_approved(i: _StubActionItem) -> _StubActionItem:
+        i.description = "Run ruff and pytest."  # still approved, but not the text sent to Jira
+        return i
+
+    _export_from_db(monkeypatch, [item], _edited_and_approved)
+
+    [result] = await export_service.export_meeting_action_items(
+        _FakeSession(), item.meeting_id, _cfg()  # type: ignore[arg-type]
+    )
+
+    assert result.status == "failed"
+    assert item.state == "approved"
+    assert item.jira_issue_key is None
+    assert item.export_ref != old_ref
+
+
+async def test_item_deleted_during_export_is_reported_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    item = _approved(uuid4())
+    _export_from_db(monkeypatch, [item], lambda i: None)
+
+    [result] = await export_service.export_meeting_action_items(
+        _FakeSession(), item.meeting_id, _cfg()  # type: ignore[arg-type]
+    )
+
+    assert result.status == "failed"
+    assert result.error is not None and "EPI-7" in result.error
+
+
+async def test_item_exported_by_a_parallel_export_keeps_its_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    item = _approved(uuid4())
+
+    def _exported_elsewhere(i: _StubActionItem) -> _StubActionItem:
+        i.state, i.jira_issue_key = "exported", "EPI-7"  # same export_ref → same issue (FR-35)
+        return i
+
+    _export_from_db(monkeypatch, [item], _exported_elsewhere)
+
+    [result] = await export_service.export_meeting_action_items(
+        _FakeSession(), item.meeting_id, _cfg()  # type: ignore[arg-type]
+    )
+
+    assert result == ExportItemResult(
+        item_id=item.id, status="already_exported", jira_issue_key="EPI-7", error=None
+    )
+    assert item.state == "exported"
+
+
+async def test_one_changed_item_does_not_stop_the_others(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    meeting_id = uuid4()
+    changed, fine = _approved(meeting_id, "Changed"), _approved(meeting_id, "Fine")
+
+    def _current(i: _StubActionItem) -> _StubActionItem:
+        if i is changed:
+            i.state = "pending"
+        return i
+
+    _export_from_db(monkeypatch, [changed, fine], _current)
+
+    results = await export_service.export_meeting_action_items(
+        _FakeSession(), meeting_id, _cfg()  # type: ignore[arg-type]
+    )
+
+    assert [r.status for r in results] == ["failed", "created"]
+    assert fine.state == "exported"
