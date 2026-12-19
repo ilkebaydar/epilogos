@@ -341,6 +341,21 @@ async def test_the_recording_streams_with_its_type_and_range_support(
     assert response.content == path.read_bytes()
 
 
+async def test_a_head_request_gives_the_size_without_the_bytes(
+    db: AsyncSession, db_client: AsyncClient, tmp_path: Path
+) -> None:
+    owner = await make_user(db)
+    meeting = await make_meeting(db, owner)
+    path = await _recording(db, meeting, tmp_path)
+
+    response = await db_client.head(f"/api/meetings/{meeting.id}/media", headers=bearer(owner))
+
+    assert response.status_code == 200
+    assert response.headers["content-length"] == str(path.stat().st_size)
+    assert response.headers["accept-ranges"] == "bytes"
+    assert response.content == b""
+
+
 async def test_a_range_request_gets_206_with_only_those_bytes_fr39(
     db: AsyncSession, db_client: AsyncClient, tmp_path: Path
 ) -> None:
