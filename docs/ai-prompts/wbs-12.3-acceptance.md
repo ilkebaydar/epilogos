@@ -111,6 +111,12 @@ one-second WAV as the set-up meeting (`--no-meeting` skips it) and deletes it af
 path that answers 404 or 405 is listed as not available instead of failing the run. The report
 can be written as Markdown (`--out-md`) and as JSON (`--out-json`) for the Test Report.
 Red: 8 failed, 14 passed.
+Then the script: `--api` mode, `api_paths`, `probe`, `create_account`, `time_logins`,
+`create_meeting`, and Markdown/JSON output. One test expected a separate untimed login for the
+token; the script takes the token from one of the timed logins instead, and the test was changed
+to match. Green: 22 passed; unit 565, acceptance 31, integration + security 138, coverage 92 %.
+A run against the local compose stack stopped at login with a 500: that API container was
+started before #49 and has no `SECRET_KEY`.
 **Kept / changed / rejected:** Kept. The agent first proposed a new script; after finding the
 P1 script it proposed extending that instead.
 

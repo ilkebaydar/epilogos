@@ -290,7 +290,7 @@ def test_api_mode_logs_in_measures_and_lists_missing_endpoints(lt, capsys, tmp_p
     out = capsys.readouterr().out
     assert code == 0, out
     assert app.unauthenticated_gets == []
-    assert app.logins == 1 + 4  # one to get the token, four timed
+    assert app.logins == 4  # the token comes from one of the timed logins
     assert app.deleted == [f"/api/meetings/{MEETING_ID}"]  # the set-up meeting is removed
     assert f"/api/meetings/{MEETING_ID}/transcript" in out  # listed as not available
     password = app.registered[0]["password"]
