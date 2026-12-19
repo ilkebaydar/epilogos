@@ -124,3 +124,21 @@ def test_the_assignee_and_approval_of_ac41_go_through_the_api() -> None:
     assert ".jira_account_id =" not in source
     assert ".state =" not in source
     assert "/api/items/" in source
+
+
+def test_dashboard_playback_and_recording_scenarios_are_not_pending() -> None:
+    """The player and transcript (WBS-11.2, PR #57) are merged: 09, AC-31 and AC-34 run."""
+    from tests.acceptance.pending import PENDING
+
+    page = {"AC-27", "AC-28", "AC-29", "AC-31", "AC-34"}
+    assert page <= _ac_tags().keys()
+    assert not page & set(PENDING)
+
+
+def test_only_the_pipeline_scenarios_still_wait() -> None:
+    """After PR #55 and #57 every feature is merged; 04–06 wait only for their steps."""
+    from tests.acceptance.pending import PENDING
+
+    pipeline = {"AC-11", "AC-12", "AC-13", "AC-43", "AC-14", "AC-15", "AC-39", "AC-40",
+                "AC-16", "AC-17", "AC-48"}
+    assert set(PENDING) == pipeline
