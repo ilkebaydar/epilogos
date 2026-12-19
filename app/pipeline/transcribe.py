@@ -9,7 +9,10 @@
   connection errors are retried with exponential backoff (``Retry-After`` honoured); a 429 that
   asks to wait longer than MAX_BACKOFF_S is a used-up quota and fails at once, as do other
   errors, and the job's own stage retries (FR-13) take over. Sent with ``httpx`` directly:
-  the endpoint is one multipart POST, and the backoff stays in our hands.
+  the endpoint is one multipart POST, and the backoff stays in our hands. The transcript is
+  then cleaned up: text invented over silence is dropped and runs of very short segments are
+  merged. Not in local mode: speakers are assigned later there (align.py), so merging here
+  could join two people's words, and ``vad_filter`` already skips the silence.
 - ``local``: faster-whisper on CPU, int8, size from ``LOCAL_WHISPER_MODEL`` (``.[local]`` extra).
 
 Both real modes ask for English (assumption A-01: meetings are mainly in English).
@@ -38,6 +41,21 @@ REQUEST_TIMEOUT_S = 300.0  # uploading and transcribing a ~19 MB chunk
 _RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
 _sleep: Callable[[float], None] = time.sleep  # replaced in tests
 
+# Whisper's own thresholds for text invented over silence; both must be passed.
+NO_SPEECH_PROB_ABOVE = 0.6
+AVG_LOGPROB_BELOW = -1.0
+
+# Merging runs of very short segments: "short" is under 1 s or under 3 words.
+SHORT_BELOW_MS = 1_000
+SHORT_BELOW_WORDS = 3
+# Gaps between words of one phrase are mostly well under half a second; a longer one is usually
+# a new thought or another person answering.
+MERGE_MAX_PAUSE_MS = 500
+# About one or two transcript lines (15-25 words), so clicking a line still seeks close to the
+# words and a run without punctuation cannot grow into a paragraph.
+MERGE_MAX_LENGTH_MS = 10_000
+_SENTENCE_END = (".", "?", "!")
+
 # --- local
 LOCAL_BEAM_SIZE = 5
 
@@ -60,6 +78,10 @@ def transcribe(chunks: list[AudioChunk]) -> list[RawSegment]:
         segments = _transcribe_cloud(chunks, settings)
     else:
         segments = _transcribe_local(chunks, settings)
+    return _in_time_order(segments)
+
+
+def _in_time_order(segments: list[RawSegment]) -> list[RawSegment]:
     return sorted(segments, key=lambda s: (s.start_ms, s.end_ms))
 
 
@@ -102,7 +124,8 @@ def _transcribe_cloud(chunks: list[AudioChunk], settings: Settings) -> list[RawS
         for chunk in chunks:
             data = _post_chunk(client, url, model, chunk.path)
             segments.extend(_segments_from_verbose_json(data, chunk.offset_ms))
-    return segments
+    # All chunks together: they are cut at a fixed time, so a phrase can cross the boundary.
+    return _merge_short_segments(_in_time_order(segments))
 
 
 def _post_chunk(client: httpx.Client, url: str, model: str, path: Path) -> dict[str, Any]:
@@ -177,8 +200,63 @@ def _segments_from_verbose_json(data: dict[str, Any], offset_ms: int) -> list[Ra
     segments = (
         _segment(offset_ms, item.get("start"), item.get("end"), item.get("text"))
         for item in data.get("segments") or []
+        if not _is_invented_over_silence(item)
     )
     return [s for s in segments if s is not None]
+
+
+def _is_invented_over_silence(item: dict[str, Any]) -> bool:
+    """True only if both scores are numbers past their threshold; in doubt the text is kept."""
+    no_speech_prob, avg_logprob = item.get("no_speech_prob"), item.get("avg_logprob")
+    return (
+        _is_number(no_speech_prob)
+        and _is_number(avg_logprob)
+        and no_speech_prob > NO_SPEECH_PROB_ABOVE
+        and avg_logprob < AVG_LOGPROB_BELOW
+    )
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _merge_short_segments(segments: list[RawSegment]) -> list[RawSegment]:
+    """Join consecutive short segments; segments of normal length are never changed."""
+    merged: list[RawSegment] = []
+    previous_is_short = False
+    for segment in segments:
+        is_short = _is_short(segment)
+        if previous_is_short and is_short and _can_merge(merged[-1], segment):
+            first = merged[-1]
+            merged[-1] = RawSegment(
+                start_ms=first.start_ms,
+                end_ms=_merged_end_ms(first, segment),
+                text=f"{first.text} {segment.text}",
+            )
+        else:
+            merged.append(segment)
+        previous_is_short = is_short
+    return merged
+
+
+def _is_short(segment: RawSegment) -> bool:
+    return (
+        segment.end_ms - segment.start_ms < SHORT_BELOW_MS
+        or len(segment.text.split()) < SHORT_BELOW_WORDS
+    )
+
+
+def _can_merge(first: RawSegment, second: RawSegment) -> bool:
+    return (
+        second.start_ms - first.end_ms <= MERGE_MAX_PAUSE_MS
+        and not first.text.endswith(_SENTENCE_END)
+        and _merged_end_ms(first, second) - first.start_ms <= MERGE_MAX_LENGTH_MS
+    )
+
+
+def _merged_end_ms(first: RawSegment, second: RawSegment) -> int:
+    """The later end: with overlapping times the second segment can end before the first."""
+    return max(first.end_ms, second.end_ms)
 
 
 def _segment(offset_ms: int, start_s: Any, end_s: Any, text: Any) -> RawSegment | None:
