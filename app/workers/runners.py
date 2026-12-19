@@ -69,13 +69,19 @@ def _audio_state(saved: Any) -> dict[str, Any]:
 
 def chunks_from_checkpoint(saved: Any) -> list[AudioChunk]:
     try:
-        return [AudioChunk.model_validate(c) for c in _audio_state(saved)["chunks"]]
+        chunks = [AudioChunk.model_validate(c) for c in _audio_state(saved)["chunks"]]
     except (TypeError, ValidationError) as exc:
         raise RuntimeError("the preprocessing checkpoint has unreadable chunks") from exc
+    if not chunks:
+        raise RuntimeError("the preprocessing checkpoint has no audio chunks")
+    return chunks
 
 
 def audio_from_checkpoint(saved: Any) -> Path:
-    return Path(_audio_state(saved)["audio"])
+    audio = _audio_state(saved)["audio"]
+    if not isinstance(audio, str) or not audio.strip():
+        raise RuntimeError("the preprocessing checkpoint has no audio path")
+    return Path(audio)
 
 
 def turns_checkpoint(turns: list[SpeakerTurn]) -> dict[str, Any]:
@@ -178,6 +184,13 @@ async def _meeting(ctx: StageContext) -> Meeting:
     return ctx.meeting
 
 
+async def _end_read_transaction(ctx: StageContext) -> None:
+    """Close the transaction the stage opened by reading, before a call that can take minutes
+    (FFmpeg, diarization), so the connection does not sit "idle in transaction". Safe: nothing
+    was written yet in this stage, and the chain committed just before calling it."""
+    await ctx.db.commit()
+
+
 def _from_this_run_or_checkpoint(ctx: StageContext, stage: str) -> Any:
     if stage in ctx.carried:
         return ctx.carried[stage]
@@ -199,20 +212,23 @@ async def run_preprocessing(ctx: StageContext) -> StageResult:
     ).scalar_one_or_none()
     if original is None:  # deleted (FR-42): only a job with a masked transcript can go on
         raise FileNotFoundError("the meeting has no recording")
-    recording = Path(original.storage_path)
+    meeting_id, cloud = meeting.id, meeting.inference_mode == "cloud"
+    recording, duration_s = Path(original.storage_path), original.duration_s
+    await _end_read_transaction(ctx)
+
     work_dir = recording.parent / AUDIO_DIR
-    chunks = await asyncio.to_thread(
-        extract_audio, recording, work_dir, chunk_for_cloud=meeting.inference_mode == "cloud"
-    )
+    chunks = await asyncio.to_thread(extract_audio, recording, work_dir, chunk_for_cloud=cloud)
+    if not chunks:
+        raise RuntimeError("no audio chunks were extracted")
     audio = work_dir / AUDIO_FILENAME
 
     values = {
-        "meeting_id": meeting.id,
+        "meeting_id": meeting_id,
         "kind": MediaKind.EXTRACTED_AUDIO.value,
         "storage_path": str(audio),
         "format": "wav",
         "size_bytes": audio.stat().st_size,
-        "duration_s": original.duration_s,
+        "duration_s": duration_s,
     }
     upsert = insert(MediaFile).values(**values)
     upsert = upsert.on_conflict_do_update(
@@ -247,16 +263,23 @@ async def run_diarizing(ctx: StageContext) -> StageResult:
     _require_files([audio])
     segments = _raw_segments(ctx)
     hint = (await _meeting(ctx)).speaker_count_hint
+    await _end_read_transaction(ctx)
     turns = await asyncio.to_thread(diarize, audio, hint)
     return StageResult(checkpoint=turns_checkpoint(turns), carry=assign_speakers(segments, turns))
 
 
 async def run_masking(ctx: StageContext) -> StageResult:
     """FR-19–FR-21: mask every segment, then store the transcript (masked only, FR-20)."""
-    segments = ctx.carried["diarizing"] if "diarizing" in ctx.carried else _raw_segments(ctx)
+    meeting = await _meeting(ctx)
+    if meeting.inference_mode == "cloud":  # no diarizing in cloud mode (FR-18)
+        segments = _raw_segments(ctx)
+    elif "diarizing" in ctx.carried:
+        segments = ctx.carried["diarizing"]
+    else:  # cannot happen: diarizing runs right before masking in local and stub mode
+        raise RuntimeError("the diarized transcript of this run is missing")
     masked, counts = mask_segments(segments)
 
-    meeting_id = (await _meeting(ctx)).id
+    meeting_id = meeting.id
     await ctx.db.execute(
         delete(TranscriptSegment).where(TranscriptSegment.meeting_id == meeting_id)
     )
