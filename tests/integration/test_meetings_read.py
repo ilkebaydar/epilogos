@@ -16,6 +16,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api import meetings as meetings_api
 from app.core.config import get_settings
 from app.db.models import (
     ActionItem,
@@ -107,6 +108,25 @@ async def test_member_sees_own_and_shared_meetings_only_ac30_ac31(
 
     # Newest upload first, like the UI-02 list.
     assert ids(await get(db_client, "/api/meetings", a)) == [str(shared.id), str(own.id)]
+
+
+async def test_a_meeting_shared_with_several_users_is_listed_once(
+    db: AsyncSession, db_client: AsyncClient
+) -> None:
+    owner = await make_user(db)
+    readers = (await make_user(db), await make_user(db, "Viewer"))
+    meeting = await add_meeting(db, owner, shared_with=readers, items=2)
+
+    for user in (owner, *readers, await make_user(db, "Admin")):
+        rows = (await get(db_client, "/api/meetings", user)).json()
+        assert [(r["id"], r["action_item_count"]) for r in rows] == [(str(meeting.id), 2)]
+
+
+async def test_user_without_meetings_gets_an_empty_list(
+    db: AsyncSession, db_client: AsyncClient
+) -> None:
+    await add_meeting(db, await make_user(db))
+    assert ids(await get(db_client, "/api/meetings", await make_user(db))) == []
 
 
 async def test_viewer_sees_meetings_shared_with_them_ac31(
@@ -245,6 +265,24 @@ async def test_someone_elses_meeting_looks_like_a_missing_one_ac30(
     assert (await get(db_client, f"/api/meetings/{meeting.id}", None)).status_code == 401
 
 
+async def test_detail_is_404_when_the_meeting_is_deleted_meanwhile(
+    db: AsyncSession, db_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Deleted by its owner between the access check and the detail query: 404, not a 500.
+    member = await make_user(db)
+    meeting = await add_meeting(db, member)
+
+    async def deleted_after_the_check(*args: Any, **kwargs: Any) -> Meeting:
+        await db.delete(meeting)
+        await db.flush()
+        return meeting
+
+    monkeypatch.setattr(meetings_api, "get_meeting_for_user", deleted_after_the_check)
+    response = await get(db_client, f"/api/meetings/{meeting.id}", member)
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Meeting not found"}
+
+
 # --- GET /api/meetings/{id}/job --------------------------------------------------------------
 
 
@@ -326,12 +364,17 @@ async def test_job_of_someone_elses_meeting_is_404_but_a_shared_viewer_can_read_
 ) -> None:
     owner = await make_user(db)
     viewer = await make_user(db, "Viewer")
+    admin = await make_user(db, "Admin")
     stranger = await make_user(db)
     meeting = await add_meeting(db, owner, shared_with=(viewer,), job={})
 
     path = f"/api/meetings/{meeting.id}/job"
     assert (await get(db_client, path, viewer)).status_code == 200
-    assert (await get(db_client, path, stranger)).status_code == 404
+    assert (await get(db_client, path, admin)).status_code == 200
+    other = await get(db_client, path, stranger)
+    missing = await get(db_client, f"/api/meetings/{uuid4()}/job", stranger)
+    assert other.status_code == missing.status_code == 404
+    assert other.json() == missing.json()  # FR-44: the job route cannot be used to probe ids
     assert (await get(db_client, path, None)).status_code == 401
 
 
@@ -346,3 +389,10 @@ async def test_meeting_without_a_job_answers_404(
     response = await get(db_client, f"/api/meetings/{meeting.id}/job", member)
     assert response.status_code == 404
     assert response.json() == {"detail": "This meeting has no processing job."}
+    # A stranger gets the meeting's 404, not this one (access is checked first, FR-44).
+    stranger = await get(db_client, f"/api/meetings/{meeting.id}/job", await make_user(db))
+    assert stranger.json() == {"detail": "Meeting not found"}
+    # Nothing will ever process it, so the list and the detail show it as failed.
+    [row] = (await get(db_client, "/api/meetings", member)).json()
+    detail = (await get(db_client, f"/api/meetings/{meeting.id}", member)).json()
+    assert row["job_status"] == detail["job_status"] == "failed"
