@@ -48,6 +48,20 @@ failing; then `render.yaml` was changed, with a comment that it becomes `main` a
 Unit tests: 438 passed, 10 skipped; Ruff clean.
 **Kept / changed / rejected:** Kept.
 
+### P4 — 2026-12-19 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, başla
+
+(Answer to the agent's plan for İlke's three notes on PR #20: fix the start-script tests that
+fail on Windows before merging, and add the other two notes to the blueprint's comments.)
+
+**Result:** Test first: a test that the module finds bash with `shutil.which` was committed and
+seen failing. Then every `subprocess` call uses that path (skipped when bash is missing), the
+fake tools' PATH uses `os.pathsep`, and paths written into the fake bash scripts use forward
+slashes. `render.yaml` now notes the 15-minute sleep of the free web service and that
+`MEDIA_DIR` is lost on restart. Not run on Windows here; İlke was asked to confirm.
+**Kept / changed / rejected:** Kept.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
