@@ -229,6 +229,11 @@ def test_api_paths_without_a_meeting_need_no_id(lt) -> None:
     assert not any("{" in p or "/api/meetings/" in p for p in paths)
 
 
+def test_api_paths_leave_out_admin_only_paths(lt) -> None:
+    """The run's account is a Member (FR-01): an Admin-only path would answer 403 every time."""
+    assert "/api/users" not in lt.api_paths(MEETING_ID)
+
+
 def test_api_paths_with_a_meeting_fill_in_its_id(lt) -> None:
     paths = lt.api_paths(MEETING_ID)
     assert f"/api/meetings/{MEETING_ID}" in paths
