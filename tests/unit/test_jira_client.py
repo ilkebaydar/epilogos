@@ -324,8 +324,21 @@ def test_create_issue_task_and_subtask_payloads_and_priority_mapping(
 
     with respx.mock() as mock:
         search_route = mock.get(
-            "https://example-team.atlassian.net/rest/api/3/search"
+            "https://example-team.atlassian.net/rest/api/3/search/jql"
         ).mock(return_value=httpx.Response(200, json={"issues": []}))
+        # Team-managed projects call the sub-task type "Subtask": it is looked up, not hard-coded.
+        mock.get("https://example-team.atlassian.net/rest/api/3/project/EPI").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "key": "EPI",
+                    "issueTypes": [
+                        {"id": "10001", "name": "Task", "subtask": False},
+                        {"id": "10003", "name": "Subtask", "subtask": True},
+                    ],
+                },
+            )
+        )
         create_route = mock.post(
             "https://example-team.atlassian.net/rest/api/3/issue"
         ).mock(
@@ -367,7 +380,7 @@ def test_create_issue_task_and_subtask_payloads_and_priority_mapping(
     assert "parent" not in task_body
 
     sub_body = json.loads(create_route.calls[1].request.content)["fields"]
-    assert sub_body["issuetype"] == {"name": "Sub-task"}
+    assert sub_body["issuetype"] == {"id": "10003"}
     assert sub_body["parent"] == {"key": "EPI-12"}
     assert sub_body["priority"] == {"name": "Medium"}
     assert "assignee" not in sub_body
@@ -385,7 +398,7 @@ def test_create_issue_idempotent_returns_existing_key_from_jql_fr35_ac42(
 
     with respx.mock(assert_all_called=False) as mock:
         search_route = mock.get(
-            "https://example-team.atlassian.net/rest/api/3/search",
+            "https://example-team.atlassian.net/rest/api/3/search/jql",
             params={"jql": f'labels = "epilogos-{ref}"', "fields": "key", "maxResults": 1},
         ).mock(return_value=httpx.Response(200, json={"issues": [{"key": "EPI-99"}]}))
         create_route = mock.post(
@@ -420,7 +433,7 @@ def test_create_issue_retries_429_and_5xx_with_backoff_and_raises_after_exhausti
     ref = uuid4()
 
     with respx.mock() as mock:
-        mock.get("https://example-team.atlassian.net/rest/api/3/search").mock(
+        mock.get("https://example-team.atlassian.net/rest/api/3/search/jql").mock(
             return_value=httpx.Response(200, json={"issues": []})
         )
         create_route = mock.post("https://example-team.atlassian.net/rest/api/3/issue").mock(
@@ -448,7 +461,7 @@ def test_create_issue_retries_429_and_5xx_with_backoff_and_raises_after_exhausti
 
     sleeps.clear()
     with respx.mock() as mock:
-        mock.get("https://example-team.atlassian.net/rest/api/3/search").mock(
+        mock.get("https://example-team.atlassian.net/rest/api/3/search/jql").mock(
             return_value=httpx.Response(200, json={"issues": []})
         )
         mock.post("https://example-team.atlassian.net/rest/api/3/issue").mock(
@@ -470,3 +483,158 @@ def test_create_issue_retries_429_and_5xx_with_backoff_and_raises_after_exhausti
     assert "secret-token" not in str(exc_info.value)
     assert len(sleeps) == jira_client.MAX_CREATE_RETRIES
 
+
+
+# --- WBS-12.4 audit fixes -------------------------------------------------------------------
+
+_SITE = "https://example-team.atlassian.net"
+
+
+def _create(cfg: JiraConfig, **overrides: object) -> str:
+    kwargs: dict[str, object] = {
+        "summary": "Summary",
+        "description": "Desc",
+        "priority": "Medium",
+        "assignee_account_id": None,
+        "parent_key": None,
+        "export_ref": uuid4(),
+    }
+    kwargs.update(overrides)
+    return jira_client.create_issue(cfg, **kwargs)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def _cloud_mode(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    monkeypatch.setenv("INFERENCE_MODE", "cloud")
+    get_settings.cache_clear()
+    sleeps: list[float] = []
+    monkeypatch.setattr(jira_client, "_sleep", sleeps.append)
+    return sleeps
+
+
+def test_duplicate_check_falls_back_to_legacy_search_when_jql_endpoint_missing_fr35(
+    _cloud_mode: list[float],
+) -> None:
+    cfg = _sample_config()
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{_SITE}/rest/api/3/search/jql").mock(return_value=httpx.Response(404))
+        mock.get(f"{_SITE}/rest/api/3/search").mock(
+            return_value=httpx.Response(200, json={"issues": [{"key": "EPI-5"}]})
+        )
+        create_route = mock.post(f"{_SITE}/rest/api/3/issue").mock(
+            return_value=httpx.Response(201, json={"key": "EPI-6"})
+        )
+        key = _create(cfg)
+    assert key == "EPI-5"
+    assert not create_route.called
+
+
+def test_rate_limited_duplicate_check_is_retried_before_creating_fr35_fr36(
+    _cloud_mode: list[float],
+) -> None:
+    cfg = _sample_config()
+    with respx.mock() as mock:
+        search_route = mock.get(f"{_SITE}/rest/api/3/search/jql").mock(
+            side_effect=[
+                httpx.Response(429, headers={"Retry-After": "2"}),
+                httpx.Response(200, json={"issues": []}),
+            ]
+        )
+        create_route = mock.post(f"{_SITE}/rest/api/3/issue").mock(
+            return_value=httpx.Response(201, json={"key": "EPI-7"})
+        )
+        key = _create(cfg)
+    assert key == "EPI-7"
+    assert search_route.call_count == 2
+    assert create_route.call_count == 1
+    assert _cloud_mode and _cloud_mode[0] >= 2.0
+
+
+def test_failing_duplicate_check_never_creates_an_issue_fr35(_cloud_mode: list[float]) -> None:
+    cfg = _sample_config(api_token="secret-token")
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{_SITE}/rest/api/3/search/jql").mock(return_value=httpx.Response(503))
+        create_route = mock.post(f"{_SITE}/rest/api/3/issue").mock(
+            return_value=httpx.Response(201, json={"key": "EPI-8"})
+        )
+        with pytest.raises(JiraClientError) as exc_info:
+            _create(cfg)
+    assert not create_route.called
+    assert "secret-token" not in str(exc_info.value)
+    assert len(_cloud_mode) == jira_client.MAX_CREATE_RETRIES
+
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{_SITE}/rest/api/3/search/jql").mock(return_value=httpx.Response(401))
+        create_route = mock.post(f"{_SITE}/rest/api/3/issue").mock(
+            return_value=httpx.Response(201, json={"key": "EPI-9"})
+        )
+        with pytest.raises(JiraClientError, match="401"):
+            _create(cfg)
+    assert not create_route.called
+
+
+def test_subtask_type_falls_back_to_sub_task_name_when_project_lookup_fails_ac47(
+    _cloud_mode: list[float],
+) -> None:
+    import json
+
+    cfg = _sample_config()
+    with respx.mock() as mock:
+        mock.get(f"{_SITE}/rest/api/3/search/jql").mock(
+            return_value=httpx.Response(200, json={"issues": []})
+        )
+        mock.get(f"{_SITE}/rest/api/3/project/EPI").mock(return_value=httpx.Response(500))
+        create_route = mock.post(f"{_SITE}/rest/api/3/issue").mock(
+            return_value=httpx.Response(201, json={"key": "EPI-13"})
+        )
+        _create(cfg, parent_key="EPI-12")
+    body = json.loads(create_route.calls[0].request.content)["fields"]
+    assert body["issuetype"] == {"name": "Sub-task"}
+    assert body["parent"] == {"key": "EPI-12"}
+
+
+def test_summary_is_single_line_within_jira_limit_and_description_keeps_lines(
+    _cloud_mode: list[float],
+) -> None:
+    import json
+
+    cfg = _sample_config()
+    long_title = "Update the CI pipeline\nand the docs " + "x" * 400
+    with respx.mock() as mock:
+        mock.get(f"{_SITE}/rest/api/3/search/jql").mock(
+            return_value=httpx.Response(200, json={"issues": []})
+        )
+        create_route = mock.post(f"{_SITE}/rest/api/3/issue").mock(
+            return_value=httpx.Response(201, json={"key": "EPI-14"})
+        )
+        _create(cfg, summary=long_title, description="First line.\n\nSecond line.")
+    body = json.loads(create_route.calls[0].request.content)["fields"]
+    assert "\n" not in body["summary"]
+    assert len(body["summary"]) <= jira_client.MAX_SUMMARY_LENGTH == 255
+    assert body["summary"].startswith("Update the CI pipeline and the docs")
+    paragraphs = body["description"]["content"]
+    assert [p["content"][0]["text"] for p in paragraphs] == ["First line.", "Second line."]
+
+
+@pytest.mark.parametrize("status_code", [401, 403])
+def test_auth_failure_on_duplicate_check_hints_at_the_token_and_permissions(
+    _cloud_mode: list[float], status_code: int
+) -> None:
+    cfg = _sample_config(api_token="secret-token")
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{_SITE}/rest/api/3/search/jql").mock(
+            return_value=httpx.Response(status_code)
+        )
+        create_route = mock.post(f"{_SITE}/rest/api/3/issue").mock(
+            return_value=httpx.Response(201, json={"key": "EPI-10"})
+        )
+        with pytest.raises(JiraClientError) as exc_info:
+            _create(cfg)
+
+    message = str(exc_info.value)
+    assert str(status_code) in message
+    assert "/admin/jira" in message
+    assert "token" in message.lower()
+    assert "secret-token" not in message
+    assert not create_route.called
+    assert _cloud_mode == []  # not a transient error: no retry

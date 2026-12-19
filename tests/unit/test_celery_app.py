@@ -25,3 +25,10 @@ def test_worker_prefetches_one_task_at_a_time() -> None:
 
 def test_broker_comes_from_settings() -> None:
     assert celery_app.conf.broker_url == get_settings().redis_url
+
+
+def test_broker_calls_time_out_instead_of_hanging() -> None:
+    """PR #26 review: an unresponsive Redis must not block the API forever."""
+    options = celery_app.conf.broker_transport_options
+    assert 0 < options["socket_connect_timeout"] <= 5
+    assert 0 < options["socket_timeout"] <= 5

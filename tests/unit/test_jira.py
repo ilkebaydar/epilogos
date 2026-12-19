@@ -21,7 +21,6 @@ def _reset_jira_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     monkeypatch.setattr(jira, "_JiraConnectionModel", None)
     monkeypatch.setattr(jira, "_MeetingModel", None)
-    monkeypatch.setattr(jira, "_MeetingShareModel", None)
 
     async def _stub_get_meeting_for_user(
         db: Any,
@@ -449,3 +448,34 @@ def test_export_endpoint_returns_400_when_jira_not_configured() -> None:
     assert res.status_code == 400
     assert "not configured" in res.json()["detail"].lower()
     jira.reset_stub_export_store()
+
+def test_missing_encryption_key_gives_a_clear_error_not_a_crash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api import jira
+    from app.core.crypto import CryptoConfigError
+
+    def _no_key(_: Any) -> Any:
+        raise CryptoConfigError("JIRA_ENCRYPTION_KEY is not set")
+
+    _as_user("Admin")
+    client = TestClient(app)
+    body = {
+        "site_url": "https://example-team.atlassian.net",
+        "account_email": "jira@example.com",
+        "api_token": "secret-token",
+        "project_key": "EPI",
+    }
+    assert client.put("/api/jira/connection", json=body).status_code == 200
+
+    monkeypatch.setattr(jira, "encrypt_token", _no_key)
+    monkeypatch.setattr(jira, "decrypt_token", _no_key)
+
+    saved = client.put("/api/jira/connection", json=body)
+    assert saved.status_code == 500
+    assert "JIRA_ENCRYPTION_KEY" in saved.json()["detail"]
+    assert "secret-token" not in saved.text
+
+    tested = client.post("/api/jira/connection/test")
+    assert tested.status_code == 500
+    assert "JIRA_ENCRYPTION_KEY" in tested.json()["detail"]

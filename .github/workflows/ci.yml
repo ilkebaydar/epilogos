@@ -52,9 +52,15 @@ jobs:
         run: ruff check .
       - name: Validate docker-compose.yml
         run: docker compose config --quiet
+        env:
+          SECRET_KEY: ci-compose-validation-only-not-a-real-key
       - name: Unit tests (no database, no network)
-        run: pytest tests/unit
-      - name: Integration and security tests (Postgres service)
-        run: pytest tests/integration tests/security
+        run: pytest tests/unit --cov=app --cov-report=
+      # -rs lists each skipped acceptance criterion with the feature it waits for.
       - name: Acceptance scenarios (pytest-bdd, Postgres service)
-        run: pytest tests/acceptance -rs
+        run: pytest tests/acceptance -rs --cov=app --cov-append --cov-report=
+      # NFR-16: backend line coverage over all test steps above and this one must stay >= 70 %.
+      - name: Integration and security tests (Postgres service), coverage gate
+        run: >-
+          pytest tests/integration tests/security
+          --cov=app --cov-append --cov-report=term-missing --cov-fail-under=70

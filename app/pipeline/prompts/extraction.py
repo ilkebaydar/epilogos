@@ -4,7 +4,9 @@ import json
 import re
 from dataclasses import dataclass
 
-_TRANSCRIPT_TAG_RE = re.compile(r"</?transcript>", re.IGNORECASE)
+# Any opening/closing transcript tag variant ("</transcript >", "< /TRANSCRIPT>",
+# '<transcript id="x">', ...) so speech cannot close the delimiter early (NFR-19).
+_TRANSCRIPT_TAG_RE = re.compile(r"<\s*(/?)\s*transcript\b[^>]*>", re.IGNORECASE)
 
 EXTRACTION_SYSTEM_PROMPT = """You are an assistant that extracts structured action items and \
 decisions from masked software-team meeting transcripts.
@@ -97,7 +99,7 @@ def _wrap_transcript(transcript: str) -> str:
     if not cleaned:
         raise ValueError("transcript must not be empty")
     safe_body = _TRANSCRIPT_TAG_RE.sub(
-        lambda m: "[/transcript]" if m.group(0).startswith("</") else "[transcript]",
+        lambda m: "[/transcript]" if m.group(1) else "[transcript]",
         cleaned,
     )
     return (
