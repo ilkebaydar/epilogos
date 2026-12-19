@@ -17,9 +17,9 @@ worker starts it runs ``start_worker`` (interrupted jobs, AC-55, AC-56) and send
 After an upload the API calls ``kick_worker()``. Extra ``process_next`` messages are harmless:
 the worker runs one task at a time and a drain with nothing waiting does nothing.
 
-Stage runners: ``async def run(ctx: StageContext) -> StageResult``. ``STUB_RUNNERS`` are
-placeholders; Yunus replaces them with the real modules in WBS-3.4 by passing other runners or
-by changing ``DEFAULT_RUNNERS``.
+Stage runners: ``async def run(ctx: StageContext) -> StageResult``. The Celery entry points
+pass the real stages (``runners.PIPELINE_RUNNERS``, WBS-3.4); ``run_job`` and ``drain_queue``
+called without ``runners`` keep using ``STUB_RUNNERS`` (``DEFAULT_RUNNERS``).
 """
 
 import asyncio
@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import Checkpoint, Job, Meeting
 from app.db.session import worker_session
 from app.workers.celery_app import PROCESS_NEXT_TASK, celery_app
+from app.workers.errors import failure_message, log_failed_attempt
 from app.workers.queueing import next_job, recover_interrupted
 from app.workers.stages import (
     MAX_ATTEMPTS,
@@ -128,14 +129,16 @@ async def run_job(
             except Exception as exc:  # noqa: BLE001 - any stage error counts as a failed attempt
                 await db.rollback()
                 await db.refresh(job)
-                if after_failure(job.stage_attempts, stage) == "retry":
+                retry = after_failure(job.stage_attempts, stage) == "retry"
+                # The detail goes to the worker log (masked); the job keeps only the type.
+                log_failed_attempt(
+                    job.id, stage, exc, attempt=job.stage_attempts[stage], final=not retry
+                )
+                if retry:
                     continue
                 job.status = "failed"
                 job.failed_stage = stage
-                # Only the error type: a message may quote transcript text.
-                job.error_message = (
-                    f"{stage} failed after {MAX_ATTEMPTS} attempts ({type(exc).__name__})."
-                )
+                job.error_message = failure_message(stage, exc, attempts=MAX_ATTEMPTS)
                 await db.commit()
                 return job.status
             await _save_checkpoint(db, job.id, stage, result.checkpoint)
@@ -167,9 +170,16 @@ async def start_worker(db: AsyncSession) -> list[uuid.UUID]:
     return resumed
 
 
+def pipeline_runners() -> Mapping[str, Runner]:
+    """The real stages (Yunus, WBS-3.4). Imported here because ``runners`` imports this module."""
+    from app.workers.runners import PIPELINE_RUNNERS
+
+    return PIPELINE_RUNNERS
+
+
 async def _process(job_id: uuid.UUID) -> str:
     async with worker_session() as db:
-        return await run_job(db, job_id)
+        return await run_job(db, job_id, runners=pipeline_runners())
 
 
 @celery_app.task(name="app.workers.tasks.process_job")
@@ -180,7 +190,7 @@ def process_job(job_id: str) -> str:
 
 async def _drain() -> list[uuid.UUID]:
     async with worker_session() as db:
-        return await drain_queue(db)
+        return await drain_queue(db, runners=pipeline_runners())
 
 
 async def _recover() -> list[uuid.UUID]:
