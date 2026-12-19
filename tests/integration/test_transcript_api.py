@@ -385,11 +385,13 @@ async def test_the_player_can_use_the_login_cookie(
     meeting = await make_meeting(db, owner)
     await _recording(db, meeting, tmp_path)
 
-    response = await db_client.get(
-        f"/api/meetings/{meeting.id}/media",
-        cookies={"access_token": create_access_token(owner.id)},
-        headers={"Range": "bytes=0-9"},
-    )
+    db_client.cookies.set("access_token", create_access_token(owner.id))
+    try:
+        response = await db_client.get(
+            f"/api/meetings/{meeting.id}/media", headers={"Range": "bytes=0-9"}
+        )
+    finally:
+        db_client.cookies.clear()
 
     assert response.status_code == 206
 
