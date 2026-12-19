@@ -19,10 +19,13 @@ A meeting the user may not open answers the same 404 as a missing one (FR-44, th
 ``get_meeting_for_user``).
 """
 
+import os
+import stat
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
@@ -103,12 +106,23 @@ async def stream_media(meeting_id: UUID, user: CurrentUser, db: Db) -> FileRespo
             MediaFile.meeting_id == meeting_id, MediaFile.kind == MediaKind.ORIGINAL
         )
     )
-    path = Path(original.storage_path) if original is not None else None
-    if path is None or not path.is_file():
+    file_stat = await _file_stat(original.storage_path) if original is not None else None
+    if original is None or file_stat is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NO_RECORDING)
+    # The stat is handed over so FileResponse does not look at the file a second time: a
+    # recording deleted in between would otherwise give a 500 instead of this 404 (AC-34).
     return FileResponse(
-        path,
+        Path(original.storage_path),
+        stat_result=file_stat,
         media_type=MEDIA_TYPES.get(original.format.lower(), "application/octet-stream"),
-        content_disposition_type="inline",
-        headers={"Cache-Control": "private, no-store"},
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
     )
+
+
+async def _file_stat(path: str) -> os.stat_result | None:
+    """The file's stat, read off the event loop; None when it is missing or not a regular file."""
+    try:
+        result = await anyio.to_thread.run_sync(os.stat, path)
+    except OSError:
+        return None
+    return result if stat.S_ISREG(result.st_mode) else None

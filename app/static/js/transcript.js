@@ -20,7 +20,9 @@ function formatTime(ms) {
 }
 
 // Index of the segment playing at `ms` (start ≤ ms < end), or -1 in a pause between segments.
-// Segments come ordered by time, so a binary search is enough for long meetings (FR-40).
+// Segments come ordered by start time, so a binary search finds the last one that has started
+// (FR-40). When that one has already ended, an earlier, longer segment may still be playing
+// (two speakers at once), so the search looks back for one that covers `ms`.
 function activeIndex(segments, ms) {
   let lo = 0;
   let hi = segments.length - 1;
@@ -34,7 +36,10 @@ function activeIndex(segments, ms) {
       hi = mid - 1;
     }
   }
-  return found >= 0 && ms < segments[found].end_ms ? found : -1;
+  for (let i = found; i >= 0; i -= 1) {
+    if (ms < segments[i].end_ms) return i;
+  }
+  return -1;
 }
 
 // FR-39: selecting a line plays from its start.
@@ -77,12 +82,28 @@ function recordingNotice(meeting) {
   return null;
 }
 
-// Why the transcript area is empty: "ready" | "empty" | "processing" | "failed".
+// Why the transcript area is empty: "ready" | "empty" | "processing" | "failed" | "unknown"
+// (the meeting header could not be loaded, so the job status is not known).
 function transcriptState(jobStatus, segmentCount) {
   if (segmentCount > 0) return 'ready';
+  if (!jobStatus) return 'unknown';
   if (jobStatus === 'completed') return 'empty';
   if (jobStatus === 'failed') return 'failed';
   return 'processing';
+}
+
+// What the tab sets up from the meeting header (null when it could not be loaded) and the user.
+// Without the header the player is still tried (its error notice covers a missing recording),
+// but nothing is claimed about the job and renaming is not offered without knowing the mode.
+function pageSetup(meeting, user) {
+  const notice = recordingNotice(meeting);
+  return {
+    player: !notice,
+    notice,
+    warning: meeting ? null : 'The meeting details could not be loaded. Reload the page to try again.',
+    jobStatus: meeting ? meeting.job_status : null,
+    editable: Boolean(meeting) && canRename(user && user.role, meeting.inference_mode),
+  };
 }
 
 // −10 / +10 buttons: stay between 0 and the end of the recording.
@@ -105,6 +126,7 @@ const TRANSCRIPT_MESSAGES = {
   empty: 'This meeting has no transcript: no speech was found in the recording.',
   processing: 'The transcript appears here when processing has finished.',
   failed: 'Processing failed before the transcript was ready.',
+  unknown: 'No transcript lines to show.',
 };
 
 // --- Page ---------------------------------------------------------------------------------------
@@ -119,6 +141,7 @@ function initTranscript() {
   let colors = new Map(); // speaker id → [text class, dot class]
   let player = null;
   let current = -1;
+  let jobStatus = null;
 
   async function getJson(path) {
     const res = await apiFetch(path);
@@ -145,8 +168,8 @@ function initTranscript() {
     video.addEventListener('error', () => {
       $('player-box').replaceChildren();
       player = null;
-      $('transcript-hint').hidden = true;
       showNotice('The recording could not be played in this browser. The transcript stays readable.');
+      renderTranscript(); // the lines become plain text, nothing left to seek
     });
     video.addEventListener('timeupdate', () => highlight(video.currentTime * 1000, !video.paused));
     video.addEventListener('seeked', () => highlight(video.currentTime * 1000, false));
@@ -181,6 +204,7 @@ function initTranscript() {
       el('button', {
         type: 'button', class: layout + ' hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500',
         onclick: () => {
+          if (!player) return;
           player.currentTime = seekSeconds(segment);
           highlight(segment.start_ms, false);
           player.play().catch(() => {}); // autoplay rules may refuse; the seek still happened
@@ -188,7 +212,7 @@ function initTranscript() {
       }, body));
   }
 
-  function renderTranscript(jobStatus) {
+  function renderTranscript() {
     const state = transcriptState(jobStatus, segments.length);
     $('transcript-status').hidden = state === 'ready';
     $('transcript-status').textContent = TRANSCRIPT_MESSAGES[state] || '';
@@ -215,13 +239,13 @@ function initTranscript() {
   }
 
   // --- speaker rename (FR-19, AC-13) ---
-  function renderSpeakers(editable, jobStatus) {
+  function renderSpeakers(editable) {
     const speakers = speakerList(segments);
     $('speaker-panel').hidden = !editable || speakers.length === 0;
-    $('speaker-list').replaceChildren(...speakers.map((speaker) => speakerRow(speaker, editable, jobStatus)));
+    $('speaker-list').replaceChildren(...speakers.map((speaker) => speakerRow(speaker, editable)));
   }
 
-  function speakerRow(speaker, editable, jobStatus) {
+  function speakerRow(speaker, editable) {
     const [, dotClass] = colors.get(speaker.id);
     const row = el('li', { class: 'flex flex-wrap items-center gap-3 py-3' });
     const dot = el('span', { class: 'h-3 w-3 shrink-0 rounded-sm ' + dotClass, 'aria-hidden': 'true' });
@@ -239,7 +263,16 @@ function initTranscript() {
         class: 'min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200',
       });
       const error = el('p', { class: 'w-full text-sm text-rose-700', role: 'alert', hidden: true });
+      const saveButton = el('button', { type: 'button', class: 'rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50' }, 'Save');
+      const cancelButton = el('button', { type: 'button', class: button + ' disabled:opacity-50' }, 'Cancel');
+      let saving = false;
+      const lock = (on) => {
+        saving = on;
+        for (const control of [input, saveButton, cancelButton]) control.disabled = on;
+      };
       const save = async () => {
+        if (saving) return; // a second Enter or click while the first request runs
+        lock(true);
         error.hidden = true;
         try {
           const res = await apiFetch(`${base}/speakers/${encodeURIComponent(speaker.id)}`, {
@@ -249,21 +282,21 @@ function initTranscript() {
           const out = await res.json();
           const name = out.display_name ?? out.generated_label;
           segments = segments.map((s) => (s.speaker_id === speaker.id ? { ...s, speaker_name: name } : s));
-          renderTranscript(jobStatus);
-          renderSpeakers(editable, jobStatus);
+          renderTranscript();
+          renderSpeakers(editable);
         } catch (err) {
+          lock(false);
           error.textContent = err.message === 'Not logged in' ? '' : 'The name could not be saved: ' + err.message;
           error.hidden = !error.textContent;
         }
       };
+      saveButton.addEventListener('click', save);
+      cancelButton.addEventListener('click', view);
       input.addEventListener('keydown', (event) => {
         if (event.key === 'Enter') save();
-        if (event.key === 'Escape') view();
+        if (event.key === 'Escape' && !saving) view();
       });
-      row.replaceChildren(dot, input,
-        el('button', { type: 'button', class: 'rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700', onclick: save }, 'Save'),
-        el('button', { type: 'button', class: button, onclick: view }, 'Cancel'),
-        error);
+      row.replaceChildren(dot, input, saveButton, cancelButton, error);
       input.focus();
       input.select();
     }
@@ -280,12 +313,12 @@ function initTranscript() {
     ]);
     segments = loaded;
     colors = new Map(speakerList(segments).map((speaker, i) => [speaker.id, speakerColor(i)]));
-    const notice = recordingNotice(meeting);
-    if (notice) showNotice(notice);
-    else player = buildPlayer();
-    const jobStatus = meeting ? meeting.job_status : 'completed';
-    renderTranscript(jobStatus);
-    renderSpeakers(Boolean(meeting) && canRename(user && user.role, meeting.inference_mode), jobStatus);
+    const setup = pageSetup(meeting, user);
+    jobStatus = setup.jobStatus;
+    if (setup.notice || setup.warning) showNotice(setup.notice || setup.warning);
+    if (setup.player) player = buildPlayer();
+    renderTranscript();
+    renderSpeakers(setup.editable);
   }
 
   start().catch((err) => {
