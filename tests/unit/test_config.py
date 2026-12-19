@@ -36,6 +36,35 @@ def test_defaults_without_env_file(clean_env: pytest.MonkeyPatch) -> None:
     assert s.redis_url.startswith("redis://")
 
 
+
+ENV_EXAMPLE = Path(__file__).resolve().parents[2] / ".env.example"
+
+
+def test_the_agreed_groq_models_are_the_defaults(clean_env: pytest.MonkeyPatch) -> None:
+    s = Settings(_env_file=None)
+    assert s.stt_model == "whisper-large-v3"
+    assert s.llm_model == "openai/gpt-oss-120b"
+
+
+def test_the_api_base_has_no_default_so_local_mode_never_falls_back_to_the_cloud(
+    clean_env: pytest.MonkeyPatch,
+) -> None:
+    # Local mode requires its own server address (NFR-05); a cloud default here would send
+    # local-mode requests to Groq. The Groq address is in .env.example instead.
+    assert Settings(_env_file=None).inference_api_base == ""
+
+
+def test_env_example_has_the_groq_defaults_and_no_key() -> None:
+    values = dict(
+        line.split("=", 1)
+        for line in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
+        if line and not line.startswith("#") and "=" in line
+    )
+    assert values["INFERENCE_API_BASE"] == "https://api.groq.com/openai/v1"
+    assert values["STT_MODEL"] == "whisper-large-v3"
+    assert values["LLM_MODEL"] == "openai/gpt-oss-120b"
+    assert values["INFERENCE_API_KEY"] == ""
+
 def test_every_team_key_is_a_setting(clean_env: pytest.MonkeyPatch) -> None:
     fields = set(Settings.model_fields)
     assert {k.lower() for k in ALL_KEYS} <= fields
