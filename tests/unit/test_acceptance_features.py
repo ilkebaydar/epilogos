@@ -127,10 +127,17 @@ def test_dashboard_playback_and_recording_scenarios_are_not_pending() -> None:
     assert not page & set(PENDING)
 
 
-def test_only_the_pipeline_scenarios_still_wait() -> None:
-    """After PR #55 and #57 every feature is merged; 04–06 wait only for their steps."""
+def test_only_the_extraction_scenarios_still_wait() -> None:
+    """Every feature is merged; the extraction scenarios wait only for their steps."""
     from tests.acceptance.pending import PENDING
 
-    pipeline = {"AC-11", "AC-12", "AC-13", "AC-43", "AC-14", "AC-15", "AC-39", "AC-40",
-                "AC-16", "AC-17", "AC-48"}
-    assert set(PENDING) == pipeline
+    assert set(PENDING) == {"AC-15", "AC-39", "AC-40", "AC-16", "AC-17", "AC-48"}
+
+
+def test_transcript_speaker_and_stored_masking_scenarios_are_not_pending() -> None:
+    """04 and AC-14 run a real job through the merged pipeline stages (WBS-3.4, PR #55)."""
+    from tests.acceptance.pending import PENDING
+
+    stored = {"AC-11", "AC-12", "AC-13", "AC-43", "AC-14"}
+    assert stored <= _ac_tags().keys()
+    assert not stored & set(PENDING)

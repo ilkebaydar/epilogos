@@ -36,3 +36,10 @@ def test_the_last_test_step_fails_below_70_percent(steps: list[str]) -> None:
 def test_only_the_last_step_applies_the_gate(steps: list[str]) -> None:
     # Unit tests alone may cover less; the gate is on the combined result.
     assert not any("--cov-fail-under" in run for run in _pytest_steps(steps)[:-1])
+
+
+def test_ffmpeg_is_installed_before_the_acceptance_scenarios(steps: list[str]) -> None:
+    """The pipeline scenarios (04, 05) run the real preprocessing stage, which calls FFmpeg."""
+    install = next(i for i, run in enumerate(steps) if "apt-get install" in run and "ffmpeg" in run)
+    acceptance = next(i for i, run in enumerate(steps) if run.startswith("pytest tests/acceptance"))
+    assert install < acceptance

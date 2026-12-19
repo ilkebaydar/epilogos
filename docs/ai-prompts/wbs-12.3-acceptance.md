@@ -187,6 +187,22 @@ the test commit. `pending.py` now lists only the eleven pipeline scenarios. Gree
 acceptance 47 passed and 11 skipped, integration + security 246, coverage 92 %.
 **Kept / changed / rejected:** Kept.
 
+### P10 — 2026-12-19 · Claude Code (Opus 5.5)
+**Prompt:**
+> Evet, başla
+
+(Answer to the agent's plan for the eleven pipeline scenarios. In stub mode the transcript and
+diarization stubs give usable data, but the LLM stub never reads the transcript. So the
+extraction scenarios need a fake OpenAI-compatible server, and they were split into a second
+batch. The preprocessing stage needs FFmpeg, which the CI runner does not have; the agent
+proposed installing it in CI rather than faking FFmpeg, and the user agreed.)
+
+**Result:** Tests first. The CI workflow must install FFmpeg before the acceptance step. AC-11,
+AC-12, AC-13, AC-43 and AC-14 must not be pending. The only scenarios still waiting are the six
+extraction scenarios (AC-15, AC-16, AC-17, AC-39, AC-40, AC-48); this replaces the P9 test that
+expected all eleven. Red: 3 failed.
+**Kept / changed / rejected:** Kept.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
