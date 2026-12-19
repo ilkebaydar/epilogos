@@ -33,7 +33,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 
-from app.db.models import ActionItem, Decision, ItemState, MediaFile, MediaKind
+from app.db.models import ActionItem, Decision, ItemState, MediaFile, MediaKind, Meeting
 from app.db.models.transcript import Speaker, TranscriptSegment
 from app.pipeline.align import assign_speakers
 from app.pipeline.diarize import diarize
@@ -170,6 +170,14 @@ def _require_files(paths: list[Path]) -> None:
             raise FileNotFoundError(path)
 
 
+async def _meeting(ctx: StageContext) -> Meeting:
+    """The meeting, reloaded. After a failed attempt the chain rolls the session back, which
+    expires every row it loaded; reading an expired attribute would need lazy IO, which an async
+    session refuses (MissingGreenlet), so the retry would fail too."""
+    await ctx.db.refresh(ctx.meeting)
+    return ctx.meeting
+
+
 def _from_this_run_or_checkpoint(ctx: StageContext, stage: str) -> Any:
     if stage in ctx.carried:
         return ctx.carried[stage]
@@ -181,10 +189,11 @@ def _from_this_run_or_checkpoint(ctx: StageContext, stage: str) -> Any:
 
 async def run_preprocessing(ctx: StageContext) -> StageResult:
     """FR-15: the recording's audio as 16 kHz mono WAV (chunked for the cloud STT)."""
+    meeting = await _meeting(ctx)
     original = (
         await ctx.db.execute(
             select(MediaFile).where(
-                MediaFile.meeting_id == ctx.meeting.id, MediaFile.kind == MediaKind.ORIGINAL
+                MediaFile.meeting_id == meeting.id, MediaFile.kind == MediaKind.ORIGINAL
             )
         )
     ).scalar_one_or_none()
@@ -193,12 +202,12 @@ async def run_preprocessing(ctx: StageContext) -> StageResult:
     recording = Path(original.storage_path)
     work_dir = recording.parent / AUDIO_DIR
     chunks = await asyncio.to_thread(
-        extract_audio, recording, work_dir, chunk_for_cloud=ctx.meeting.inference_mode == "cloud"
+        extract_audio, recording, work_dir, chunk_for_cloud=meeting.inference_mode == "cloud"
     )
     audio = work_dir / AUDIO_FILENAME
 
     values = {
-        "meeting_id": ctx.meeting.id,
+        "meeting_id": meeting.id,
         "kind": MediaKind.EXTRACTED_AUDIO.value,
         "storage_path": str(audio),
         "format": "wav",
@@ -237,7 +246,8 @@ async def run_diarizing(ctx: StageContext) -> StageResult:
     audio = audio_from_checkpoint(_from_this_run_or_checkpoint(ctx, "preprocessing"))
     _require_files([audio])
     segments = _raw_segments(ctx)
-    turns = await asyncio.to_thread(diarize, audio, ctx.meeting.speaker_count_hint)
+    hint = (await _meeting(ctx)).speaker_count_hint
+    turns = await asyncio.to_thread(diarize, audio, hint)
     return StageResult(checkpoint=turns_checkpoint(turns), carry=assign_speakers(segments, turns))
 
 
@@ -246,7 +256,7 @@ async def run_masking(ctx: StageContext) -> StageResult:
     segments = ctx.carried["diarizing"] if "diarizing" in ctx.carried else _raw_segments(ctx)
     masked, counts = mask_segments(segments)
 
-    meeting_id = ctx.meeting.id
+    meeting_id = (await _meeting(ctx)).id
     await ctx.db.execute(
         delete(TranscriptSegment).where(TranscriptSegment.meeting_id == meeting_id)
     )
@@ -282,7 +292,7 @@ async def run_extracting(ctx: StageContext) -> StageResult:
     )
     result = masked_extraction(await asyncio.to_thread(extract, segments))
 
-    meeting_id = ctx.meeting.id
+    meeting_id = (await _meeting(ctx)).id
     # A new run replaces the drafts of an earlier one; reviewed items are never touched.
     await ctx.db.execute(
         delete(ActionItem).where(
