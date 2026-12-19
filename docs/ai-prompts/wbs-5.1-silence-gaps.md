@@ -1,5 +1,5 @@
 # AI log — wbs-5.1-silence-gaps
-Member: Furkan Kural · WBS: 5.1 · Issue: https://github.com/ilkebaydar/epilogos/issues/51 · PR: not opened yet
+Member: Furkan Kural · WBS: 5.1 · Issue: https://github.com/ilkebaydar/epilogos/issues/51 · PR: https://github.com/ilkebaydar/epilogos/pull/65
 
 Follow-up to https://github.com/ilkebaydar/epilogos/pull/61 (log: `wbs-5.1-transcript-cleanup.md`).
 
@@ -52,4 +52,4 @@ Measured in the review: at most 1.1 % of the reference words of three AMI meetin
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-20 | Furkan Kural | 5.1 | Claude Code / Opus 5.5 | 7.1K | 67.8K | 4.7M / 158.4K | $3.60 (session limit 36%, weekly 10%) | `/usage` report 2026-12-19T23:48:07Z, its "Session" part: the one session it was read in | (PR) |
+| 2026-12-20 | Furkan Kural | 5.1 | Claude Code / Opus 5.5 | 7.1K | 67.8K | 4.7M / 158.4K | $3.60 (session limit 36%, weekly 10%) | `/usage` report 2026-12-19T23:48:07Z, its "Session" part: the one session it was read in | #65 |
