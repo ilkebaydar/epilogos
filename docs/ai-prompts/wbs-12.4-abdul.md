@@ -32,7 +32,5 @@ Member: Abdul Akhundzada · WBS: 12.4 · PR: (added when opened)
 
 ## Token usage
 
-(One row per session, copied from `/usage` before the PR is opened.)
-
-| Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
-|---|---|---|---|---|---|---|---|---|---|
+Done in the same session as the WBS-7.1 fix for issue #58. The usage of both is recorded once, in
+`wbs-7.1-spoken-secrets.md` (count it only once).
