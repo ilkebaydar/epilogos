@@ -19,7 +19,7 @@
 
 | Version | Date | Author(s) | Section(s) affected | Change type | Description of change |
 |---|---|---|---|---|---|
-| 1.0 | 2026-12-20 | 4 Bytes | All sections | Added | First version. Describes the design as built on `project-template` (merge `38d964c`), including the Render deployment. Models follow Project Plan v1.1 and Requirements Analysis v2.1. Remote diarization is merged (PR #66, #71) but not yet enabled: `DIARIZATION_URL` is not set on Render; JSON-schema output in cloud mode is in review (PR #68). |
+| 1.0 | 2026-12-20 | 4 Bytes | All sections | Added | First version. Describes the design as built on `project-template` (merge `38d964c`), including the Render deployment. Models follow Project Plan v1.1 and Requirements Analysis v2.1. Remote diarization is merged (PR #66, #71) but not yet enabled: the runner change is pending and `DIARIZATION_URL` is not set on Render; JSON-schema output in cloud mode is in review (PR #68). |
 
 ---
 
@@ -87,7 +87,7 @@ flowchart LR
 | Jira Cloud | Test the connection, search project users, create tasks and sub-tasks (FR-29–FR-36) | Both |
 | Groq API (OpenAI-compatible) | Speech-to-text with `whisper-large-v3`; extraction with `openai/gpt-oss-120b` | Cloud |
 | Local runtimes | faster-whisper (STT), pyannote.audio (diarization), Qwen 2.5 7B on Ollama (vLLM optional on a CUDA GPU) for extraction | Local |
-| Remote diarization service (not yet enabled) | `scripts/diarize_server.py` on a team member's GPU, reached through an HTTPS tunnel; returns speaker turns only. Merged (PR #66, #71); needs `DIARIZATION_URL` on Render | Cloud, when `DIARIZATION_URL` is set |
+| Remote diarization service (not yet enabled) | `scripts/diarize_server.py` on a team member's GPU, reached through an HTTPS tunnel; returns speaker turns only. Merged (PR #66, #71); needs the runner change, then `DIARIZATION_URL` on Render | Cloud, when `DIARIZATION_URL` is set |
 | Render | Hosts the cloud deployment: one web service, Key Value, PostgreSQL (free plan) | Cloud |
 
 **System architecture notes:**
