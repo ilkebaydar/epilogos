@@ -72,6 +72,29 @@ Only ES2004d, IS1009a and IS1009c: the free daily token limit of Groq for `gpt-o
   a day per model) does not allow for more than a few meetings. The script instead asks the judge
   once per meeting and list, with a judge from another model family than the extractor.
 
+## Faithfulness (NFR-15): not measured yet
+
+NFR-15 asks for a DeepEval faithfulness score of at least 0.80: the share of extracted items that
+the transcript supports. The tables above do not show this. They compare the items with the AMI
+summary, so an item the meeting really contains but the summary leaves out counts against
+precision and not against faithfulness.
+
+The script has a `faithfulness` step for it:
+
+- The judge gets one transcript excerpt at a time and the extracted items, as the user sees them
+  (with assignee and rationale), and returns the items that excerpt supports.
+- An item counts as supported when any excerpt supports it. Supported items are not sent again,
+  and the step stops when every item is supported.
+- Excerpts have the same size as in `extract()` (8,000 characters), so one request stays within
+  the free tier's tokens per minute.
+- Score = supported items / all items, per prompt version, counted over items.
+- Limit: an item whose parts are said in two different excerpts (the task in one, the person in
+  another) may count as not supported, so the score is a lower bound.
+
+Not run yet: the Groq daily quota was used up by the measurements above. Planned: the new prompt
+only, the 3 cloud meetings (41 items) with judge `qwen3.8-27b` and the 6 local meetings (52 items)
+with judge `gpt-oss-20b`, so no model judges its own family's output.
+
 ## Per meeting
 
 Cloud (judge `qwen3.8-27b`):
@@ -121,4 +144,8 @@ LLM_MODEL=qwen/qwen3.8-27b \
 python -m scripts.eval_extraction judge --ami tmp/ami/manual --out tmp/eval
 # 3. report (also written to tmp/eval/report.md)
 python -m scripts.eval_extraction report --out tmp/eval
+# 4. faithfulness (NFR-15) of one prompt version (also written to tmp/eval/faithfulness.md)
+INFERENCE_MODE=cloud INFERENCE_API_BASE=https://api.groq.com/openai/v1 \
+LLM_MODEL=qwen/qwen3.8-27b \
+python -m scripts.eval_extraction faithfulness --ami tmp/ami/manual --out tmp/eval --variant new
 ```
