@@ -4,13 +4,16 @@ FR-10–FR-13, FR-45; AC-09 (attempts), AC-10 (failed stage), AC-53 and AC-54 (r
 Stages are fakes here; ``run_job`` takes the stage runners as an argument.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 from uuid import uuid4
+
+import pytest
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.db.models import Checkpoint, Job, Meeting, Role, User
 from app.workers.stages import STAGES
 from app.workers.tasks import (
@@ -99,6 +102,35 @@ async def test_a_cloud_job_skips_diarizing(db: AsyncSession) -> None:
     assert [s for s, _ in rec.calls] == [s for s in STAGES if s != "diarizing"]
     assert "diarizing" not in job.stage_attempts
     assert "diarizing" not in await _checkpoints(db, job)
+
+
+@pytest.fixture
+def remote_diarization(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Cloud mode with DIARIZATION_URL (WBS-12.4): speakers come from another computer."""
+    monkeypatch.setenv("INFERENCE_MODE", "cloud")
+    monkeypatch.setenv("DIARIZATION_URL", "https://gpu.example.test")
+    monkeypatch.setenv("DIARIZATION_TOKEN", "unit-test-token-not-real")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.mark.usefixtures("remote_diarization")
+async def test_a_cloud_job_with_remote_diarization_runs_diarizing(db: AsyncSession) -> None:
+    job = await _job(db, mode="cloud")
+    rec = Recorder()
+    assert await run_job(db, job.id, runners=rec.runners()) == "completed"
+    await db.refresh(job)
+    assert [s for s, _ in rec.calls] == list(STAGES)
+    assert job.stage_attempts["diarizing"] == 1
+
+
+@pytest.mark.usefixtures("remote_diarization")
+async def test_remote_diarization_leaves_local_jobs_as_they_are(db: AsyncSession) -> None:
+    job = await _job(db, mode="local")
+    rec = Recorder()
+    await run_job(db, job.id, runners=rec.runners())
+    assert [s for s, _ in rec.calls] == list(STAGES)
 
 
 async def test_each_stage_gets_what_the_previous_stage_carried(db: AsyncSession) -> None:
