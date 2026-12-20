@@ -34,6 +34,19 @@ def test_cloud_mode_skips_diarizing() -> None:
     assert stages_for_mode("cloud") == ["preprocessing", "transcribing", "masking", "extracting"]
 
 
+def test_cloud_mode_with_remote_diarization_runs_diarizing() -> None:
+    # WBS-12.4: speakers from scripts/diarize_server.py on another computer (DIARIZATION_URL).
+    assert stages_for_mode("cloud", remote_diarization=True) == [
+        "preprocessing", "transcribing", "diarizing", "masking", "extracting",
+    ]
+
+
+@pytest.mark.parametrize("mode", ["local", "stub"])
+@pytest.mark.parametrize("remote", [True, False])
+def test_remote_diarization_does_not_change_local_and_stub_modes(mode: str, remote: bool) -> None:
+    assert stages_for_mode(mode, remote_diarization=remote) == stages_for_mode(mode)
+
+
 def test_unknown_mode_is_an_error() -> None:
     with pytest.raises(ValueError):
         stages_for_mode("gpu")
