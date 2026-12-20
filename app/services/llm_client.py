@@ -28,6 +28,12 @@ MAX_BACKOFF_SECONDS = 30.0
 REQUEST_TIMEOUT_SECONDS = 60.0
 # Transient provider answers retried with the same backoff as a 429 (cloud demo robustness).
 _TRANSIENT_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+# Groq answers 400 with one of these codes when the model's structured output could not be
+# parsed ("Failed to generate JSON", "Parsing failed", ...). The same request usually passes on
+# the next try, so they are retried like the transient codes above.
+_UNPARSABLE_OUTPUT_CODES = frozenset(
+    {"json_validate_failed", "tool_use_failed", "output_parse_failed"}
+)
 
 
 def structured_completion(messages: list[dict[str, Any]], response_model: type[T]) -> T:
@@ -140,12 +146,18 @@ def _extract_api_error(exc: BaseException) -> openai.APIError | None:
 def _is_transient(err: openai.APIError) -> bool:
     if isinstance(err, openai.APIConnectionError):  # includes APITimeoutError
         return True
-    return isinstance(err, openai.APIStatusError) and err.status_code in _TRANSIENT_STATUS_CODES
+    if not isinstance(err, openai.APIStatusError):
+        return False
+    if err.status_code in _TRANSIENT_STATUS_CODES:
+        return True
+    return err.status_code == 400 and err.code in _UNPARSABLE_OUTPUT_CODES
 
 
 def _describe(err: openai.APIError) -> str:
+    # Status and error code only: the message body may carry the model's output
+    # ("failed_generation"), which can quote the transcript.
     if isinstance(err, openai.APIStatusError):
-        return f"HTTP {err.status_code}"
+        return f"HTTP {err.status_code} {err.code}" if err.code else f"HTTP {err.status_code}"
     return err.__class__.__name__
 
 
