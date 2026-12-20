@@ -90,6 +90,24 @@
     issueTypeSelect.value = target;
   }
 
+  // Replace the fixed Task / Story / Bug choices with the project's real issue types, which a
+  // Jira in another language names differently (e.g. "Görev"). Returns true if the saved type is
+  // among them.
+  function fillIssueTypeOptions(names) {
+    if (!Array.isArray(names) || names.length === 0) return true;
+    const current = issueTypeSelect.value;
+    issueTypeSelect.innerHTML = '';
+    names.forEach((name) => {
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = name;
+      issueTypeSelect.appendChild(opt);
+    });
+    const match = names.find((name) => name.toLowerCase() === (current || '').toLowerCase());
+    issueTypeSelect.value = match || names[0];
+    return Boolean(match);
+  }
+
   function formatTimestamp(isoString) {
     if (!isoString) return '';
     const dt = new Date(isoString);
@@ -180,8 +198,15 @@
         return;
       }
       const result = await res.json();
+      const savedTypeFound = fillIssueTypeOptions(result.issue_types);
       if (result.ok) {
         showBanner('success', 'Connection test succeeded.', result.message);
+      } else if (!savedTypeFound) {
+        showBanner(
+          'error',
+          'Connection test failed.',
+          `${result.message} Pick one in "Issue type", then save and test again.`,
+        );
       } else {
         showBanner('error', 'Connection test failed.', result.message);
       }

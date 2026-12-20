@@ -129,6 +129,9 @@ class JiraTestResult(BaseModel):
 
     ok: bool
     message: str
+    # The project's issue types (sub-tasks left out) once the project was reached, so the admin
+    # page can offer the real names: a Jira in another language stores e.g. "Görev", not "Task".
+    issue_types: list[str] = Field(default_factory=list)
 
 
 class JiraUser(BaseModel):
