@@ -12,7 +12,7 @@ import yaml
 from app.core.config import Settings
 
 BLUEPRINT = Path(__file__).resolve().parents[2] / "render.yaml"
-SECRETS = {"SECRET_KEY", "JIRA_ENCRYPTION_KEY", "INFERENCE_API_KEY", "HF_TOKEN"}
+SECRETS = {"SECRET_KEY", "JIRA_ENCRYPTION_KEY", "INFERENCE_API_KEY", "HF_TOKEN", "DIARIZATION_TOKEN"}
 
 
 @pytest.fixture(scope="module")
@@ -62,6 +62,12 @@ def test_no_secret_is_written_in_the_file(web: dict) -> None:
 def test_both_production_secrets_are_declared(web: dict) -> None:
     # Settings refuses to start in production without them.
     assert {"SECRET_KEY", "JIRA_ENCRYPTION_KEY"} <= env(web).keys()
+
+
+def test_remote_diarization_is_set_by_hand_in_the_dashboard(web: dict) -> None:
+    # WBS-12.4: the tunnel address changes and the token is a secret, so neither is in the file.
+    for key in ("DIARIZATION_URL", "DIARIZATION_TOKEN"):
+        assert env(web)[key] == {"key": key, "sync": False}, key
 
 
 def test_database_url_comes_from_the_free_render_database(blueprint: dict, web: dict) -> None:

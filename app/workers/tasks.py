@@ -33,6 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.db.models import Checkpoint, Job, Meeting
 from app.db.session import worker_session
 from app.workers.celery_app import PROCESS_NEXT_TASK, celery_app
@@ -114,7 +115,10 @@ async def run_job(
         return job.status
     meeting = (await db.execute(select(Meeting).where(Meeting.id == job.meeting_id))).scalar_one()
 
-    stages = stages_for_mode(meeting.inference_mode)
+    # WBS-12.4: cloud mode runs diarizing when the speakers come from DIARIZATION_URL.
+    stages = stages_for_mode(
+        meeting.inference_mode, remote_diarization=get_settings().remote_diarization
+    )
     checkpoints = await _saved_checkpoints(db, job.id)
     first = resume_stage(checkpoints, stages)
     ctx = StageContext(db=db, job=job, meeting=meeting, checkpoints=checkpoints)
