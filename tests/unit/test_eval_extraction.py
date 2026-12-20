@@ -313,11 +313,145 @@ def test_judge_step_scores_saved_extractions(
     assert (out / "new" / "XX1000a.judge.json").is_file()
 
 
-def test_main_refuses_stub_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "args",
+    [["extract", "--variant", "x"], ["judge"], ["faithfulness"]],
+    ids=["extract", "judge", "faithfulness"],
+)
+def test_main_refuses_stub_mode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, args: list[str]
+) -> None:
     monkeypatch.setenv("INFERENCE_MODE", "stub")
     ev.get_settings.cache_clear()
     try:
-        code = ev.main(["extract", "--ami", str(tmp_path), "--out", str(tmp_path), "--variant", "x"])
+        code = ev.main([*args, "--ami", str(tmp_path), "--out", str(tmp_path)])
     finally:
         ev.get_settings.cache_clear()
     assert code == 2
+
+
+# --------------------------------------------------------------------------- faithfulness
+
+
+def test_faithfulness_messages_send_the_excerpt_and_the_numbered_items() -> None:
+    messages = ev.build_faithfulness_messages(
+        "Speaker 1: I'll draw it.",
+        actions={1: "Draw the design — Draw it. (assignee: Speaker 1)"},
+        decisions={2: "Use blue"},
+    )
+    text = "\n".join(m["content"] for m in messages)
+
+    assert messages[0]["role"] == "system"
+    assert "Speaker 1: I'll draw it." in messages[-1]["content"]
+    assert "A1. Draw the design — Draw it. (assignee: Speaker 1)" in text
+    assert "D2. Use blue" in text
+
+
+def test_faithfulness_item_text_includes_assignee_and_rationale() -> None:
+    result = ExtractionResult(
+        action_items=[
+            ActionItemDraft(title="Draw", description="Draw it.", assignee_name="Speaker 1")
+        ],
+        decisions=[DecisionDraft(statement="Use blue", rationale="It is cheap.")],
+    )
+
+    actions, decisions = ev.faithfulness_items(result)
+
+    assert actions == {1: "Draw — Draw it. (assignee: Speaker 1)"}
+    assert decisions == {1: "Use blue (rationale: It is cheap.)"}
+
+
+def _save_extraction(out: Path, variant: str, result: ExtractionResult) -> None:
+    (out / variant).mkdir(parents=True, exist_ok=True)
+    (out / variant / "XX1000a.extraction.json").write_text(
+        result.model_dump_json(), encoding="utf-8"
+    )
+
+
+def test_faithfulness_step_checks_chunk_by_chunk_and_stops_asking_about_supported_items(
+    ami: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "out"
+    _save_extraction(out, "new", _result(["Draw the design", "Buy coffee"], ["Use blue"]))
+    monkeypatch.setattr(ev, "FAITHFULNESS_CHUNK_CHARS", 30)  # one transcript line per chunk
+    asked: list[tuple[str, list[int], list[int]]] = []
+    answers = [
+        ev.FaithfulnessVerdict(supported_actions=[1], supported_decisions=[]),
+        ev.FaithfulnessVerdict(supported_actions=[1, 9], supported_decisions=[1]),
+        ev.FaithfulnessVerdict(supported_actions=[], supported_decisions=[]),
+    ]
+
+    def fake_judge(messages: list, model: type) -> ev.FaithfulnessVerdict:
+        body = messages[-1]["content"]
+        actions = [n for n in (1, 2) if f"A{n}." in body]
+        decisions = [n for n in (1,) if f"D{n}." in body]
+        asked.append((body.split("</transcript>")[0], actions, decisions))
+        return answers[len(asked) - 1]
+
+    monkeypatch.setattr(ev, "structured_completion", fake_judge)
+
+    rows = ev.run_faithfulness(ami, out, ["XX1000a"])
+
+    assert [(a, d) for _excerpt, a, d in asked] == [([1, 2], [1]), ([2], [1]), ([2], [])]
+    assert "Speaker 1: Hello." in asked[0][0]
+    assert "Speaker 2: Okay, thanks." in asked[2][0]
+    # A1 found in chunk 1, D1 in chunk 2; the 9 is not an item and A1 was not asked again.
+    assert rows == [ev.FaithRow("new", "XX1000a", actions=(1, 2), decisions=(1, 1))]
+    saved = json.loads((out / "new" / "XX1000a.faithfulness.json").read_text(encoding="utf-8"))
+    assert saved["supported_actions"] == [1]
+    assert saved["supported_decisions"] == [1]
+
+    asked.clear()
+    assert ev.run_faithfulness(ami, out, ["XX1000a"]) == rows  # saved: not asked again
+    assert asked == []
+
+
+def test_faithfulness_step_stops_when_every_item_is_supported(
+    ami: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "out"
+    _save_extraction(out, "new", _result(["Draw the design"], []))
+    monkeypatch.setattr(ev, "FAITHFULNESS_CHUNK_CHARS", 30)
+    calls: list[int] = []
+
+    def fake_judge(messages: list, model: type) -> ev.FaithfulnessVerdict:
+        calls.append(1)
+        return ev.FaithfulnessVerdict(supported_actions=[1], supported_decisions=[])
+
+    monkeypatch.setattr(ev, "structured_completion", fake_judge)
+
+    rows = ev.run_faithfulness(ami, out, ["XX1000a"])
+
+    assert len(calls) == 1
+    assert rows == [ev.FaithRow("new", "XX1000a", actions=(1, 1), decisions=(0, 0))]
+
+
+def test_faithfulness_step_can_be_limited_to_one_prompt_version(
+    ami: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "out"
+    _save_extraction(out, "old", _result(["Draw the design"], []))
+    _save_extraction(out, "new", _result(["Draw the design"], []))
+    monkeypatch.setattr(
+        ev,
+        "structured_completion",
+        lambda messages, model: ev.FaithfulnessVerdict(supported_actions=[1]),
+    )
+
+    rows = ev.run_faithfulness(ami, out, ["XX1000a"], variant="new")
+
+    assert [row.variant for row in rows] == ["new"]
+    assert not (out / "old" / "XX1000a.faithfulness.json").exists()
+
+
+def test_faithfulness_report_counts_items_not_meetings() -> None:
+    rows = [
+        ev.FaithRow("new", "M1", actions=(1, 1), decisions=(0, 4)),
+        ev.FaithRow("new", "M2", actions=(3, 5), decisions=(2, 2)),
+    ]
+
+    report = ev.format_faithfulness_report(rows)
+
+    # all items: 6 of 12 supported.
+    assert "| new | all | 4/6 | 2/6 | 6/12 | 0.50 |" in report
+    assert "| new | M1 | 1/1 | 0/4 | 1/5 | 0.20 |" in report
