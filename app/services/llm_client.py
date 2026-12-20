@@ -45,13 +45,25 @@ def structured_completion(messages: list[dict[str, Any]], response_model: type[T
             max_retries=0,
             http_client=http_client,
         )
-        client = instructor.from_openai(raw_client)
+        client = instructor.from_openai(raw_client, mode=_structured_output_mode(settings))
         return _call_with_rate_limit_backoff(
             client=client,
             model=model,
             messages=messages,
             response_model=response_model,
         )
+
+
+def _structured_output_mode(settings: Settings) -> instructor.Mode:
+    """How the model is asked for the structured answer, per inference mode.
+
+    Cloud: a JSON schema. With tool calls, gpt-oss-120b on Groq often skips or misnames the call
+    when a chunk has nothing to extract, and Groq answers 400 "Parsing failed".
+    Local: tool calls. On Ollama, qwen2.5:7b found fewer items when held to a JSON schema.
+    """
+    if settings.inference_mode == "cloud":
+        return instructor.Mode.JSON_SCHEMA
+    return instructor.Mode.TOOLS
 
 
 def _resolve_client_config(settings: Settings) -> tuple[str, str | None, str]:
