@@ -6,32 +6,31 @@
 
 ## Cover Page
 
-Only one person from each group should submit this report. Under each heading or subheading, explain every item shown in its tables, charts, and diagrams.
-
 | Field | Details |
 |---|---|
 | **Course** | BLG 411E Software Engineering |
 | **Report name** | Design Specification |
-| **Project title** | [Project title] |
-| **Group name / number** | [Group name] |
-| **Group members** | [Name — Student ID], [Name — Student ID], ... |
-| **Instructor** | [Instructor's name] |
-| **Submission date** | [YYYY-MM-DD] |
-| **Document version** | [e.g., 1.0] |
+| **Project title** | Epilogos — Intelligent Post-Meeting Workflow Platform |
+| **Group name / number** | 4 Bytes |
+| **Group members** | Furkan Kural — 150210056, İlke Başak Baydar — 150140709, Muhammed Yunus Doğru — 150210092, Mehmet Enes Tekgöz — 150210089, Abdul Akhundzada — 150220926 |
+| **Instructor** | Ayşe Tosun Kühn, Tolga Ovatman |
+| **Submission date** | 2026-12-20 |
+| **Document version** | 1.0 |
 
 ---
 
 ## Change Log
 
-Record which parts were added, removed, or updated in each revision.
-
 | Version | Date | Author(s) | Section(s) affected | Change type | Description of change |
 |---|---|---|---|---|---|
-| [Version] | [YYYY-MM-DD] | [Name(s)] | [Section number and title] | [Added / Removed / Updated] | [What changed and why] |
+| 1.0 | 2026-12-20 | 4 Bytes | All sections | Added | First version. Describes the design as built on `project-template` (merge `38d964c`), including the Render deployment. Models follow Project Plan v1.1 and Requirements Analysis v2.1. Remote diarization is merged (PR #66, #71) but not yet enabled: the runner change is pending and `DIARIZATION_URL` is not set on Render; JSON-schema output in cloud mode is in review (PR #68). |
 
 ---
 
 ## 1. Introduction
+
+This document describes how Epilogos is built. Epilogos turns a meeting recording into a masked transcript, extracts action items and decisions for review, and exports approved items to Jira Cloud. Section 2 gives the architecture and components (`CMP-##`); Section 3 the class, sequence (`UC-01`–`UC-07`) and data flow diagrams. `FR`, `NFR`, `UC` and `UT` IDs come from the Requirements Specification; `T`, `D` and `WBS` IDs from the Project Plan.
+
 ---
 
 ## 2. System Architecture
@@ -232,6 +231,110 @@ classDiagram
 
 `stages.py` holds pure rules: stage order, 4 attempts per stage (FR-13), resume after the last resume point (`preprocessing`, `masking`, `extracting`; FR-45), interrupted jobs first (FR-46). `run_job` sets `jobs.status`, runs the runner, saves the checkpoint and carries the result on. Unmasked segments are never saved, so a job stopped before masking transcribes again (AC-54). `stages_for_mode` skips `diarizing` in cloud mode unless remote diarization is configured (`DIARIZATION_URL`, PR #71). `error_message` holds only the stage and the error type.
 
+#### CMP-07 — Extraction
+
+```mermaid
+classDiagram
+    class extract {
+        <<module>>
+        +extract(segments) ExtractionResult
+    }
+    class prompts_extraction {
+        <<module>>
+        +EXTRACTION_SYSTEM_PROMPT: str
+        +FEW_SHOT_EXAMPLES: tuple
+        +build_extraction_messages(transcript) List~dict~
+    }
+    class FewShotExample {
+        +str transcript
+        +str output_json
+    }
+    class llm_client {
+        <<module>>
+        +structured_completion(messages, response_model) T
+    }
+    class ExtractionResult {
+        +List~ActionItemDraft~ action_items
+        +List~DecisionDraft~ decisions
+    }
+    class ActionItemDraft {
+        +str title
+        +str description
+        +Priority priority
+        +str assignee_name
+    }
+    class DecisionDraft {
+        +str statement
+        +str rationale
+    }
+    extract ..> prompts_extraction
+    extract ..> llm_client
+    prompts_extraction *-- FewShotExample
+    ExtractionResult *-- "0..*" ActionItemDraft
+    ExtractionResult *-- "0..*" DecisionDraft
+```
+
+`extract` chunks the masked transcript and sends it inside `<transcript>` tags after the few-shot examples (NFR-19). `structured_completion` uses Instructor (temperature 0.1): invalid output goes back to the LLM for correction; if still invalid the stage fails and is retried (FR-13, FR-24). A missing priority becomes Medium (FR-22). Rate limits and server errors are retried with backoff (planned, PR #68: also Groq's unparsable-output answers, and JSON-schema output in cloud mode); only status and error codes are logged. Items that copy a few-shot example the chunk never mentions are dropped (`_drop_copied_examples`, PR #67).
+
+#### CMP-08 — Review and Jira Export
+
+```mermaid
+classDiagram
+    class items_api {
+        <<router>>
+        +list_items(meeting_id) List~ActionItemOut~
+        +list_decisions(meeting_id) List~DecisionOut~
+        +update_item(item_id, payload: ActionItemUpdate) ActionItemOut
+        +approve_item(item_id) ActionItemOut
+        +reject_item(item_id) ActionItemOut
+    }
+    class jira_api {
+        <<router>>
+        +get_jira_connection() JiraConnectionOut
+        +save_jira_connection(payload) JiraConnectionOut
+        +test_jira_connection() JiraTestResult
+        +search_jira_users(query) List~JiraUser~
+        +export_meeting_to_jira(meeting_id) JiraExportResponse
+    }
+    class export_service {
+        <<module>>
+        +export_meeting_action_items(db, meeting_id, cfg) List~ExportItemResult~
+    }
+    class jira_client {
+        <<module>>
+        +test_connection(cfg) JiraTestResult
+        +search_users(cfg, query) List~JiraUser~
+        +create_issue(cfg, summary, description, priority, assignee_account_id, parent_key, export_ref) str
+    }
+    class ActionItem {
+        +UUID id
+        +str title
+        +str description
+        +str priority
+        +str assignee_name
+        +str jira_account_id
+        +str parent_issue_key
+        +str state
+        +UUID export_ref
+        +str jira_issue_key
+    }
+    class JiraConnection {
+        +str site_url
+        +str account_email
+        +bytes api_token_encrypted
+        +str project_key
+        +str issue_type
+    }
+    jira_api ..> export_service
+    jira_api ..> jira_client
+    jira_api ..> crypto : CMP-02
+    export_service ..> jira_client
+    export_service ..> ActionItem
+    jira_api ..> JiraConnection
+```
+
+Editing an approved item sets it back to `pending`; an exported item cannot be edited (FR-27). The API token is stored encrypted with Fernet (FR-30). Export creates a task, or a sub-task when `parent_issue_key` is set (FR-32), without holding a lock during the Jira call. After the key returns, the row is locked and re-checked: if unchanged the key is stored (FR-34); if edited meanwhile it gets a new `export_ref`. The label `epilogos-<export_ref>` lets a retried export find an issue created earlier (FR-35). Title and description are masked again before they are sent (FR-21). Jira errors and rate limits are retried; items that still fail are reported one by one (FR-36).
+
 ### 3.2 Sequence or Collaboration Diagrams
 
 Provide **a sequence diagram or a collaboration (communication) diagram for each use case** defined in the Requirements Specification. Show how the actor, UI, backend, relevant services, and data stores or external integrations interact to realize the use case. Use actual classes/interfaces and operations from Sections 2.2 and 3.1.
@@ -315,13 +418,142 @@ sequenceDiagram
 - **Stage fails (E2):** retried up to 3 more times, then the job is `failed` with `failed_stage` (FR-13); re-submit queues it again (FR-14).
 - **Worker stops (E3):** `recover_interrupted` counts the attempt; the job resumes after its last checkpoint, before queued jobs (FR-45, FR-46).
 
-#### 3.2.3 UC-02 — [Use Case Name]
+#### 3.2.3 UC-02 — Review and Export Action Items to Jira
 
-[Repeat the use case information table, sequence or collaboration diagram, main success flow, and alternative/exception flow notes from Section 3.2.2 for UC-02.]
+| Field | Description |
+|---|---|
+| **Use case ID** | UC-02 |
+| **Use case name** | Review and export action items to Jira |
+| **Related Project Plan task(s)** | T-09, T-10; WBS-9.1, 9.2, 10.2 |
+| **Related functional requirement(s)** | FR-05, FR-21, FR-25–FR-28, FR-31–FR-36 |
+| **Actor(s)** | UT-02 — Member (or UT-01 Admin); UT-04 — Jira Cloud |
+| **Participating components** | CMP-01, CMP-02, CMP-06, CMP-08, CMP-09 |
+| **Pre-condition(s)** | The job is `completed`; an Admin has saved and tested the Jira connection. |
+| **Post-condition(s)** | Every approved item is a Jira issue whose key is stored; decisions stay in Epilogos. |
+
+**Sequence diagram:**
+
+```mermaid
+sequenceDiagram
+    actor U as Member
+    participant UI as Web UI (meeting page)
+    participant IA as items_api
+    participant JA as jira_api
+    participant ES as export_service
+    participant JC as jira_client
+    participant DB as PostgreSQL
+    participant J as Jira Cloud
+
+    UI->>IA: GET items, GET decisions
+    IA-->>UI: two lists
+    U->>UI: search assignee "Fur"
+    UI->>JA: GET /api/jira/users?query=Fur
+    JA->>JC: search_users(cfg, query)
+    JC->>J: GET user/assignable/search
+    J-->>JC: users
+    JC-->>JA: List~JiraUser~
+    JA-->>UI: users
+    U->>UI: edit item, approve
+    UI->>IA: PATCH /api/items/{id} (masked, state → pending)
+    UI->>IA: POST /api/items/{id}/approve
+    U->>UI: Export to Jira
+    UI->>JA: POST /api/meetings/{id}/export
+    JA->>ES: export_meeting_action_items
+    loop each approved item
+        ES->>JC: create_issue(masked summary, description, priority, assignee, parent, export_ref)
+        JC->>J: search label epilogos-export_ref
+        alt Issue already exists
+            J-->>JC: existing key
+        else New issue
+            JC->>J: POST issue (task or sub-task)
+            alt Created
+                J-->>JC: key
+            else Error or 429 after retries
+                J-->>JC: error
+            end
+        end
+        JC-->>ES: key or error
+        opt Key returned
+            ES->>DB: lock row (FOR UPDATE), re-check
+            alt Unchanged and still approved
+                ES->>DB: jira_issue_key, state = exported
+            else Changed during export
+                ES->>DB: new export_ref, stays approved
+            end
+        end
+    end
+    ES-->>UI: per-item results
+    UI-->>U: keys and failed items
+```
+
+**Main success flow:**
+Items and decisions are listed separately (FR-25). The user picks a Jira assignee (FR-33), edits and approves; edits are masked (FR-21) and reset an approved item to `pending` (FR-27). Export decrypts the token and, for each approved item, creates a task or a sub-task of the chosen parent (FR-31, FR-32). Only when Jira returns a key is the row locked and re-checked; if unchanged, the key is stored and the item set `exported` (FR-34).
+
+**Alternative / exception flows:**
+- **No assignee (A1):** the issue is created unassigned (FR-33).
+- **Exported before (A2):** exported items are skipped; if an earlier export stopped after Jira created the issue, the `export_ref` search finds it (FR-35).
+- **Viewer (E1):** edit, approve, reject and export return 403; the page is read-only (FR-05).
+- **No Jira connection (E2):** export is refused with a message that an Admin must configure Jira.
+- **Jira error or rate limit (E3):** retried with backoff; items that still fail stay `approved` and are listed in the response (FR-36).
+- **Edited during export (E4):** the item gets a new `export_ref` and stays `approved`, so the next export creates an issue with the new text.
 
 #### 3.2.4 UC-03 — [Use Case Name]
 
 [Repeat the same structure for UC-03. Add a subsection for **every additional use case** in the Requirements Specification.]
+
+#### 3.2.7 UC-06 — Configure the Jira Connection
+
+| Field | Description |
+|---|---|
+| **Use case ID** | UC-06 |
+| **Use case name** | Configure the Jira connection |
+| **Related Project Plan task(s)** | T-10, T-01; WBS-10.1, 1.3 |
+| **Related functional requirement(s)** | FR-04, FR-29, FR-30 |
+| **Actor(s)** | UT-01 — Admin; UT-04 — Jira Cloud |
+| **Participating components** | CMP-01, CMP-02, CMP-08, CMP-09 |
+| **Pre-condition(s)** | The Admin is logged in. |
+| **Post-condition(s)** | A tested connection exists; the token is stored only encrypted. |
+
+**Sequence diagram:**
+
+```mermaid
+sequenceDiagram
+    actor A as Admin
+    participant UI as Web UI (/admin/jira)
+    participant JA as jira_api
+    participant C as crypto
+    participant JC as jira_client
+    participant DB as PostgreSQL
+    participant J as Jira Cloud
+
+    A->>UI: site, e-mail, API token, project, issue type
+    UI->>JA: PUT /api/jira/connection
+    JA->>C: encrypt(api_token)
+    JA->>DB: upsert JiraConnection
+    JA-->>UI: 200 (token not returned)
+    A->>UI: Test connection
+    UI->>JA: POST /api/jira/connection/test
+    JA->>DB: read connection
+    JA->>C: decrypt(token)
+    JA->>JC: test_connection(cfg)
+    JC->>J: myself, project (issueTypes)
+    alt Valid
+        J-->>JC: 200
+        JC-->>UI: success
+    else Invalid
+        J-->>JC: 401 / 404
+        JC-->>UI: failure and reason
+    end
+    JA->>DB: last_test_result, last_tested_at
+```
+
+**Main success flow:**
+The token is encrypted with `JIRA_ENCRYPTION_KEY` and never returned (FR-30). The test decrypts it, checks the account and the project, and finds the issue type in the project's `issueTypes`, and stores and shows the result (FR-29).
+
+**Alternative / exception flows:**
+- **Existing connection changed (A1):** the same `PUT` replaces the single connection row (FR-04).
+- **Test fails (E1):** the result names the reason (wrong token, unknown project or issue type).
+- **Not an Admin (E2):** 403 (FR-04, FR-06).
 
 ### 3.3 Data Flow Diagram
 
