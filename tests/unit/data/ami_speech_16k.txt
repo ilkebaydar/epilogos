@@ -1,0 +1,8 @@
+ami_speech_16k.pcm: 3.8 s of speech (16 kHz, mono, 16-bit little-endian PCM, no header).
+
+Source: AMI Meeting Corpus, meeting ES2004a, Mix-Headset audio, from 246.9 s to 250.7 s,
+cut out and otherwise unchanged. https://groups.inf.ed.ac.uk/ami/corpus/
+License: Creative Commons Attribution 4.0 International (CC BY 4.0),
+https://creativecommons.org/licenses/by/4.0/
+
+Used by tests/unit/test_speech.py to check that the real speech detector hears speech.
