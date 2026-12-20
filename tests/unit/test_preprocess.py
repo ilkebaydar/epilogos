@@ -416,3 +416,30 @@ def test_extract_audio_fails_without_an_audio_track(
 def test_extract_audio_missing_file(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         extract_audio(tmp_path / "nope.mp4", tmp_path / "work", chunk_for_cloud=False)
+
+
+# --------------------------------------------------------------------------- compress_audio
+
+
+@requires_ffmpeg
+def test_compressed_audio_is_smaller_and_gives_the_same_samples_back(tmp_path: Path) -> None:
+    # WBS-12.4: what the remote diarization service receives must be the same audio.
+    tone = tmp_path / "tone.wav"
+    _ffmpeg(*SINE, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(tone))
+
+    packed = preprocess.compress_audio(tone, tmp_path / "upload.mka")
+
+    assert packed == tmp_path / "upload.mka"
+    assert packed.stat().st_size < tone.stat().st_size
+    assert probe(packed).format == "mkv"  # passes the input guard
+    (chunk,) = extract_audio(packed, tmp_path / "out", chunk_for_cloud=False)
+    assert _read_frames(chunk.path) == _read_frames(tone)
+
+
+@requires_ffmpeg
+def test_compressing_an_unreadable_file_leaves_nothing_behind(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.wav"
+    bad.write_bytes(b"not audio")
+    with pytest.raises(RuntimeError, match="compress"):
+        preprocess.compress_audio(bad, tmp_path / "upload.mka")
+    assert not (tmp_path / "upload.mka").exists()

@@ -13,11 +13,13 @@
   speaks are cut out before sending (speech.py), because Whisper invents text there. The
   transcript is then cleaned up: text still invented over silence is dropped and runs of very
   short segments are merged. Not in local mode: speakers are assigned later there (align.py), so
-  merging here could join two people's words, and ``vad_filter`` already skips the silence.
+  merging here could join two people's words, and ``vad_filter`` already skips the silence. For
+  the same reason not when the speakers come from the remote service (``DIARIZATION_URL``): then
+  ``merge_short_segments`` is called after ``assign_speakers``.
 - ``local``: faster-whisper on CPU, int8, size from ``LOCAL_WHISPER_MODEL`` (``.[local]`` extra).
 
 Both real modes ask for English (assumption A-01: meetings are mainly in English).
-Speakers are never set here: cloud mode has none (FR-18); local mode adds them in align.py.
+Speakers are never set here: align.py adds them, if there are any (FR-17, FR-18).
 Never log transcript text or the API key (AGENTS.md §3).
 """
 
@@ -151,7 +153,10 @@ def _transcribe_cloud(chunks: list[AudioChunk], settings: Settings) -> list[RawS
                 continue
             segments.extend(_segments_from_verbose_json(data, chunk.offset_ms, cut))
     # All chunks together: they are cut at a fixed time, so a phrase can cross the boundary.
-    return _merge_short_segments(_in_time_order(segments))
+    segments = _in_time_order(segments)
+    if settings.remote_diarization:  # who speaks is not known yet: merge after assign_speakers
+        return segments
+    return merge_short_segments(segments)
 
 
 def _post_samples(
@@ -280,8 +285,12 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool)
 
 
-def _merge_short_segments(segments: list[RawSegment]) -> list[RawSegment]:
-    """Join consecutive short segments; segments of normal length are never changed."""
+def merge_short_segments(segments: list[RawSegment]) -> list[RawSegment]:
+    """Join consecutive short segments of one speaker (or of no known speaker).
+
+    Segments of different speakers are never joined and segments of normal length are never
+    changed. Expects time order. Pure: the input is not changed.
+    """
     merged: list[RawSegment] = []
     previous_is_short = False
     for segment in segments:
@@ -292,6 +301,7 @@ def _merge_short_segments(segments: list[RawSegment]) -> list[RawSegment]:
                 start_ms=first.start_ms,
                 end_ms=_merged_end_ms(first, segment),
                 text=f"{first.text} {segment.text}",
+                speaker=first.speaker,
             )
         else:
             merged.append(segment)
@@ -308,7 +318,8 @@ def _is_short(segment: RawSegment) -> bool:
 
 def _can_merge(first: RawSegment, second: RawSegment) -> bool:
     return (
-        second.start_ms - first.end_ms <= MERGE_MAX_PAUSE_MS
+        first.speaker == second.speaker
+        and second.start_ms - first.end_ms <= MERGE_MAX_PAUSE_MS
         and not first.text.endswith(_SENTENCE_END)
         and _merged_end_ms(first, second) - first.start_ms <= MERGE_MAX_LENGTH_MS
     )
