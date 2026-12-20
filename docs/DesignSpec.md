@@ -1,9 +1,5 @@
 # Software Engineering — Design Specification
 
-> **Template instructions:** Replace all text in `[square brackets]` with your project's information. Add or remove rows and repeatable subsections as needed. Keep task (`T-##`), deliverable (`D-##`), and work-breakdown (`WBS-#.#`) IDs consistent with your **Project Plan**, and reuse the functional requirement (`FR-##`), non-functional requirement (`NFR-##`), and use case (`UC-##`) IDs from your **Requirements Specification**. Assign unique component (`CMP-##`) IDs in this document, if not already assigned. **Provide a class diagram for each designed component, a sequence or collaboration diagram for each use case, and a Level 2 DFD for at least one subtask or use case.** The diagrams and table entries below are illustrative placeholders, not finalized project design decisions.
->
-> **Course guideline note:** The outline refers to the Software Design lecture's explanations of DFDs. Those notes were not provided. Check the final diagrams and their notation against your instructor's lecture guidelines before submission.
-
 ## Cover Page
 
 | Field | Details |
@@ -23,7 +19,7 @@
 
 | Version | Date | Author(s) | Section(s) affected | Change type | Description of change |
 |---|---|---|---|---|---|
-| 1.0 | 2026-12-20 | 4 Bytes | All sections | Added | First version. Describes the design as built on `project-template` (merge `38d964c`), including the Render deployment. Models follow Project Plan v1.1 and Requirements Analysis v2.1. Remote diarization is merged (PR #66, #71) but not yet enabled: the runner change is pending and `DIARIZATION_URL` is not set on Render; JSON-schema output in cloud mode is in review (PR #68). |
+| 1.0 | 2026-12-20 | 4 Bytes | All sections | Added | First version. Describes the design as built on `project-template` (merge `38d964c`), including the Render deployment. Models follow Project Plan v1.1 and Requirements Analysis v2.1. Remote diarization is merged (PR #66, #71) but not yet enabled: `DIARIZATION_URL` is not set on Render; JSON-schema output in cloud mode is in review (PR #68). |
 
 ---
 
@@ -91,7 +87,7 @@ flowchart LR
 | Jira Cloud | Test the connection, search project users, create tasks and sub-tasks (FR-29–FR-36) | Both |
 | Groq API (OpenAI-compatible) | Speech-to-text with `whisper-large-v3`; extraction with `openai/gpt-oss-120b` | Cloud |
 | Local runtimes | faster-whisper (STT), pyannote.audio (diarization), Qwen 2.5 7B on Ollama (vLLM optional on a CUDA GPU) for extraction | Local |
-| Remote diarization service (not yet enabled) | `scripts/diarize_server.py` on a team member's GPU, reached through an HTTPS tunnel; returns speaker turns only. Merged (PR #66, #71); needs the runner change, then `DIARIZATION_URL` on Render | Cloud, when `DIARIZATION_URL` is set |
+| Remote diarization service (not yet enabled) | `scripts/diarize_server.py` on a team member's GPU, reached through an HTTPS tunnel; returns speaker turns only. Merged (PR #66, #71); needs `DIARIZATION_URL` on Render | Cloud, when `DIARIZATION_URL` is set |
 | Render | Hosts the cloud deployment: one web service, Key Value, PostgreSQL (free plan) | Cloud |
 
 **System architecture notes:**
@@ -119,13 +115,13 @@ flowchart TB
     UI["CMP-01: Web UI<br/>app/api/pages.py, templates, static/js"]
 
     subgraph Backend["Epilogos backend"]
-        AUTH["CMP-02: Auth and Access Control<br/>auth, users, shares, deps, core.security"]
+        AUTH["CMP-02: Auth and Access Control<br/>auth, users, shares, deps, core.security, core.crypto"]
         MEET["CMP-03: Meeting and Media<br/>meetings, transcript, services.uploads"]
         JOB["CMP-04: Job Orchestration<br/>workers.*, api.jobs"]
         SPEECH["CMP-05: Speech Pipeline<br/>preprocess, speech, transcribe, diarize, align"]
         MASK["CMP-06: Masking<br/>pipeline.masking"]
         EXT["CMP-07: Extraction<br/>extract, prompts, services.llm_client"]
-        REV["CMP-08: Review and Jira Export<br/>items, jira, export_service, jira_client, core.crypto"]
+        REV["CMP-08: Review and Jira Export<br/>items, jira, export_service, jira_client"]
         DATA["CMP-09: Persistence<br/>db.models, db.session, Alembic"]
     end
 
@@ -159,14 +155,14 @@ flowchart TB
 ```
 
 **Component diagram notes:**
-Solid arrows are calls between packages; dotted arrows are calls to external services. Every API component checks access through CMP-02 (`get_meeting_for_user` answers 404 for a meeting the user may not see). CMP-03 calls `probe` (CMP-05) to validate uploads and `kick_worker` (CMP-04) to queue the job. Only CMP-04 runs CMP-05, CMP-06 and CMP-07 on transcripts, through the runners in `app/workers/runners.py`. CMP-08 calls CMP-06 because user edits count as unmasked (FR-21). Only CMP-09 talks to the database.
+Dotted arrows are external calls. Every API component checks access through CMP-02 (`get_meeting_for_user` answers 404 for a meeting the user may not see). CMP-03 calls `probe` (CMP-05) to validate uploads and `kick_worker` (CMP-04) to queue the job. Only CMP-04 runs CMP-05, CMP-06 and CMP-07 on transcripts, through the runners in `app/workers/runners.py`. CMP-08 calls CMP-06 because user edits count as unmasked (FR-21). Only CMP-09 talks to the database.
 
 #### Component and Service Responsibilities
 
 | ID | Component | Responsibility | Owner |
 |---|---|---|---|
-| CMP-01 | Web UI | Pages UI-01–UI-09, polling, player and transcript sync, review forms | Yunus |
-| CMP-02 | Auth and Access Control | Register, login, refresh, roles, sharing, access checks | Abdul |
+| CMP-01 | Web UI | Pages UI-01–UI-09, polling, player and transcript sync, review forms | Yunus, Abdul (review and export page) |
+| CMP-02 | Auth and Access Control | Register, login, refresh, roles, sharing, access checks, Jira token encryption | Abdul |
 | CMP-03 | Meeting and Media | Upload validation and storage, meeting list and detail, transcript, speaker rename, media stream, deletion | Enes (upload, delete), Yunus |
 | CMP-04 | Job Orchestration | Queue, attempts, checkpoints, resume, status and re-submit | Enes, Yunus (runners) |
 | CMP-05 | Speech Pipeline | Audio extraction, speech gaps, STT, diarization, alignment | Furkan |
@@ -179,11 +175,9 @@ Solid arrows are calls between packages; dotted arrows are calls to external ser
 
 ## 3. Low Level Design
 
-Describe how the components defined in Section 2 are implemented and how they collaborate to realize the use cases from the Requirements Specification.
+Module-level functions are drawn as operations of a `«module»` class, since Python modules act as service classes here.
 
 ### 3.1 Class Diagrams
-
-Provide **one class diagram for each designed software component**. Show major classes and interfaces, important attributes with data types and visibility, operations with parameters and return types, and relationships between classes. Indicate multiplicities where appropriate.
 
 #### CMP-01 — Web UI
 
@@ -205,17 +199,14 @@ classDiagram
         +apiFetch(path, opts) Promise
         +refreshSession() Promise
         +redirectToLogin() void
-        +safeNextPath(next) str
+        +safeNextPath(raw) str
         +getCurrentUser() Promise
     }
     class ui_js {
         <<script>>
         +progressPercent(status, inferenceMode) int
         +stageLabel(stage) str
-    }
-    class progress_js {
-        <<script>>
-        +initProgress() void
+        +statusChip(job) str
     }
     class transcript_js {
         <<script>>
@@ -231,16 +222,67 @@ classDiagram
         +changedFields(item, draft) dict
         +summarizeExport(results, items) str
     }
-    pages ..> progress_js : includes
+    pages ..> ui_js : includes
     pages ..> transcript_js : includes
     pages ..> review_js : includes
-    progress_js ..> ui_js
-    progress_js ..> api_js
+    ui_js ..> api_js
     transcript_js ..> api_js
     review_js ..> api_js
 ```
 
-Pages carry no data; scripts load it from `/api` through `apiFetch`, so every access check stays in the API. On a 401 `apiFetch` refreshes the session once, else redirects to `/login`; `safeNextPath` only allows a local path after login (no open redirect), and `getCurrentUser` reads the role from `/api/auth/me` to show or hide actions. `progress.js` polls the job status and uses `ui.js` for the stage labels and the percentage; `transcript.js` seeks the player on a segment click (FR-39) and highlights the segment found by `activeIndex` (FR-40).
+Scripts load all data from `/api` through `apiFetch`, so access checks stay in the API; on 401 it refreshes once, else redirects to `/login`; `safeNextPath` allows only local return paths, and `getCurrentUser` reads the role from `/api/auth/me`. `transcript.js` seeks on a segment click (FR-39) and highlights the playing segment (FR-40).
+
+#### CMP-02 — Auth and Access Control
+
+```mermaid
+classDiagram
+    class security {
+        <<module>>
+        +hash_password(p: str) str
+        +verify_password(p: str, h: str) bool
+        +create_access_token(user_id: UUID) str
+        +create_refresh_token(user_id: UUID) str
+        +decode_token(token: str, expected_type) UUID
+    }
+    class deps {
+        <<module>>
+        +get_current_user(request, db) User
+        +require_role(*roles: str) Callable
+        +get_meeting_for_user(db, meeting_id, user, write) Meeting
+        +require_owner_or_admin(meeting, user) None
+    }
+    class auth_api {
+        <<router>>
+        +register(payload: RegisterIn) UserOut
+        +login(payload: LoginIn) TokenOut
+        +refresh(payload: RefreshIn) TokenOut
+        +logout() Response
+        +me() UserOut
+    }
+    class users_api {
+        <<router>>
+        +list_users() List~UserOut~
+        +change_role(user_id, payload: RoleUpdate) UserOut
+    }
+    class shares_api {
+        <<router>>
+        +list_shares(meeting_id) List~ShareOut~
+        +add_share(meeting_id, payload: ShareIn) ShareOut
+        +remove_share(meeting_id, user_id) Response
+    }
+    class crypto {
+        <<module>>
+        +encrypt(plain: str) bytes
+        +decrypt(token: bytes) str
+    }
+    auth_api ..> security
+    deps ..> security
+    users_api ..> deps
+    shares_api ..> deps
+    deps ..> User
+```
+
+Passwords are bcrypt hashes (NFR-01); there is no login rate limiting (E-17, free tier). Tokens (30 min / 7 days, FR-02) are httpOnly `SameSite=Lax` cookies, `Secure` in production, against cross-site requests; pages use only the cookies, the body copy serves API clients and tests. A copied refresh token stays valid until it expires after logout: an accepted risk. `get_meeting_for_user` gives 404 unless the user owns, shares or administers the meeting (FR-44). Endpoints addressed by a child id (item, speaker, share) load it only within such a meeting (NFR-18). `crypto` encrypts the Jira API token with Fernet (FR-30, WBS-1.3). `create_admin` makes the first Admin at setup (FR-01).
 
 #### CMP-03 — Meeting and Media
 
@@ -280,18 +322,11 @@ classDiagram
         +int status_code
     }
     class Meeting {
-        +UUID id
-        +UUID owner_id
         +str title
-        +datetime uploaded_at
         +date meeting_date
         +int speaker_count_hint
-        +str inference_mode
     }
     class MediaFile {
-        +UUID id
-        +str kind
-        +str storage_path
         +str format
         +int size_bytes
         +float duration_s
@@ -303,7 +338,7 @@ classDiagram
     Meeting "1" *-- "0..2" MediaFile
 ```
 
-Uploads are checked by name before storage and by `probe` after (FR-08). The file is streamed in 1 MiB chunks to `MEDIA_DIR/<meeting id>/original.<format>`; above 1 GB the stream stops and the partial file is deleted. `UploadRejected` names the broken rule (format 415, size 413, duration or title 422). The media stream answers HTTP range requests, so the player can jump to any point. Deleting a recording removes both media files and their rows (FR-42, NFR-20); deleting a meeting also removes its rows by cascade (FR-43).
+Uploads are checked by name, then by `probe` (FR-08), streamed in 1 MiB chunks to `MEDIA_DIR/<meeting id>/`; above 1 GB the partial file is deleted. `UploadRejected` names the broken rule (format 415, size 413, duration or title 422). Deleting a recording removes its files and rows (FR-42, NFR-20); deleting a meeting cascades (FR-43).
 
 #### CMP-04 — Job Orchestration
 
@@ -445,6 +480,30 @@ classDiagram
 
 FFmpeg makes 16 kHz mono WAV (FR-15), chunked in cloud mode, where `cut_gaps` drops long silences before Groq and `original_ms` maps times back. `transcribe` uses faster-whisper locally and Groq Whisper in the cloud (FR-16). `diarize` runs pyannote in local mode; cloud mode has no speakers (FR-18). With `DIARIZATION_URL` set (PR #66), cloud mode `diarize` calls the remote service; if it is off, it returns no turns and the meeting still finishes. `merge_short_segments` never joins two speakers. `assign_speakers` gives each segment the speaker with the largest time overlap (FR-17).
 
+#### CMP-06 — Masking
+
+```mermaid
+classDiagram
+    class masking {
+        <<module>>
+        +mask_text(text: str) MaskResult
+    }
+    class MaskResult {
+        +str text
+        +dict counts
+    }
+    class _Span {
+        +int start
+        +int end
+        +str kind
+        +int priority
+    }
+    masking ..> MaskResult
+    masking ..> _Span
+```
+
+`mask_text` finds e-mail addresses, API keys, tokens and passwords (also after "the password is"), merges overlapping spans and writes placeholders such as `[e-mail masked]`; only counts are kept (FR-20). It is applied to transcript segments, to LLM output and to user edits (FR-21). Known limitation: speech-to-text forms such as "x at example dot com", or a password of several words after the cue, are not yet masked (#58; fix in review, PR #72). The seeded-secret test set and the outgoing-payload test (NFR-03, NFR-04) cover risk R-04.
+
 #### CMP-07 — Extraction
 
 ```mermaid
@@ -549,9 +608,82 @@ classDiagram
 
 Editing an approved item sets it back to `pending`; an exported item cannot be edited (FR-27). The API token is stored encrypted with Fernet (FR-30). Export creates a task, or a sub-task when `parent_issue_key` is set (FR-32), without holding a lock during the Jira call. After the key returns, the row is locked and re-checked: if unchanged the key is stored (FR-34); if edited meanwhile it gets a new `export_ref`. The label `epilogos-<export_ref>` lets a retried export find an issue created earlier (FR-35). Title and description are masked again before they are sent (FR-21). Jira errors and rate limits are retried; items that still fail are reported one by one (FR-36).
 
-### 3.2 Sequence or Collaboration Diagrams
+#### CMP-09 — Persistence
 
-Provide **a sequence diagram or a collaboration (communication) diagram for each use case** defined in the Requirements Specification. Show how the actor, UI, backend, relevant services, and data stores or external integrations interact to realize the use case. Use actual classes/interfaces and operations from Sections 2.2 and 3.1.
+```mermaid
+classDiagram
+    class Role {
+        +str name «unique»
+    }
+    class User {
+        +str email «unique»
+        +str password_hash
+    }
+    class Meeting {
+        +UUID owner_id
+        +str inference_mode
+    }
+    class MeetingShare {
+        +UUID meeting_id «PK»
+        +UUID user_id «PK»
+    }
+    class MediaFile {
+        +str kind «unique per meeting»
+        +str storage_path
+    }
+    class Job {
+        +UUID meeting_id «unique»
+        +str status
+    }
+    class Checkpoint {
+        +str stage «unique per job»
+        +JSON output
+    }
+    class Speaker {
+        +str generated_label «unique per meeting»
+        +str display_name
+    }
+    class TranscriptSegment {
+        +int seq «unique per meeting»
+        +int start_ms
+        +int end_ms
+        +UUID speaker_id
+        +str masked_text
+    }
+    class ActionItem {
+        +str state
+        +UUID export_ref «unique»
+        +str jira_issue_key «unique»
+    }
+    class Decision {
+        +str statement
+        +str rationale
+    }
+    class JiraConnection {
+        +bytes api_token_encrypted
+    }
+    class session {
+        <<module>>
+        +get_sessionmaker() async_sessionmaker
+        +worker_session() AsyncSession
+    }
+    Role "1" --> "0..*" User
+    User "1" --> "0..*" Meeting : owns
+    Meeting "1" *-- "0..*" MeetingShare
+    User "1" --> "0..*" MeetingShare
+    Meeting "1" *-- "0..2" MediaFile
+    Meeting "1" *-- "0..1" Job
+    Job "1" *-- "0..5" Checkpoint
+    Meeting "1" *-- "0..*" Speaker
+    Meeting "1" *-- "0..*" TranscriptSegment
+    Speaker "0..1" --> "0..*" TranscriptSegment
+    Meeting "1" *-- "0..*" ActionItem
+    Meeting "1" *-- "0..*" Decision
+```
+
+Key fields and unique constraints are shown; the full attribute list is in the Requirements Analysis data model (5.1). One Alembic migration creates the schema; at most one JiraConnection row exists. Composition (filled diamond) means the rows are deleted with the meeting (FR-43). `TranscriptSegment.speaker_id` is null when there are no speakers. Each Celery task uses `worker_session()`, a fresh `NullPool` engine, since every task runs its own event loop.
+
+### 3.2 Sequence or Collaboration Diagrams
 
 #### 3.2.1 Use Case Design Coverage Matrix
 
@@ -713,9 +845,158 @@ Items and decisions are listed separately (FR-25). The user picks a Jira assigne
 - **Jira error or rate limit (E3):** retried with backoff; items that still fail stay `approved` and are listed in the response (FR-36).
 - **Edited during export (E4):** the item gets a new `export_ref` and stays `approved`, so the next export creates an issue with the new text.
 
-#### 3.2.4 UC-03 — [Use Case Name]
+#### 3.2.4 UC-03 — Share a Meeting and Delete Its Recording
 
-[Repeat the same structure for UC-03. Add a subsection for **every additional use case** in the Requirements Specification.]
+| Field | Description |
+|---|---|
+| **Use case ID** | UC-03 |
+| **Use case name** | Share a meeting and delete its recording |
+| **Related Project Plan task(s)** | T-01, T-02, T-11; WBS-1.2, 2.1 |
+| **Related functional requirement(s)** | FR-05, FR-37, FR-38, FR-41–FR-44 |
+| **Actor(s)** | UT-02 — Member who owns the meeting (or UT-01 Admin) |
+| **Participating components** | CMP-01, CMP-02, CMP-03, CMP-09 |
+| **Pre-condition(s)** | The job is `completed`. |
+| **Post-condition(s)** | Chosen users can read the meeting; after deletion no media file exists, and transcript, items and keys remain. |
+
+**Sequence diagram:**
+
+```mermaid
+sequenceDiagram
+    actor O as Owner
+    participant UI as Web UI (share dialog)
+    participant SA as shares_api
+    participant MA as meetings_api
+    participant D as deps
+    participant UP as uploads
+    participant DB as PostgreSQL
+    participant FS as Media storage
+
+    O->>UI: Share with e-mail
+    UI->>SA: POST /api/meetings/{id}/shares
+    SA->>D: get_meeting_for_user, require_owner_or_admin
+    alt Owner or Admin, e-mail registered
+        SA->>DB: insert MeetingShare
+        SA-->>UI: 201 ShareOut
+    else No access / not owner
+        D-->>UI: 404 / 403
+    else No such user / already shared
+        SA-->>UI: 404 / 409
+    end
+    O->>UI: Delete recording
+    UI->>MA: DELETE /api/meetings/{id}/recording
+    MA->>D: get_meeting_for_user, require_owner_or_admin
+    MA->>DB: delete MediaFile rows
+    MA->>UP: remove_media_files(paths)
+    UP->>FS: unlink original and audio
+    MA-->>UI: 204
+    UI-->>O: transcript stays, player says "recording deleted"
+```
+
+**Main success flow:**
+Only the owner or an Admin changes shares; a `MeetingShare` row grants access within the user's role (FR-05, FR-37, FR-41). Deleting the recording removes its rows and files (FR-42, NFR-20); transcript, items and keys remain and the player shows a notice (FR-38).
+
+**Alternative / exception flows:**
+- **Whole meeting deleted (A1):** `DELETE /api/meetings/{id}` deletes the files and, by cascade, all rows of the meeting; Jira is not called (FR-43).
+- **No access (E1):** `get_meeting_for_user` answers 404 to a user who neither owns nor shares the meeting, so its existence is not revealed (FR-44).
+- **Share fails (E2):** an e-mail with no account gives 404, an existing share 409, the owner 400.
+
+#### 3.2.5 UC-04 — Register and Log In
+
+| Field | Description |
+|---|---|
+| **Use case ID** | UC-04 |
+| **Use case name** | Register and log in |
+| **Related Project Plan task(s)** | T-01; WBS-1.2 |
+| **Related functional requirement(s)** | FR-01, FR-02, FR-06 |
+| **Actor(s)** | UT-02 — Member (UT-01, UT-03 for login) |
+| **Participating components** | CMP-01, CMP-02, CMP-09 |
+| **Pre-condition(s)** | No account exists for the e-mail (registration). |
+| **Post-condition(s)** | The user has one role and valid token cookies. |
+
+**Sequence diagram:**
+
+```mermaid
+sequenceDiagram
+    actor P as Person
+    participant UI as Web UI (/login)
+    participant AA as auth_api
+    participant S as security
+    participant DB as PostgreSQL
+
+    P->>UI: Register tab: e-mail, password
+    UI->>AA: POST /api/auth/register
+    alt Password ≥ 8 chars, e-mail new
+        AA->>S: hash_password
+        AA->>DB: insert User(role = Member)
+        AA-->>UI: 201 UserOut
+    else Too short or e-mail taken
+        AA-->>UI: 422 / 409
+    end
+    P->>UI: Login tab
+    UI->>AA: POST /api/auth/login
+    AA->>DB: select User by e-mail
+    AA->>S: verify_password
+    alt Correct
+        AA->>S: create_access_token, create_refresh_token
+        AA-->>UI: 200, httpOnly cookies
+    else Wrong
+        AA-->>UI: 401
+    end
+    Note over UI,AA: later: POST /api/auth/refresh issues a new access token
+```
+
+**Main success flow:**
+Registration checks the password length (NFR-17), stores a bcrypt hash and assigns Member (FR-01). Login verifies it and sets the token cookies (FR-02).
+
+**Alternative / exception flows:**
+- **Existing user (A1):** goes straight to login.
+- **Access token expired (A2):** `/api/auth/refresh` issues a new one (FR-02).
+- **Short password (E1) / wrong password (E2):** 422 / 401, no account or token. **No valid token (E3):** every API request returns 401 and pages redirect to `/login` (FR-06).
+
+#### 3.2.6 UC-05 — Manage User Roles
+
+| Field | Description |
+|---|---|
+| **Use case ID** | UC-05 |
+| **Use case name** | Manage user roles |
+| **Related Project Plan task(s)** | T-01; WBS-1.2 |
+| **Related functional requirement(s)** | FR-03, FR-05, FR-06 |
+| **Actor(s)** | UT-01 — Admin |
+| **Participating components** | CMP-01, CMP-02, CMP-09 |
+| **Pre-condition(s)** | The Admin is logged in; the target user exists. |
+| **Post-condition(s)** | The user has exactly one, new role. |
+
+**Sequence diagram:**
+
+```mermaid
+sequenceDiagram
+    actor A as Admin
+    participant UI as Web UI (/admin/users)
+    participant UA as users_api
+    participant D as deps
+    participant DB as PostgreSQL
+
+    UI->>UA: GET /api/users
+    UA->>D: require_role("Admin")
+    UA-->>UI: users with roles
+    A->>UI: choose Viewer for a user
+    UI->>UA: PATCH /api/users/{id}/role
+    UA->>D: require_role("Admin")
+    alt Requester is Admin
+        UA->>DB: update role_id
+        UA-->>UI: 200 UserOut
+    else Not Admin
+        D-->>UI: 403
+    end
+```
+
+**Main success flow:**
+`require_role("Admin")` checks the requester and the new role is stored (FR-03); roles are read per request, so it applies at once.
+
+**Alternative / exception flows:**
+- **Made a Viewer (A1):** from the next request, edit, approve, reject, export and rename return 403 (FR-05).
+- **Not an Admin (E1):** 403 and no change (FR-06).
+- **Last Admin (E2):** demoting the only Admin, also oneself, returns 409; Admin rows are locked so two Admins cannot demote each other at once.
 
 #### 3.2.7 UC-06 — Configure the Jira Connection
 
@@ -818,14 +1099,13 @@ sequenceDiagram
 ```
 
 **Main success flow:**
-The list shows owned and shared meetings (all for an Admin) with upload date and status (FR-37). The meeting page loads the transcript and plays the recording with HTTP range requests (FR-38). A click on a segment sets the player time (FR-39) and the playing segment is highlighted (FR-40). Renaming a speaker updates one `Speaker` row, so every segment of that speaker shows the new name (FR-19).
+Owned and shared meetings (all for an Admin) are listed with date and status (FR-37); the recording plays with HTTP range requests (FR-38). A segment click seeks (FR-39), the playing segment is highlighted (FR-40), and renaming updates one `Speaker` row for all its segments (FR-19).
 
 **Alternative / exception flows:**
 - **Recording deleted (A1):** the media endpoint answers 404 and the page says playback is no longer available; the transcript stays (FR-38).
-- **Session expired while playing (A2):** the player refreshes the session once and reloads the recording at the same second (FR-02).
 - **No access (E1):** 404 (FR-44). **Viewer renames (E2):** 403 (FR-05). Without speakers, the rename control is hidden.
 
-### 3.3 Data Flow Diagram
+### 3.3 Data Flow Diagrams
 
 Notation as in the Requirements Analysis (5.3); dashed lines are cloud-mode flows. Stores: D1 Users and roles, D2 Meetings and shares, D3 Media files, D4 Jobs and checkpoints, D5 Transcripts and speakers, D6 Action items and decisions, D7 Jira connection.
 
@@ -946,7 +1226,6 @@ flowchart LR
 **Diagram notes:**
 Access reads of D1 and D2 by 2.0–7.0 are not drawn. Only the job id goes to 3.0 through the broker; 3.0 reads the job from D4. Only 3.0 calls model services; only 5.0 and 6.0 call Jira. **Balancing:** every Level 0 flow appears here: Member flows map to 1.0, 2.0, 4.0–7.0; Viewer flows to 1.0, 4.0 and 5.0; Admin flows to 1.0 and 6.0; Jira flows to 5.0 and 6.0; Groq and remote diarization flows to 3.0.
 
-
 #### 3.3.3 Level 2 — Process 3.0 "Process recording"
 
 | Field | Description |
@@ -1013,6 +1292,7 @@ flowchart LR
 
 **Diagram notes:**
 Transcript text lives only in worker memory from 3.3 to 3.5, so a crash there repeats transcription. In cloud mode 3.4 is skipped until remote diarization is deployed (FR-18). 3.6 reads only masked text and 3.7 masks the LLM answer again. **Balancing:** stores D2–D6 and the external flows match process 3.0 at Level 1.
+
 #### DFD Updates from Requirements Analysis
 
 | Diagram / process affected | Change from Requirements Specification | Reason for change | Related requirement or design component |
