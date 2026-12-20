@@ -49,6 +49,13 @@ services:
         sync: false
       - key: LLM_MODEL
         sync: false
+      # Speakers from scripts/diarize_server.py on a team member's GPU computer, through an HTTPS
+      # tunnel (WBS-12.4). Leave both empty for no speakers. A quick tunnel's address changes on
+      # every start, and changing it here redeploys the service.
+      - key: DIARIZATION_URL
+        sync: false
+      - key: DIARIZATION_TOKEN
+        sync: false
 
   - type: keyvalue
     name: epilogos-broker
