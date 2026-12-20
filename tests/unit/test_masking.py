@@ -137,6 +137,132 @@ def test_cue_followed_by_an_ordinary_word_is_not_a_token_or_key() -> None:
         assert mask_text(text).text == text
 
 
+# --- secrets as speech-to-text writes them (issue #58) ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "kind"),
+    [
+        # The rows of issue #58.
+        ("send it to team-lead@example.com", "send it to [e-mail masked]", "email"),
+        ("send it to team-lead at example.com", "send it to [e-mail masked]", "email"),
+        ("send it to team lead at example dot com", "send it to [e-mail masked]", "email"),
+        ("the password is hunter2", "the password is [password masked]", "password"),
+        ("the password is: hunter2", "the password is: [password masked]", "password"),
+        (
+            "the temporary password is, hunter2",
+            "the temporary password is, [password masked]",
+            "password",
+        ),
+        ("password, hunter2", "password, [password masked]", "password"),
+        ("the token is, abc123def456ghi", "the token is, [token masked]", "token"),
+        ("the API key is sk-demo1234567890abcdef", "the API key is [API key masked]", "api_key"),
+        (
+            "the API key is s k dash demo1234567890abcdef",
+            "the API key is [API key masked]",
+            "api_key",
+        ),
+        # Other light punctuation between the cue and the value.
+        ("the password is... hunter2", "the password is... [password masked]", "password"),
+        ("the password is… hunter2", "the password is… [password masked]", "password"),
+        ("the password — hunter2", "the password — [password masked]", "password"),
+        (
+            "The password for the staging db, hunter2, is new.",
+            "The password for the staging db, [password masked], is new.",
+            "password",
+        ),
+        ("API key, Zx81Lq0pT7mWv3Ny", "API key, [API key masked]", "api_key"),
+    ],
+)
+def test_secret_in_spoken_form_is_masked(text: str, expected: str, kind: str) -> None:
+    result = mask_text(text)
+    assert result.text == expected
+    assert result.counts == _only(kind)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Ask alice at example dot com today.", "Ask [e-mail masked] today."),
+        ("Mail Alice At Example Dot Com.", "Mail [e-mail masked]."),
+        ("it is ayşe dot kaya at example dot com dot tr", "it is [e-mail masked]"),
+        ("cc qa underscore team at my-site.co.uk please", "cc [e-mail masked] please"),
+        ("write to alice@example dot com", "write to [e-mail masked]"),
+        ("write to alice @ example.com", "write to [e-mail masked]"),
+        (
+            "send it to alice at example.com and bob at example.org.",
+            "send it to [e-mail masked] and [e-mail masked].",
+        ),
+    ],
+)
+def test_spoken_email_is_masked_without_the_words_around_it(text: str, expected: str) -> None:
+    assert mask_text(text).text == expected
+
+
+def test_written_email_with_turkish_letters_is_masked_whole() -> None:
+    assert mask_text("mail ayşe.çelik@example.com now").text == "mail [e-mail masked] now"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Let's meet at noon.",
+        "We start at 10.30 at the office.",
+        "Have a look at the dot files.",
+        "Take a look at example.com before the call.",
+        "The dashboard is hosted at status.example.com for now.",
+        "You can find it at example dot com.",
+        "Sign up at www.example.com today.",
+        "The bug is at models.py line 40.",
+        "He works at Example. Come on Friday.",
+    ],
+)
+def test_ordinary_at_is_not_an_email(text: str) -> None:
+    assert mask_text(text).text == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "What was the password, Furkan?",  # a name after a comma is someone being spoken to
+        "The password, however, still works.",
+        "The form has login, password, 2 buttons and a link.",
+        "The token, I think, is expired.",
+        "We need a password-protected page.",
+    ],
+)
+def test_comma_after_the_cue_keeps_ordinary_words(text: str) -> None:
+    assert mask_text(text).text == text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "kind"),
+    [
+        ("use S.K. dash demo1234567890abcdef", "use [API key masked]", "api_key"),
+        ("use g s k underscore demo1234567890abcdef", "use [API key masked]", "api_key"),
+        ("use g h p underscore demo1234567890abcdef", "use [token masked]", "token"),
+    ],
+)
+def test_key_with_a_spelled_out_prefix_is_masked(text: str, expected: str, kind: str) -> None:
+    result = mask_text(text)
+    assert result.text == expected
+    assert result.counts == _only(kind)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "the API key is s k dash d e m o 1 2 3 4 5 6 7 8",
+        "the API key is s k dash demo one two three four",
+        "the password is h u n t e r 2",
+    ],
+)
+def test_known_limit_a_value_spelled_letter_by_letter_is_not_masked(text: str) -> None:
+    # Documents what is NOT covered (issue #58, Design Spec). If this fails because such a value
+    # is masked now, move the case to the tests above.
+    assert mask_text(text).text == text
+
+
 # --- several secrets, counting, idempotence (FR-21 re-masks text that is already masked) -----
 
 
@@ -160,9 +286,17 @@ def test_masking_twice_changes_nothing_more() -> None:
     assert twice.counts == {k: 0 for k in KINDS}
 
 
+def test_masking_the_seeded_set_twice_changes_nothing_more() -> None:
+    for text in [c["text"] for c in DATA["secret_cases"]] + DATA["clean_cases"]:
+        once = mask_text(text).text
+        assert mask_text(once).text == once
+
+
 @pytest.mark.parametrize("placeholder", list(PLACEHOLDER.values()))
 def test_placeholders_after_a_cue_are_left_alone(placeholder: str) -> None:
-    for cue in ["password is", "token:", "api key =", "Bearer"]:
+    cues = ["password is", "password is,", "password,", "password is -", "password is...",
+            "token:", "token is,", "api key =", "Bearer", "send it to"]
+    for cue in cues:
         text = f"the {cue} {placeholder}."
         assert mask_text(text).text == text
 

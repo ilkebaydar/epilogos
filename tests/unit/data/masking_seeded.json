@@ -47,6 +47,14 @@
     {"text": "The VPN password is correcthorsebatterystaple, change it later.", "secrets": [{"value": "correcthorsebatterystaple", "kind": "password"}]},
     {"text": "Ilke said the shared password is Mavi.Deniz.77 for the demo account.", "secrets": [{"value": "Mavi.Deniz.77", "kind": "password"}]},
     {"text": "Send alice@example.com the key sk-FAKEz9y8x7w6v5u4t3s2r1q0p9o8 and the password is Lale1905.", "secrets": [{"value": "alice@example.com", "kind": "email"}, {"value": "sk-FAKEz9y8x7w6v5u4t3s2r1q0p9o8", "kind": "api_key"}, {"value": "Lale1905", "kind": "password"}]},
+    {"text": "Send the summary to team-lead at example.com tonight.", "secrets": [{"value": "team-lead at example.com", "kind": "email"}]},
+    {"text": "You can send it to team lead at example dot com.", "secrets": [{"value": "team lead at example dot com", "kind": "email"}]},
+    {"text": "Her address is ayse dot kaya at example dot edu dot tr, please add her.", "secrets": [{"value": "ayse dot kaya at example dot edu dot tr", "kind": "email"}]},
+    {"text": "Ask support at example.org about the invoice.", "secrets": [{"value": "support at example.org", "kind": "email"}]},
+    {"text": "The temporary password is, hunter2, change it after the demo.", "secrets": [{"value": "hunter2", "kind": "password"}]},
+    {"text": "For staging use the password, Kedi2024!", "secrets": [{"value": "Kedi2024!", "kind": "password"}]},
+    {"text": "The token is, abc123def456ghi, for the webhook.", "secrets": [{"value": "abc123def456ghi", "kind": "token"}]},
+    {"text": "The API key is s k dash demo1234567890abcdef.", "secrets": [{"value": "s k dash demo1234567890abcdef", "kind": "api_key"}]},
     {"text": "For the record bob@example.org owns AKIAJ7FAKE3XEXAMPLE7 and token is Hq7Lm2Xv9Pz4.", "secrets": [{"value": "bob@example.org", "kind": "email"}, {"value": "AKIAJ7FAKE3XEXAMPLE7", "kind": "api_key"}, {"value": "Hq7Lm2Xv9Pz4", "kind": "token"}]}
   ],
   "clean_cases": [
@@ -90,6 +98,14 @@
     "The password is unrecoverable after a reset.",
     "The password is configurable per environment.",
     "The password is password-protected in the vault.",
-    "The password is rotating weekly now."
+    "The password is rotating weekly now.",
+    "Let's meet at noon and look at the dot files together.",
+    "Take a look at example.com before the call.",
+    "The dashboard is hosted at status.example.com for now.",
+    "You can find it at example dot com under downloads.",
+    "What was the password, Furkan?",
+    "We talked about the password, however nobody changed it.",
+    "The login page needs the password, the e-mail and a button.",
+    "I looked at models.py and at the main dot py file."
   ]
 }
