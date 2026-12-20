@@ -1,5 +1,5 @@
 # AI log — wbs-8.2-extraction-eval
-Member: İlke Başak Baydar · WBS: 8.2 · Branch: `feat/wbs-8.2-extraction-eval` · PR: <#>
+Member: İlke Başak Baydar · WBS: 8.2 · Branch: `feat/wbs-8.2-extraction-eval` · PR: #69
 
 Planned: W4–W5 (WBS-8.2, "initial DeepEval checks") · Delivered: 2026-12-20
 
@@ -79,7 +79,7 @@ per-meeting tables and how to run it again. The raw JSON results stay in the git
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-20 | İlke Başak Baydar | 8.2 | Claude Code / claude-opus-5-5 | 348 | 121,676 | 32,635,406 / 182,874 | n/a (see below) | Claude Code session file (session `bac4d8c3`): `usage` of the 138 responses from 2026-12-20T11:13:04Z to 11:44:10Z (35) and from 12:02:49Z to 13:13:28Z (103, up to writing this log) | <#> |
+| 2026-12-20 | İlke Başak Baydar | 8.2 | Claude Code / claude-opus-5-5 | 348 | 121,676 | 32,635,406 / 182,874 | n/a (see below) | Claude Code session file (session `bac4d8c3`): `usage` of the 138 responses from 2026-12-20T11:13:04Z to 11:44:10Z (35) and from 12:02:49Z to 13:13:28Z (103, up to writing this log) | #69 |
 
 **Shared with #67 and #68.** This measurement, the prompt change of #67 and the fix of #68 ran in
 one long session and fed each other: the measurement checked #67's prompt, found the Groq error
