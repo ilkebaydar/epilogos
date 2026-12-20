@@ -67,6 +67,19 @@ and a JSON message otherwise. `pytest tests/acceptance tests/e2e` against the lo
 (`epilogos_test`): 59 passed.
 **Kept / changed / rejected:** <to fill after review>
 
+### P6 — 2026-12-20 · Claude Code (claude-opus-5-5)
+**Prompt:**
+> #68'e yeniden deneme eklemesini yapalım
+
+**Result:** while running the AMI evaluation with JSON schema, Groq still answered a few requests
+with 400 `json_validate_failed` ("Failed to generate JSON" / "Failed to validate JSON"); the same
+request passed on the next try. `_is_transient` now also retries a 400 whose error code is
+`json_validate_failed`, `tool_use_failed` or `output_parse_failed`, with the same backoff and
+limit as 429/5xx. Other 400s still fail at once. The log line shows only the status and the error
+code, never the message body (`failed_generation` can quote the transcript). Tests first: 5 failed
+before the change (4 codes/messages retried once, giving up after the retries), all pass after it.
+**Kept / changed / rejected:** <to fill after review>
+
 ## Checks with real models (2026-12-20)
 
 | Run | Old prompt | New prompt (#67) |
@@ -82,8 +95,8 @@ Each local variant ran twice with the same output both times. Not checked: Rende
 
 | File | Change |
 |---|---|
-| `app/services/llm_client.py` | `_structured_output_mode`: JSON schema in cloud mode, tool calls in local mode. |
-| `tests/unit/test_llm_client.py` | Fake answers as JSON (cloud) or tool call (local); two tests for the request format per mode. |
+| `app/services/llm_client.py` | `_structured_output_mode`: JSON schema in cloud mode, tool calls in local mode. Retry of Groq's 400s for unparsable structured output (P6). |
+| `tests/unit/test_llm_client.py` | Fake answers as JSON (cloud) or tool call (local); two tests for the request format per mode; retry tests for the Groq 400 codes (P6). |
 | `tests/acceptance/steps/extraction.py` (Enes, with his approval) | `FakeLLM` answers JSON when the request has no `tools`. |
 | `docs/ai-prompts/wbs-12.4-llm-json-schema.md` | This log. |
 
@@ -97,6 +110,11 @@ Each local variant ran twice with the same output both times. Not checked: Rende
 | `pytest tests/unit` | 839 passed, 1 skipped, 1 failed: `test_render_start.py::test_when_one_process_stops_the_other_is_stopped_and_the_script_fails`, Windows only, not related to this change |
 | after the rebase on #21: `pytest tests/acceptance tests/e2e` (local Postgres) | 59 passed |
 | after the rebase on #21: `pytest tests/unit` | 878 passed, 1 skipped, 1 failed (the same Windows-only test) |
+| P6, new tests before the change | 5 failed |
+| P6: `pytest tests/unit/test_llm_client.py` | 23 passed |
+| P6: `ruff check .` | All checks passed |
+| P6: `pytest tests/unit` | 870 passed, 1 skipped, 1 failed (the same Windows-only test) |
+| P6: `pytest tests/acceptance tests/e2e` (local Postgres) | 59 passed |
 
 ## Token usage
 
