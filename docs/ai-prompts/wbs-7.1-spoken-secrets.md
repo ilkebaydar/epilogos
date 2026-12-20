@@ -1,5 +1,5 @@
 # AI log — wbs-7.1-spoken-secrets
-Member: Abdul Akhundzada · WBS: 7.1 · Issue: https://github.com/ilkebaydar/epilogos/issues/58 · PR: (added when opened)
+Member: Abdul Akhundzada · WBS: 7.1 · Issue: https://github.com/ilkebaydar/epilogos/issues/58 · PR: https://github.com/ilkebaydar/epilogos/pull/72
 
 **Roles in this work**
 - Abdul: directed the work; reviews the result; approves every push and PR.
@@ -36,7 +36,9 @@ change the same set gives recall 87.1 % (54/62), below the 90 % target.
 
 ## Token usage
 
-(One row per session, copied from `/usage` before the PR is opened.)
+WBS-7.1 (issue #58) and WBS-12.4 were done in one session, so their usage is recorded once here for
+both (the `wbs-12.4-abdul` log points to this row; count it only once).
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
+| 2026-12-20 | Abdul Akhundzada | 7.1 + 12.4 (shared session) | Claude Code / claude-opus-5-5 | n/a | n/a | n/a | 55k tokens in total | total read by Abdul; no split into input, output and cache | #72 |
