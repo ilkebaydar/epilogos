@@ -231,6 +231,69 @@ classDiagram
 
 `stages.py` holds pure rules: stage order, 4 attempts per stage (FR-13), resume after the last resume point (`preprocessing`, `masking`, `extracting`; FR-45), interrupted jobs first (FR-46). `run_job` sets `jobs.status`, runs the runner, saves the checkpoint and carries the result on. Unmasked segments are never saved, so a job stopped before masking transcribes again (AC-54). `stages_for_mode` skips `diarizing` in cloud mode unless remote diarization is configured (`DIARIZATION_URL`, PR #71). `error_message` holds only the stage and the error type.
 
+#### CMP-05 — Speech Pipeline
+
+```mermaid
+classDiagram
+    class preprocess {
+        <<module>>
+        +probe(media_path) MediaInfo
+        +extract_audio(media_path, work_dir, chunk_for_cloud) List~AudioChunk~
+        +split_wav(wav_path, out_dir, chunk_seconds) List~AudioChunk~
+    }
+    class speech {
+        <<module>>
+        +cut_gaps(path) CutAudio
+    }
+    class CutAudio {
+        +Path path
+        +original_ms(start_ms, end_ms) tuple
+    }
+    class transcribe {
+        <<module>>
+        +transcribe(chunks) List~RawSegment~
+        +merge_short_segments(segments) List~RawSegment~
+    }
+    class diarize {
+        <<module>>
+        +diarize(audio_path, num_speakers) List~SpeakerTurn~
+    }
+    class align {
+        <<module>>
+        +assign_speakers(segments, turns) List~RawSegment~
+    }
+    class AudioChunk {
+        +Path path
+        +int offset_ms
+    }
+    class RawSegment {
+        +int start_ms
+        +int end_ms
+        +str text
+        +str speaker
+    }
+    class SpeakerTurn {
+        +int start_ms
+        +int end_ms
+        +str label
+    }
+    class MediaInfo {
+        +str format
+        +float duration_s
+        +int size_bytes
+    }
+    preprocess ..> AudioChunk
+    preprocess ..> MediaInfo
+    transcribe ..> speech
+    speech ..> CutAudio
+    transcribe ..> RawSegment
+    diarize ..> SpeakerTurn
+    align ..> RawSegment
+    align ..> SpeakerTurn
+```
+
+FFmpeg makes 16 kHz mono WAV (FR-15), chunked in cloud mode, where `cut_gaps` drops long silences before Groq and `original_ms` maps times back. `transcribe` uses faster-whisper locally and Groq Whisper in the cloud (FR-16). `diarize` runs pyannote in local mode; cloud mode has no speakers (FR-18). With `DIARIZATION_URL` set (PR #66), cloud mode `diarize` calls the remote service; if it is off, it returns no turns and the meeting still finishes. `merge_short_segments` never joins two speakers. `assign_speakers` gives each segment the speaker with the largest time overlap (FR-17).
+
 #### CMP-07 — Extraction
 
 ```mermaid
@@ -557,81 +620,198 @@ The token is encrypted with `JIRA_ENCRYPTION_KEY` and never returned (FR-30). Th
 
 ### 3.3 Data Flow Diagram
 
-Update and extend the DFDs submitted in **Requirements Specification Section 5.3**, where necessary, based on the detailed software design and the explanations in the Software Design lecture.
+Notation as in the Requirements Analysis (5.3); dashed lines are cloud-mode flows. Stores: D1 Users and roles, D2 Meetings and shares, D3 Media files, D4 Jobs and checkpoints, D5 Transcripts and speakers, D6 Action items and decisions, D7 Jira connection.
 
 #### 3.3.1 Level 0 — Context Diagram
 
-[Insert the revised Level 0 DFD or retain the original diagram if the design has not changed its external data exchanges. Show the entire software system as a single process and identify all external entities and the data exchanged with them.]
+```mermaid
+flowchart LR
+    M["Member"]
+    V["Viewer"]
+    A["Admin"]
+    J["Jira Cloud"]
+    C["Cloud STT and LLM (Groq)"]
+    G["Remote diarization service<br/>(not yet enabled)"]
+    P(("0<br/>Epilogos"))
 
-<!-- Replace the placeholder above with your exported diagram, e.g.:
-![DFD Level 0](images/dfd_level_0.png)
--->
+    M -->|credentials, recording + metadata, edits, approvals, export, share, delete| P
+    P -->|tokens, job status, transcript, media stream, items, export result| M
+    V -->|credentials, meeting requests| P
+    P -->|shared transcript, items, media stream| V
+    A -->|Jira settings, role changes| P
+    P -->|test result, user list| A
+    P -->|issues, user searches, connection test| J
+    J -->|issue keys, project users, errors| P
+    P -.->|audio chunks, masked text| C
+    C -.->|segments, JSON items| P
+    P -.->|FLAC audio| G
+    G -.->|speaker turns| P
+```
 
-**Diagram notes:**  
-[Explain each external entity, the data entering and leaving the system, and the system boundary. Identify changes from the Requirements Specification, if any.]
+**Diagram notes:**
+An Admin also has all Member flows (not repeated). In cloud mode, Groq receives audio and masked text only. **Change from the Requirements Specification:** a new external entity, the remote diarization service (PR #66, not yet enabled), receives audio and returns only times and labels.
 
 #### 3.3.2 Level 1 — Main System Processes
 
-[Insert the revised Level 1 DFD. Decompose the system into its main data-processing functions, showing the external entities, processes, data stores, and labeled data flows.]
+```mermaid
+flowchart LR
+    M["Member"]
+    V["Viewer"]
+    A["Admin"]
+    J["Jira Cloud"]
+    C["Cloud STT / LLM"]
+    G["Remote diarization (not yet enabled)"]
+    P1("1.0 Authenticate and authorize")
+    P2("2.0 Ingest recording")
+    P3("3.0 Process recording")
+    P4("4.0 Present meetings and playback")
+    P5("5.0 Review items")
+    P6("6.0 Configure Jira and export")
+    P7("7.0 Share and delete")
+    D1[/"D1 Users and roles"/]
+    D2[/"D2 Meetings and shares"/]
+    D3[/"D3 Media files"/]
+    D4[/"D4 Jobs and checkpoints"/]
+    D5[/"D5 Transcripts and speakers"/]
+    D6[/"D6 Items and decisions"/]
+    D7[/"D7 Jira connection"/]
 
-<!-- Replace the placeholder above with your exported diagram, e.g.:
-![DFD Level 1](images/dfd_level_1.png)
--->
+    M -->|credentials| P1
+    V -->|credentials| P1
+    A -->|role changes| P1
+    P1 <-->|users, roles| D1
+    P1 -->|tokens| M
+    P1 -->|user list| A
+    M -->|recording, title, date, speakers, re-submit| P2
+    P2 -->|meeting| D2
+    P2 -->|file| D3
+    P2 -->|queued job| D4
+    D4 -->|jobs, checkpoints| P3
+    D3 <-->|recording / extracted audio| P3
+    D2 -->|speaker hint, mode| P3
+    P3 -->|status, checkpoints| D4
+    P3 -->|masked segments, speakers| D5
+    P3 -->|validated items, decisions| D6
+    P3 -.->|audio, masked text| C
+    C -.->|segments, items| P3
+    P3 -.->|audio| G
+    G -.->|turns| P3
+    M -->|meeting requests, speaker names| P4
+    D2 --> P4
+    D3 -->|media stream| P4
+    D4 -->|status, queue position| P4
+    P4 <-->|transcript / names| D5
+    P4 -->|meetings, transcript, media| M
+    V -->|meeting requests| P4
+    P4 -->|shared transcript, media| V
+    M -->|edits, approvals, assignee, parent| P5
+    P5 <-->|items, states| D6
+    D7 --> P5
+    P5 <-->|user search / users| J
+    P5 -->|items, decisions| M
+    P5 -->|items, decisions| V
+    A -->|Jira settings| P6
+    M -->|export request| P6
+    P6 <-->|settings, test result| D7
+    P6 <-->|approved items / keys| D6
+    P6 <-->|issues / keys, errors| J
+    P6 -->|export result| M
+    P6 -->|test result| A
+    M -->|share, delete| P7
+    D1 --> P7
+    P7 -->|shares, deletions| D2
+    P7 -->|deleted files| D3
+    P7 -->|deletions| D4
+    P7 -->|deletions| D5
+    P7 -->|deletions| D6
+```
 
 | Process ID | Process name | Input data flows | Output data flows | Related data store(s) | Related FR / UC ID(s) |
 |---|---|---|---|---|---|
-| 1.0 | [Process name] | [Named incoming data] | [Named outgoing data] | [Store ID / name, if applicable] | [FR-## / UC-##] |
-| 2.0 | [Process name] | [Named incoming data] | [Named outgoing data] | [Store ID / name, if applicable] | [FR-## / UC-##] |
-| 3.0 | [Process name] | [Named incoming data] | [Named outgoing data] | [Store ID / name, if applicable] | [FR-## / UC-##] |
+| 1.0 | Authenticate and authorize | Credentials, role changes | Tokens, user list | D1 | FR-01–FR-06; UC-04, UC-05 |
+| 2.0 | Ingest recording | Recording and metadata, re-submit | New meeting, file, queued job | D2, D3, D4 | FR-07–FR-10, FR-14; UC-01 |
+| 3.0 | Process recording | Jobs and checkpoints, recording, speaker hint; segments, items and turns from external services | Status, checkpoints, extracted audio, masked segments, items | D2–D6 | FR-11–FR-18, FR-20–FR-24, FR-45, FR-46; UC-01 |
+| 4.0 | Present meetings and playback | Meeting requests, speaker names | Lists, status, transcript, media stream | D2–D5 | FR-11, FR-19, FR-37–FR-40, FR-44; UC-07 |
+| 5.0 | Review items | Edits, approvals, assignee, parent | Items and decisions, Jira users | D6, D7 | FR-21, FR-25–FR-28, FR-33; UC-02 |
+| 6.0 | Configure Jira and export | Jira settings, export request | Test result, issues, keys, export result | D6, D7 | FR-29–FR-36; UC-02, UC-06 |
+| 7.0 | Share and delete | Share and delete requests | Share changes, deletions | D1–D6 | FR-41–FR-43, NFR-20; UC-03 |
 
-**Diagram notes:**  
-[Explain each process, its input and output data, the use of each data store, and how the processes support the system requirements. Verify that the external inputs and outputs balance with Level 0.]
+**Diagram notes:**
+Access reads of D1 and D2 by 2.0–7.0 are not drawn. Only the job id goes to 3.0 through the broker; 3.0 reads the job from D4. Only 3.0 calls model services; only 5.0 and 6.0 call Jira. **Balancing:** every Level 0 flow appears here: Member flows map to 1.0, 2.0, 4.0–7.0; Viewer flows to 1.0, 4.0 and 5.0; Admin flows to 1.0 and 6.0; Jira flows to 5.0 and 6.0; Groq and remote diarization flows to 3.0.
 
-#### 3.3.3 Level 2 — [Subtask / Use Case Name]
 
-Select at least one Level 1 process that requires a more detailed design. Decompose it into subprocesses and show the movement and transformation of data within that process.
+#### 3.3.3 Level 2 — Process 3.0 "Process recording"
 
 | Field | Description |
 |---|---|
-| **Parent process ID and name** | [e.g., 2.0 — Process name from Level 1] |
-| **Related Project Plan subtask** | [T-## / WBS-#.#] |
-| **Related use case(s)** | [UC-##] |
-| **Related functional requirement(s)** | [FR-##] |
-| **Reason for decomposition** | [Why the process needs more detailed modeling] |
+| **Parent process ID and name** | 3.0 — Process recording |
+| **Related Project Plan subtask** | T-03–T-08; WBS-3.2, 3.4, 4.1, 5.1, 6.1, 6.2, 7.1, 8.2 |
+| **Related use case(s)** | UC-01 |
+| **Related functional requirement(s)** | FR-11–FR-18, FR-20–FR-24, FR-45, FR-46 |
+| **Reason for decomposition** | The riskiest process: data changes form at every step, unmasked text exists only in part of it, and checkpoints decide what repeats after a crash. |
 
-[Insert the Level 2 DFD showing the subprocesses of the selected parent process, relevant data stores, and labeled data flows.]
+```mermaid
+flowchart LR
+    C["Cloud STT / LLM"]
+    G["Remote diarization (not yet enabled)"]
+    D2[/"D2 Meetings"/]
+    D3[/"D3 Media files"/]
+    D4[/"D4 Jobs and checkpoints"/]
+    D5[/"D5 Transcripts and speakers"/]
+    D6[/"D6 Items and decisions"/]
+    S1("3.1 Schedule job")
+    S2("3.2 Extract audio")
+    S3("3.3 Transcribe")
+    S4("3.4 Diarize and align")
+    S5("3.5 Mask text")
+    S6("3.6 Extract items")
+    S7("3.7 Validate and store")
 
-<!-- Replace the placeholder above with your exported diagram, e.g.:
-![DFD Level 2](images/dfd_level_2.png)
--->
+    D4 -->|queued and interrupted jobs, checkpoints| S1
+    S1 -->|status, attempts, error| D4
+    S1 -->|resume stage| S2
+    D3 -->|recording| S2
+    S2 -->|16 kHz WAV, chunks| D3
+    S2 -->|audio checkpoint| D4
+    S2 -->|audio chunks| S3
+    S3 -.->|speech-only audio chunks| C
+    C -.->|timed segments| S3
+    S3 -->|raw segments, in memory| S4
+    S3 -->|raw segments, in memory, no speakers| S5
+    D2 -->|speaker-count hint| S4
+    S2 -->|audio| S4
+    S4 -.->|FLAC audio| G
+    G -.->|speaker turns| S4
+    S4 -->|turns checkpoint| D4
+    S4 -->|labelled raw segments, in memory| S5
+    S5 -->|masked segments, speakers| D5
+    S5 -->|masking checkpoint| D4
+    D5 -->|masked transcript| S6
+    S6 -.->|masked chunks| C
+    C -.->|JSON items| S6
+    S6 -->|raw items| S7
+    S7 -->|pending items, decisions| D6
+    S7 -->|extraction checkpoint| D4
+```
 
 | Subprocess ID | Subprocess name | Input data | Output data | Purpose |
 |---|---|---|---|---|
-| 2.1 | [Subprocess name] | [Incoming data] | [Outgoing data] | [Transformation performed] |
-| 2.2 | [Subprocess name] | [Incoming data] | [Outgoing data] | [Transformation performed] |
-| 2.3 | [Subprocess name] | [Incoming data] | [Outgoing data] | [Transformation performed] |
+| 3.1 | Schedule job | Jobs and checkpoints | Status, attempts, error; resume stage | Interrupted first, then by `queue_seq`; attempts; resume point (FR-13, FR-45, FR-46) |
+| 3.2 | Extract audio | Recording | WAV and chunks; audio checkpoint | FFmpeg to 16 kHz mono, chunked in cloud mode (FR-15) |
+| 3.3 | Transcribe | Audio chunks; cloud segments | Raw timed segments (memory only) | faster-whisper or Groq Whisper; silences cut before upload (FR-16) |
+| 3.4 | Diarize and align | Audio, speaker hint, raw segments; remote turns | Turns checkpoint; labelled segments | pyannote locally, remote service in cloud mode once enabled; segment gets the speaker with most overlap (FR-17) |
+| 3.5 | Mask text | Raw segments | Masked segments and speakers; checkpoint | Irreversible masking before any storage (FR-20) |
+| 3.6 | Extract items | Masked transcript | Raw items | Chunked prompts to Ollama or Groq; only masked text leaves (FR-21, NFR-04) |
+| 3.7 | Validate and store | Raw items | `pending` items, decisions; checkpoint | Schema check, re-mask LLM text, default priority Medium (FR-21, FR-22, FR-24) |
 
-[Adjust the example subprocess numbering to match the chosen parent process.]
-
-**Diagram notes:**  
-[Explain each subprocess and how data flows between them. Verify that all data flows crossing the Level 2 diagram boundary account for the inputs and outputs of the corresponding Level 1 process. Repeat this subsection for additional subtasks or use cases where further detail is needed.]
-
+**Diagram notes:**
+Transcript text lives only in worker memory from 3.3 to 3.5, so a crash there repeats transcription. In cloud mode 3.4 is skipped until remote diarization is deployed (FR-18). 3.6 reads only masked text and 3.7 masks the LLM answer again. **Balancing:** stores D2–D6 and the external flows match process 3.0 at Level 1.
 #### DFD Updates from Requirements Analysis
 
 | Diagram / process affected | Change from Requirements Specification | Reason for change | Related requirement or design component |
 |---|---|---|---|
-| [DFD level / process ID] | [Added / removed / modified data flow, entity, process, or data store] | [Reason based on the detailed design] | [FR-## / UC-## / CMP-##] |
-
-[Record the changes made to the original DFDs. If no revisions are needed, explain why the original diagrams remain consistent with the design.]
-
-<!--
-Before submission:
-- Replace all placeholders and remove illustrative-only connections and notes.
-- Explain every table and diagram.
-- Ensure the architecture and component diagrams agree and that each service has defined inputs and outputs.
-- Include a class diagram for each designed component.
-- Include a sequence or collaboration diagram for every use case.
-- Verify that DFDs balance across levels and include at least one Level 2 DFD.
-- Check traceability to the Project Plan and Requirements Specification.
-- Verify course-specific UML and DFD notation requirements.
--->
+| Level 0, Level 1 (3.0), Level 2 (3.4) | Added external entity "Remote diarization service" with flows audio → turns | Merged (PR #66, #71), not yet enabled. Pyannote cannot run in 512 MB; speakers in cloud mode come from a team GPU. RS FR-17/FR-18 and the Plan to be updated when enabled | FR-17, FR-18; CMP-05 |
+| Level 2, 3.4 | Renamed "Diarize (local)" to "Diarize and align"; runs in cloud mode once enabled | Same reason | FR-17, FR-18; CMP-04, CMP-05 |
+| Level 2, 3.3 | Flow to cloud is "speech-only audio chunks" | Silences are cut so Whisper does not invent text | FR-16; CMP-05 |
+| Level 2, 3.6 | Local LLM is Qwen 2.5 7B on Ollama; vLLM optional (Plan v1.1) | No CUDA-only setup; same OpenAI-compatible API | FR-22; CMP-07 |
+| Level 1, 2.0 → 3.0 | Only the job id passes to 3.0 (through the broker) | Free Redis is not persistent; all data is read from stores | FR-45, FR-46, NFR-13; CMP-04 |
