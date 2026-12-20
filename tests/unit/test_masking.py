@@ -187,6 +187,7 @@ def test_secret_in_spoken_form_is_masked(text: str, expected: str, kind: str) ->
         ("Mail Alice At Example Dot Com.", "Mail [e-mail masked]."),
         ("it is ayşe dot kaya at example dot com dot tr", "it is [e-mail masked]"),
         ("cc qa underscore team at my-site.co.uk please", "cc [e-mail masked] please"),
+        ("My email is john smith at example dot com.", "My email is [e-mail masked]."),
         ("write to alice@example dot com", "write to [e-mail masked]"),
         ("write to alice @ example.com", "write to [e-mail masked]"),
         (
@@ -215,6 +216,8 @@ def test_written_email_with_turkish_letters_is_masked_whole() -> None:
         "Sign up at www.example.com today.",
         "The bug is at models.py line 40.",
         "He works at Example. Come on Friday.",
+        "The API at api.example.com is down.",
+        "We looked at the docs and at example.ai too.",
     ],
 )
 def test_ordinary_at_is_not_an_email(text: str) -> None:
@@ -337,6 +340,26 @@ def test_a_long_transcript_is_masked_quickly() -> None:
     start = time.perf_counter()
     mask_text(text)
     assert time.perf_counter() - start < 2.0  # ~90 min meeting is far smaller than this
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a dot " * 20_000,
+        "to alice " * 20_000,
+        "x at " + "a." * 30_000,
+        "password" + " " * 20_000 + "x",
+        "password , " * 10_000,
+        "s . " * 20_000,
+    ],
+    ids=["dots", "names", "domain", "spaces", "commas", "letters"],
+)
+def test_repetitive_text_does_not_slow_masking_down(text: str) -> None:
+    import time
+
+    start = time.perf_counter()
+    mask_text(text)
+    assert time.perf_counter() - start < 2.0  # a backtracking regex needs up to a minute here
 
 
 # --- NFR-03: recall >= 90 % on the seeded set, precision reported -----------------------------
