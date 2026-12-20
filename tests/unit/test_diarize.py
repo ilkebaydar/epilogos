@@ -314,3 +314,62 @@ def test_local_without_pyannote_installed(monkeypatch: pytest.MonkeyPatch, wav: 
 def test_local_missing_audio_file(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         diarize(tmp_path / "missing.wav", None)
+
+
+# --------------------------------------------------------------------------- local, on the GPU
+
+
+class _DevicePipeline(_FakePipeline):
+    moved_to: ClassVar[list[str]] = []
+
+    def to(self, device: str) -> "_DevicePipeline":
+        _DevicePipeline.moved_to.append(device)
+        return self
+
+
+@pytest.fixture
+def fake_torch(
+    monkeypatch: pytest.MonkeyPatch, fake_pyannote: type[_FakePipeline]
+) -> types.SimpleNamespace:
+    """A ``torch`` whose CUDA can be switched on; devices are plain strings."""
+    torch = types.ModuleType("torch")
+    state = types.SimpleNamespace(cuda=True, moved_to=[])
+    torch.cuda = types.SimpleNamespace(is_available=lambda: state.cuda)  # type: ignore[attr-defined]
+    torch.device = str  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setattr(sys.modules["pyannote.audio"], "Pipeline", _DevicePipeline)
+    _DevicePipeline.moved_to = state.moved_to
+    return state
+
+
+def test_the_model_is_loaded_once_on_the_gpu(
+    monkeypatch: pytest.MonkeyPatch, fake_torch: types.SimpleNamespace, wav: Path
+) -> None:
+    _use_settings(
+        monkeypatch, inference_mode="local", hf_token=HF_TOKEN, diarization_device="cuda"
+    )
+    dz.load_local_model()
+    assert fake_torch.moved_to == ["cuda"]
+    assert diarize(wav, 2) == EXPECTED
+    assert len(_FakePipeline.loads) == 1
+    assert fake_torch.moved_to == ["cuda"]
+
+
+def test_cuda_that_is_missing_stops_with_a_clear_error(
+    monkeypatch: pytest.MonkeyPatch, fake_torch: types.SimpleNamespace
+) -> None:
+    _use_settings(
+        monkeypatch, inference_mode="local", hf_token=HF_TOKEN, diarization_device="cuda"
+    )
+    fake_torch.cuda = False
+    with pytest.raises(RuntimeError, match="DIARIZATION_DEVICE=cuda"):
+        dz.load_local_model()
+    assert _FakePipeline.loads == []  # said before the slow load
+
+
+@pytest.mark.usefixtures("local")
+def test_the_default_device_leaves_the_model_where_it_is(
+    fake_torch: types.SimpleNamespace, wav: Path
+) -> None:
+    diarize(wav, None)
+    assert fake_torch.moved_to == []

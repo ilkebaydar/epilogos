@@ -753,6 +753,58 @@ def test_stub_segments_are_not_merged(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [(s.start_ms, s.end_ms, s.text) for s in segments] == list(script)
 
 
+# --- merging after speakers are known (WBS-12.4, remote diarization)
+
+
+def _spoken(start_ms: int, end_ms: int, text: str, speaker: str | None = None) -> RawSegment:
+    return RawSegment(start_ms=start_ms, end_ms=end_ms, text=text, speaker=speaker)
+
+
+@respx.mock
+def test_cloud_with_remote_diarization_leaves_short_segments_apart(
+    monkeypatch: pytest.MonkeyPatch, chunks: list[AudioChunk]
+) -> None:
+    # Two people can be in one run of short segments: merging has to wait for the speakers.
+    _use_settings(
+        monkeypatch,
+        inference_mode="cloud",
+        inference_api_base=API_BASE,
+        inference_api_key=API_KEY,
+        stt_model="whisper-large-v3",
+        diarization_url="https://gpu.example.test",
+        diarization_token="unit-test-token-not-real",
+    )
+    invented = _item(1.0, 9.0, "Thank you.", no_speech_prob=0.9, avg_logprob=-1.4)
+    rows = _transcribe_items(chunks, [_item(0, 0.4, "Ready"), _item(0.5, 0.9, "yes"), invented])
+    assert rows == [(0, 400, "Ready"), (500, 900, "yes")]  # silence is still dropped
+
+
+def test_merge_short_segments_never_joins_different_speakers() -> None:
+    segments = [
+        _spoken(0, 400, "we", "Speaker 1"),
+        _spoken(400, 800, "agree", "Speaker 1"),
+        _spoken(800, 1200, "yes", "Speaker 2"),
+        _spoken(1200, 1600, "okay", None),
+        _spoken(1600, 2000, "fine", "Speaker 1"),
+    ]
+    before = [s.model_copy() for s in segments]
+
+    assert tr.merge_short_segments(segments) == [
+        _spoken(0, 800, "we agree", "Speaker 1"),
+        _spoken(800, 1200, "yes", "Speaker 2"),
+        _spoken(1200, 1600, "okay", None),
+        _spoken(1600, 2000, "fine", "Speaker 1"),
+    ]
+    assert segments == before  # pure: the input is not changed
+
+
+def test_merge_short_segments_without_speakers_merges_as_before() -> None:
+    # What is left when the remote service is off: the same transcript as plain cloud mode.
+    segments = [_spoken(0, 400, "we"), _spoken(400, 800, "agree")]
+    assert tr.merge_short_segments(segments) == [_spoken(0, 800, "we agree")]
+    assert tr.merge_short_segments([]) == []
+
+
 # --------------------------------------------------------------------------- local
 
 
