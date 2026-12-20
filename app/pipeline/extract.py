@@ -7,11 +7,13 @@ ensures ``priority`` defaults to ``"Medium"``, and passes every returned text fi
 ``mask_text`` before returning (FR-21).
 """
 
+import json
 import logging
 import re
 
 from app.pipeline.masking import mask_text
 from app.pipeline.prompts import build_extraction_messages
+from app.pipeline.prompts import extraction as prompt_module
 from app.pipeline.types import RawSegment
 from app.schemas.extraction import (
     ActionItemDraft,
@@ -27,6 +29,7 @@ MAX_CHUNK_CHARS = 8000
 CHUNK_OVERLAP_SEGMENTS = 2
 
 _WHITESPACE_RE = re.compile(r"\s+")
+_WORD_RE = re.compile(r"[a-z0-9]+")
 
 
 def extract(segments: list[RawSegment]) -> ExtractionResult:
@@ -36,10 +39,16 @@ def extract(segments: list[RawSegment]) -> ExtractionResult:
         return ExtractionResult(action_items=[], decisions=[])
 
     chunks = _chunk_lines(lines, max_chars=MAX_CHUNK_CHARS, overlap=CHUNK_OVERLAP_SEGMENTS)
-    chunk_results = [
-        structured_completion(build_extraction_messages(chunk), ExtractionResult)
-        for chunk in chunks
-    ]
+    chunk_results = []
+    dropped = 0
+    for chunk in chunks:
+        answer = structured_completion(build_extraction_messages(chunk), ExtractionResult)
+        kept = _drop_copied_examples(answer, chunk)
+        dropped += _count(answer) - _count(kept)
+        chunk_results.append(kept)
+    if dropped:
+        # The count only: the items themselves could quote the transcript.
+        logger.info("Dropped %d item(s) copied from the prompt examples", dropped)
     merged = _merge_results(chunk_results)
     final_result = _mask_extraction_result(merged)
     logger.debug(
@@ -91,6 +100,55 @@ def _chunk_lines(lines: list[str], *, max_chars: int, overlap: int) -> list[str]
         start = max(start + 1, end - safe_overlap)
 
     return chunks
+
+
+def _count(result: ExtractionResult) -> int:
+    return len(result.action_items) + len(result.decisions)
+
+
+def _example_keys() -> tuple[set[str], set[str]]:
+    """Normalised action titles and decision statements of the few-shot examples' outputs.
+
+    Read at call time, so a swapped prompt module (scripts/eval_extraction.py) is honoured.
+    """
+    titles: set[str] = set()
+    statements: set[str] = set()
+    for example in prompt_module.FEW_SHOT_EXAMPLES:
+        output = json.loads(example.output_json)
+        titles.update(_normalize_key(item["title"]) for item in output.get("action_items", []))
+        statements.update(
+            _normalize_key(decision["statement"]) for decision in output.get("decisions", [])
+        )
+    return titles, statements
+
+
+def _said_in(text: str, chunk_words: set[str]) -> bool:
+    """Every content word of ``text`` (three letters or more) occurs in the chunk."""
+    words = {word for word in _WORD_RE.findall(text.lower()) if len(word) >= 3}
+    return words <= chunk_words
+
+
+def _drop_copied_examples(result: ExtractionResult, chunk: str) -> ExtractionResult:
+    """Drop items equal to a few-shot example's item that the chunk itself does not mention.
+
+    A small model (qwen2.5:7b) sometimes returns an example's item for a meeting that never said
+    it, despite the prompt rule against it. An example item the meeting really says is kept.
+    """
+    titles, statements = _example_keys()
+    chunk_words = set(_WORD_RE.findall(chunk.lower()))
+    return ExtractionResult(
+        action_items=[
+            item
+            for item in result.action_items
+            if _normalize_key(item.title) not in titles or _said_in(item.title, chunk_words)
+        ],
+        decisions=[
+            decision
+            for decision in result.decisions
+            if _normalize_key(decision.statement) not in statements
+            or _said_in(decision.statement, chunk_words)
+        ],
+    )
 
 
 def _normalize_key(text: str) -> str:
