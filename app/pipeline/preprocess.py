@@ -7,6 +7,8 @@
   ``work_dir/audio.wav`` as 16 kHz mono 16-bit PCM (FR-15). With ``chunk_for_cloud`` the audio is
   cut into ``chunk_NNN.wav`` files that each stay under the STT provider's 25 MB upload limit;
   ``offset_ms`` is where each chunk starts in the recording.
+- ``compress_audio(wav_path, out_path)``: a lossless, smaller copy of the audio (FLAC in Matroska)
+  to send to the remote diarization service, which opens it with ``extract_audio``.
 
 Uploads are untrusted: FFmpeg may only read the local file itself, with one of our demuxers
 (``INPUT_GUARD``), so a crafted file such as an HLS playlist cannot make it open URLs or other
@@ -150,6 +152,23 @@ def extract_audio(media_path: Path, work_dir: Path, *, chunk_for_cloud: bool) ->
     if not chunk_for_cloud:
         return [AudioChunk(path=audio, offset_ms=0)]
     return split_wav(audio, work_dir, CHUNK_SECONDS)
+
+
+def compress_audio(wav_path: Path, out_path: Path) -> Path:
+    """Write ``wav_path`` as FLAC in a Matroska file (``.mka``), which INPUT_GUARD accepts."""
+    result = _run(
+        [
+            FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            *INPUT_GUARD, "-i", str(wav_path),
+            "-map", "0:a:0", "-map_metadata", "-1", "-c:a", "flac", "-f", "matroska",
+            str(out_path),
+        ],
+        timeout=FFMPEG_TIMEOUT_S,
+    )
+    if result.returncode != 0:
+        out_path.unlink(missing_ok=True)
+        raise RuntimeError(f"ffmpeg could not compress the audio: {_tail(result.stderr)}")
+    return out_path
 
 
 def split_wav(wav_path: Path, out_dir: Path, chunk_seconds: int) -> list[AudioChunk]:

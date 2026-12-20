@@ -6,6 +6,7 @@ diarization itself is a fake the test can hold and release.
 
 import asyncio
 import logging
+import os
 import threading
 import time
 from collections.abc import AsyncIterator, Iterator
@@ -104,7 +105,8 @@ async def _until(client: httpx.AsyncClient, job_id: str, *statuses: str) -> dict
 
 
 def _files(folder: Path) -> list[Path]:
-    return [p for p in folder.rglob("*") if p.is_file()]
+    # os.walk: a folder the worker deletes meanwhile is skipped, not an error.
+    return [Path(root, name) for root, _, names in os.walk(folder) for name in names]
 
 
 # --------------------------------------------------------------------------- a job
@@ -204,6 +206,7 @@ async def test_the_waiting_line_is_limited(
     assert int(full.headers["Retry-After"]) > 0
     assert (await client.get(f"/jobs/{ID_D}")).status_code == 404
     assert len(_files(work)) == 3
+    fake.gate.set()
 
 
 async def test_delete(client: httpx.AsyncClient, fake: FakeDiarization, work: Path) -> None:
@@ -528,3 +531,13 @@ def test_a_second_service_on_the_same_port_stops_before_touching_anything(
 
 def test_the_work_folder_belongs_to_one_port() -> None:
     assert srv.work_folder(8200) != srv.work_folder(8201)
+
+
+def test_ctrl_c_is_a_normal_stop(
+    started: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupted(_self: Any, sockets: list[Any]) -> None:
+        raise KeyboardInterrupt  # what uvicorn does after its own clean shutdown
+
+    monkeypatch.setattr(srv.uvicorn.Server, "run", interrupted)
+    assert srv.main(["--port", "0"]) == 0

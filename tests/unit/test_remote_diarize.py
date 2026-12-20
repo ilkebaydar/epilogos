@@ -242,7 +242,7 @@ def test_a_computer_that_is_off_means_no_speakers(
     assert [s.speaker for s in assign_speakers(segments, turns)] == [None]
 
 
-@pytest.mark.parametrize("status", [429, 500, 502, 503, 504, 530])
+@pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504, 530])
 def test_tunnel_and_server_errors_are_retried(
     service: Any, audio: Path, clock: Clock, status: int
 ) -> None:

@@ -742,7 +742,7 @@ def test_cloud_maximum_length_uses_the_later_end_of_overlapping_segments() -> No
         RawSegment(start_ms=0, end_ms=tr.MERGE_MAX_LENGTH_MS + 1, text="one two"),
         RawSegment(start_ms=500, end_ms=900, text="three"),
     ]
-    assert tr._merge_short_segments(segments) == segments
+    assert tr.merge_short_segments(segments) == segments
 
 
 def test_stub_segments_are_not_merged(monkeypatch: pytest.MonkeyPatch) -> None:
