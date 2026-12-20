@@ -56,3 +56,4 @@ AYARLAR
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
+| 2026-12-20 | Furkan Kural | 12.4 | Claude Code / Opus 5.5 | 4.7K | 82.1K | 5.2M / 210.3K | $4.38 | usage report of the session (Claude desktop app), read before the PR | not opened yet |
