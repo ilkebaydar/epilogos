@@ -84,7 +84,7 @@ Each local variant ran twice with the same output both times. Not checked: Rende
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-20 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 76 | 25,933 | 8,128,932 / 29,348 | n/a (see below) | Claude Code session file (session `bac4d8c3`): `usage` of the 30 responses from 2026-12-20T11:44:42Z (P1) to 12:02:12Z (writing this log) | <#> |
+| 2026-12-20 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 76 | 25,933 | 8,128,932 / 29,348 | n/a (see below) | Claude Code session file (session `bac4d8c3`): `usage` of the 30 responses from 2026-12-20T11:44:42Z (P1) to 12:02:12Z (writing this log) | #68 |
 
 This work ran in the same long session as the AMI measurement, so the session totals from
 `ccusage` cannot be split. The row sums the `usage` Claude Code recorded for each response of this
