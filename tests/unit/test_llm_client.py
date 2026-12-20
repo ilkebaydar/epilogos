@@ -13,7 +13,7 @@ from instructor.core.exceptions import InstructorRetryException
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
-from app.services.llm_client import structured_completion
+from app.services.llm_client import MAX_RATE_LIMIT_RETRIES, structured_completion
 
 
 class _NestedItem(BaseModel):
@@ -498,6 +498,90 @@ def test_transient_provider_errors_are_retried_with_backoff(
     assert route.call_count == 2
     assert len(sleeps) == 1
     assert result.summary == "Recovered"
+
+
+def _groq_unparsable_output(code: str, message: str) -> httpx.Response:
+    return httpx.Response(
+        400,
+        json={
+            "error": {
+                "message": message,
+                "type": "invalid_request_error",
+                "code": code,
+                "failed_generation": "MODEL_OUTPUT_THAT_MUST_NOT_BE_LOGGED",
+            }
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ("json_validate_failed", "Failed to generate JSON. Please adjust your prompt."),
+        ("json_validate_failed", "Failed to validate JSON. Please adjust your prompt."),
+        ("tool_use_failed", "Failed to call a function. Please adjust your prompt."),
+        (
+            "output_parse_failed",
+            "Parsing failed. The model generated output that could not be parsed.",
+        ),
+    ],
+    ids=["generate-json", "validate-json", "tool-use", "output-parse"],
+)
+def test_groq_unparsable_structured_output_is_retried(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, code: str, message: str
+) -> None:
+    sleeps = _cloud_env(monkeypatch)
+    with caplog.at_level(logging.DEBUG), respx.mock() as mock:
+        route = mock.post("https://api.example.com/v1/chat/completions").mock(
+            side_effect=[
+                _groq_unparsable_output(code, message),
+                httpx.Response(200, json=_json_answer("llama-3.3-70b-versatile", _VALID_ARGS)),
+            ]
+        )
+        result = structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
+
+    assert route.call_count == 2
+    assert len(sleeps) == 1
+    assert result.summary == "Recovered"
+    assert "MODEL_OUTPUT_THAT_MUST_NOT_BE_LOGGED" not in caplog.text
+
+
+def test_groq_unparsable_structured_output_gives_up_after_the_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _cloud_env(monkeypatch)
+    with respx.mock() as mock:
+        route = mock.post("https://api.example.com/v1/chat/completions").mock(
+            return_value=_groq_unparsable_output(
+                "json_validate_failed", "Failed to generate JSON. Please adjust your prompt."
+            )
+        )
+        with pytest.raises(openai.BadRequestError):
+            structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
+
+    assert route.call_count == MAX_RATE_LIMIT_RETRIES + 1
+
+
+def test_other_400_codes_are_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    sleeps = _cloud_env(monkeypatch)
+    with respx.mock() as mock:
+        route = mock.post("https://api.example.com/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "message": "The model does not exist.",
+                        "type": "invalid_request_error",
+                        "code": "model_not_found",
+                    }
+                },
+            )
+        )
+        with pytest.raises(openai.BadRequestError):
+            structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
+
+    assert route.call_count == 1
+    assert sleeps == []
 
 
 def test_client_errors_other_than_429_are_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
