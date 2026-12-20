@@ -267,9 +267,21 @@ def test_extract_merges_and_deduplicates_across_chunks(
 
     monkeypatch.setattr(extract_mod, "structured_completion", _fake_completion)
 
+    # Each segment is its own chunk. Both name the CI pipeline and PostgreSQL 16, which are also
+    # in the prompt examples: items a meeting really says must not be dropped as copies.
     segments = [
-        RawSegment(start_ms=0, end_ms=2000, text="A" * 60, speaker="Speaker 1"),
-        RawSegment(start_ms=2000, end_ms=4000, text="B" * 60, speaker="Speaker 2"),
+        RawSegment(
+            start_ms=0,
+            end_ms=2000,
+            text="Update CI pipeline, use PostgreSQL 16.",
+            speaker="Speaker 1",
+        ),
+        RawSegment(
+            start_ms=2000,
+            end_ms=4000,
+            text="Update CI pipeline, use PostgreSQL 16!",
+            speaker="Speaker 2",
+        ),
     ]
 
     result = extract_mod.extract(segments)
@@ -471,3 +483,130 @@ def test_extract_masks_transcript_again_before_the_llm_call_nfr04_ac15(
     assert seeded_mail not in captured[0]
     assert "[API key masked]" in captured[0]
     assert "[e-mail masked]" in captured[0]
+
+
+# --------------------------------------------------------------------------- copied examples
+
+
+def _answer_with(actions: list[dict[str, Any]], decisions: list[dict[str, Any]]) -> Any:
+    def _fake_completion(
+        messages: list[dict[str, Any]], response_model: type[ExtractionResult]
+    ) -> ExtractionResult:
+        return ExtractionResult.model_validate({"action_items": actions, "decisions": decisions})
+
+    return _fake_completion
+
+
+_COPIED_ACTION = {
+    "title": "Share the e-mail template",
+    "description": "Share the password reset e-mail template with Can.",
+    "priority": "Medium",
+    "assignee_name": "Zeynep",
+}
+_COPIED_DECISION = {"statement": "Use PostgreSQL 16", "rationale": "Needed for JSONB and UUID."}
+_REAL_ACTION = {
+    "title": "Survey employees for tablets",
+    "description": "Ask every employee whether they need a tablet.",
+    "priority": "Medium",
+    "assignee_name": "Speaker 2",
+}
+
+
+def test_extract_drops_items_copied_from_the_prompt_examples(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A small model may return an example's item for a meeting that never said it."""
+    import app.pipeline.extract as extract_mod
+
+    monkeypatch.setattr(
+        extract_mod,
+        "structured_completion",
+        _answer_with([_REAL_ACTION, _COPIED_ACTION], [_COPIED_DECISION]),
+    )
+
+    result = extract_mod.extract(
+        [
+            RawSegment(
+                start_ms=0,
+                end_ms=4000,
+                text="Please survey the employees about tablets.",
+                speaker="Speaker 1",
+            )
+        ]
+    )
+
+    assert [item.title for item in result.action_items] == ["Survey employees for tablets"]
+    assert result.decisions == []
+
+
+def test_extract_keeps_an_example_item_when_the_meeting_really_says_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.pipeline.extract as extract_mod
+
+    monkeypatch.setattr(
+        extract_mod, "structured_completion", _answer_with([_COPIED_ACTION], [_COPIED_DECISION])
+    )
+
+    result = extract_mod.extract(
+        [
+            RawSegment(
+                start_ms=0,
+                end_ms=4000,
+                text="We use PostgreSQL 16. Can you share the e-mail template with the team?",
+                speaker="Speaker 1",
+            )
+        ]
+    )
+
+    assert [item.title for item in result.action_items] == ["Share the e-mail template"]
+    assert [d.statement for d in result.decisions] == ["Use PostgreSQL 16"]
+
+
+def test_extract_checks_copied_examples_against_the_chunk_the_item_came_from(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The words must be in the same chunk: another part of the meeting does not count."""
+    import app.pipeline.extract as extract_mod
+
+    calls: list[int] = []
+
+    def _first_chunk_copies(
+        messages: list[dict[str, Any]], response_model: type[ExtractionResult]
+    ) -> ExtractionResult:
+        calls.append(1)
+        actions = [_COPIED_ACTION] if len(calls) == 1 else []
+        return ExtractionResult.model_validate({"action_items": actions, "decisions": []})
+
+    monkeypatch.setattr(extract_mod, "structured_completion", _first_chunk_copies)
+    monkeypatch.setattr(extract_mod, "MAX_CHUNK_CHARS", 60)
+    monkeypatch.setattr(extract_mod, "CHUNK_OVERLAP_SEGMENTS", 0)
+
+    result = extract_mod.extract(
+        [
+            RawSegment(start_ms=0, end_ms=1000, text="We talked about tablets.", speaker="S1"),
+            RawSegment(start_ms=1000, end_ms=2000, text="Wi-Fi for everyone.", speaker="S2"),
+            RawSegment(start_ms=2000, end_ms=3000, text="Share the e-mail template.", speaker="S1"),
+        ]
+    )
+
+    # The item came from the first chunk; its words are only in the second one.
+    assert len(calls) == 2
+    assert result.action_items == []
+
+
+def test_extract_logs_how_many_copied_items_were_dropped_without_their_text(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import app.pipeline.extract as extract_mod
+
+    monkeypatch.setattr(
+        extract_mod, "structured_completion", _answer_with([_COPIED_ACTION], [_COPIED_DECISION])
+    )
+
+    with caplog.at_level(logging.INFO, logger="app.pipeline.extract"):
+        extract_mod.extract([RawSegment(start_ms=0, end_ms=1000, text="Hello team.")])
+
+    assert "2 item(s) copied from the prompt examples" in caplog.text
+    assert "e-mail template" not in caplog.text
+    assert "PostgreSQL" not in caplog.text
