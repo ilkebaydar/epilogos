@@ -10,7 +10,7 @@
 | **Group members** | Furkan Kural — 150210056, İlke Başak Baydar — 150140709, Muhammed Yunus Doğru — 150210092, Mehmet Enes Tekgöz — 150210089, Abdul Akhundzada — 150220926 |
 | **Instructor** | Ayşe Tosun Kühn, Tolga Ovatman |
 | **Submission date** | 2026-11-29 |
-| **Document version** | 2.0 |
+| **Document version** | 2.1 |
 
 ---
 
@@ -20,6 +20,7 @@
 |---|---|---|---|---|---|
 | 1.0 | 2026-11-08 | 4 Bytes | All | Added | Initial Requirements Specification baseline. |
 | 2.0 | 2026-11-29 | 4 Bytes | Sections 1–3, 4, 5 | Updated / Added | Shortened SRS to meet word count limit; added User Interface Model and Flow Diagrams. |
+| 2.1 | 2026-12-20 | İlke Başak Baydar | Section 2 (NFR-15), Section 5 | Updated | NFR-15 is measured with an LLM judge on AMI samples instead of DeepEval (Plan v1.1, §1.4); the 0.80 target is unchanged. Models named in Section 5: Groq `whisper-large-v3` (cloud STT), Groq `openai/gpt-oss-120b` (cloud extraction), Qwen 2.5 7B on a local LLM server instead of vLLM (local extraction). |
 
 ---
 
@@ -112,7 +113,7 @@ Each requirement links to its Project Plan task(s) and deliverable(s).
 | NFR-12 | Compatibility | UI **shall** work on current Chrome/Firefox across desktop and tablet viewports. | All pages | Manual check. |
 | NFR-13 | Reliability | Job state **shall** survive worker restarts. | FR-10–FR-14, FR-45, FR-46 | Restart test. |
 | NFR-14 | AI quality | With WBS-6.3 defaults on AMI headset-mix, WER **shall** be ≤ 25% and DER ≤ 30%. | FR-16, FR-17 | Benchmark. |
-| NFR-15 | AI quality | On AMI/QMSum/MeetingBank samples, DeepEval faithfulness **shall** be ≥ 0.80. | FR-22–FR-24 | DeepEval run. |
+| NFR-15 | AI quality | On AMI samples, the faithfulness of extracted items **shall** be ≥ 0.80. | FR-22–FR-24 | LLM-judge run, reported with the judge model. |
 | NFR-16 | Maintainability | Backend line coverage **shall** be ≥ 70%, with CI required to merge. | Backend | CI coverage gate. |
 | NFR-17 | Security | Passwords < 8 characters **shall** be rejected (no other composition rules). | FR-01 | 7-char password test. |
 | NFR-18 | Security | Meeting endpoints **shall** enforce ownership/sharing and role, blocking ID enumeration. | FR-37, FR-41, FR-44 | `tests/security/` cross-user tests. |
@@ -121,7 +122,7 @@ Each requirement links to its Project Plan task(s) and deliverable(s).
 
 **Non-functional requirement notes / assumptions:**  
 - **Environments & Constraints:** Chrome/Firefox on desktop/tablet; A-01–A-04 and CON-01–CON-05 (Section 1) apply.
-- **Terms & Sources:** *Recall* (NFR-03) = detected share of seeded secrets; *precision* = true-positive share. Sources: Plan §1.4, WBS-1.3/6.3/7.1 and CR-01.
+- **Terms & Sources:** *Recall* (NFR-03) = detected share of seeded secrets; *precision* = true-positive share. *Faithfulness* (NFR-15) = share of extracted items that the transcript supports, judged by a hosted model from another family than the extractor (`qwen/qwen3.8-27b` for cloud `openai/gpt-oss-120b` output, `openai/gpt-oss-20b` for local Qwen 2.5 7B output). Sources: Plan §1.4, WBS-1.3/6.3/7.1/8.2 and CR-01.
 
 ---
 
@@ -590,8 +591,8 @@ Crow's foot notation; PostgreSQL target, refining WBS-1.1 (physical details belo
 | API → worker | Celery/Redis JSON, `job_id` only | Free Redis is not persistent | No text or secrets; queue rebuilt from `JOB` (FR-46). |
 | Pipeline audio | 16 kHz mono WAV, chunked in cloud | STT/diarization input | Offsets shifted; checkpointed (FR-45). |
 | Segments/turns | JSON `{start_ms, end_ms, text, speaker}` | One schema, no document DB | Unmasked text only in worker memory (FR-20). |
-| LLM extraction | OpenAI Chat Completions + Instructor | Same API in both modes | Masked input (NFR-04); schema check (FR-24); re-masked output (FR-21); NFR-19. |
-| Cloud STT | OpenAI multipart transcription | Free hosted Whisper | Demos only (A-04); no speakers (FR-18). |
+| LLM extraction | OpenAI Chat Completions + Instructor | Same API in both modes: Groq `openai/gpt-oss-120b` (cloud), Qwen 2.5 7B on a local server (local) | Masked input (NFR-04); schema check (FR-24); re-masked output (FR-21); NFR-19. |
+| Cloud STT | OpenAI multipart transcription | Groq `whisper-large-v3` (free tier) | Demos only (A-04); no speakers (FR-18). |
 | Jira Cloud | REST v3 JSON, Basic auth | Official API | Priority, account ID, parent (FR-32, FR-33); `export_ref` idempotency (FR-35); backoff (FR-36). |
 
 **Effect on components:** Pydantic validates every boundary; job state in PostgreSQL survives Redis restarts (FR-45, FR-46); no unmasked text is stored or sent (FR-20, NFR-04).
@@ -645,7 +646,7 @@ Decomposes Process 3.0 into seven pipeline subprocesses.
 | 3.3 Transcribe | faster-whisper (local) or cloud STT segments | Audio; cloud segments | Raw segments → 3.4 (local) or 3.5 (cloud); chunks → cloud |
 | 3.4 Diarize (local) | pyannote.audio speaker alignment | Audio; segments; hint (D2) | Turns (D4); labelled raw segments → 3.5 |
 | 3.5 Mask text | Irreversibly mask sensitive data | Raw segments | Masked segments/speakers (D5); checkpoint (D4) |
-| 3.6 Extract | Chunked masked transcript → local vLLM or cloud LLM | Masked text (D5); cloud items | Masked chunks → cloud; raw JSON → 3.7 |
+| 3.6 Extract | Chunked masked transcript → local LLM server or cloud LLM (Groq) | Masked text (D5); cloud items | Masked chunks → cloud; raw JSON → 3.7 |
 | 3.7 Validate | Re-mask LLM text, schema check, default Medium | Raw JSON | `pending` items/decisions (D6); checkpoint (D4) |
 
 **Balancing & guarantees:** Inputs and outputs match Process 3.0 (`D4*` repeats D4). Unmasked text stays in memory from 3.3 to 3.5 and 3.7 re-masks outputs (FR-20, FR-21); crashes before masking repeat transcription, later ones resume from checkpoints (FR-45, FR-46); cloud mode skips 3.4 (FR-18).
