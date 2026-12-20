@@ -1,5 +1,5 @@
 # AI log — wbs-12.4-remote-diarization-stages
-Member: Mehmet Enes Tekgöz · WBS: 12.4 · PR: <link when opened>
+Member: Mehmet Enes Tekgöz · WBS: 12.4 · PR: https://github.com/ilkebaydar/epilogos/pull/71
 
 Follow-up to #66 (Furkan): the parts listed for Enes under "Needed from others".
 
