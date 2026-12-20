@@ -263,6 +263,7 @@ def test_test_connection_endpoint_records_result_and_handles_unconfigured_ac21(
     assert res.json() == {
         "ok": False,
         "message": "Jira rejected the API token (401 Unauthorized).",
+        "issue_types": [],
     }
     assert seen_tokens == ["bad-token-123"]
 
@@ -275,11 +276,15 @@ def test_test_connection_endpoint_records_result_and_handles_unconfigured_ac21(
     monkeypatch.setattr(
         jira.jira_client,
         "test_connection",
-        lambda cfg: JiraTestResult(ok=True, message="Connected to EPI (Task)."),
+        lambda cfg: JiraTestResult(
+            ok=True, message="Connected to EPI (Task).", issue_types=["Task", "Story"]
+        ),
     )
     ok_res = client.post("/api/jira/connection/test")
     assert ok_res.status_code == 200
     assert ok_res.json()["ok"] is True
+    # The page fills its issue-type list from these (a Jira in another language has other names).
+    assert ok_res.json()["issue_types"] == ["Task", "Story"]
     assert client.get("/api/jira/connection").json()["last_test_result"] == "ok"
 
 
@@ -334,6 +339,8 @@ def test_ui07_admin_jira_page_and_script_served() -> None:
     assert js_res.status_code == 200
     assert "/api/jira/connection" in js_res.text
     assert "/api/jira/connection/test" in js_res.text
+    # The issue-type list is filled from the project's real types after a test.
+    assert "result.issue_types" in js_res.text
 
 
 def test_export_endpoint_enforces_auth_and_meeting_access_and_exports_approved(
