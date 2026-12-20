@@ -1,5 +1,5 @@
 # AI log — wbs-12.4-llm-json-schema
-Member: İlke Başak Baydar · WBS: 12.4 · Branch: `fix/wbs-12.4-llm-json-schema` · PR: <#>
+Member: İlke Başak Baydar · WBS: 12.4 · Branch: `fix/wbs-12.4-llm-json-schema` · PR: #68
 
 Planned: W9 (2026-12-21) · Delivered: 2026-12-20
 
@@ -52,6 +52,21 @@ item #67 was written for). The AI stopped and proposed choosing the mode per inf
 the tool and no `response_format` (2 failed before the change). Checked again for real, see below.
 **Kept / changed / rejected:** <to fill after review>
 
+### P5 — 2026-12-20 · Claude Code (claude-opus-5-5)
+**Prompt:**
+> tamam, bitince hakem adımını çalıştırırız. şimdi enes şöyle yazmış: [Enes's reply: yes, add it
+> to #68; `FakeLLM.handle` is the only place that reads `tools`; keep the tool-call answer when the
+> request has `tools`, otherwise answer with plain JSON in `message.content` and
+> `finish_reason: "stop"`]
+
+**Result:** CI on #68 had failed in the acceptance scenarios (#21, merged after this branch was
+created): `FakeLLM` in `tests/acceptance/steps/extraction.py` (Enes's file, changed with his
+approval) read `body["tools"]`, which cloud-mode requests no longer have (`KeyError: 'tools'`).
+After a rebase on `project-template`, `FakeLLM` answers a tool call when the request has `tools`
+and a JSON message otherwise. `pytest tests/acceptance tests/e2e` against the local Postgres
+(`epilogos_test`): 59 passed.
+**Kept / changed / rejected:** <to fill after review>
+
 ## Checks with real models (2026-12-20)
 
 | Run | Old prompt | New prompt (#67) |
@@ -69,6 +84,7 @@ Each local variant ran twice with the same output both times. Not checked: Rende
 |---|---|
 | `app/services/llm_client.py` | `_structured_output_mode`: JSON schema in cloud mode, tool calls in local mode. |
 | `tests/unit/test_llm_client.py` | Fake answers as JSON (cloud) or tool call (local); two tests for the request format per mode. |
+| `tests/acceptance/steps/extraction.py` (Enes, with his approval) | `FakeLLM` answers JSON when the request has no `tools`. |
 | `docs/ai-prompts/wbs-12.4-llm-json-schema.md` | This log. |
 
 ## Test results (2026-12-20, local)
@@ -79,6 +95,8 @@ Each local variant ran twice with the same output both times. Not checked: Rende
 | `pytest tests/unit/test_llm_client.py` | 17 passed |
 | `ruff check .` | All checks passed |
 | `pytest tests/unit` | 839 passed, 1 skipped, 1 failed: `test_render_start.py::test_when_one_process_stops_the_other_is_stopped_and_the_script_fails`, Windows only, not related to this change |
+| after the rebase on #21: `pytest tests/acceptance tests/e2e` (local Postgres) | 59 passed |
+| after the rebase on #21: `pytest tests/unit` | 878 passed, 1 skipped, 1 failed (the same Windows-only test) |
 
 ## Token usage
 
