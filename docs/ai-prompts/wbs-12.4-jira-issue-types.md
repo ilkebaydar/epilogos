@@ -1,5 +1,5 @@
 # AI log — wbs-12.4-jira-issue-types
-Member: İlke Başak Baydar · WBS: 12.4 · Branch: `fix/wbs-12.4-jira-issue-types` · PR: <#>
+Member: İlke Başak Baydar · WBS: 12.4 · Branch: `fix/wbs-12.4-jira-issue-types` · PR: #73
 
 Planned: W9 (2026-12-21) · Delivered: 2026-12-20
 
@@ -109,10 +109,10 @@ and only added. CONTRACTS.md is not my file, so the PR asks its owner to add it.
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-20 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 176 | 38,091 | 17,886,049 / 70,897 | n/a | Claude Code session file (session `bac4d8c3`): `usage` of the 58 responses from 2026-12-20T14:46:08Z to 16:29:52Z (Jira sandbox setup, P1–P3, manual export test) | <#> |
-| 2026-12-20 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 20 | 9,488 | 447,195 / 85,945 | n/a | Same file: 7 responses from 16:29:52Z to 18:05:48Z (P4, stopping the local stack) | <#> |
-| 2026-12-20 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 44 | 15,919 | 2,916,403 / 79,378 | n/a | Same file: 21 responses from 18:05:48Z to 18:14:05Z (P5) | <#> |
-| 2026-12-20 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 18 | 5,688 | 1,388,258 / 9,791 | n/a | Same file: 8 responses from 18:14:05Z to 18:16:53Z (rebase onto `project-template`, line fix, this log) | <#> |
+| 2026-12-20 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 176 | 38,091 | 17,886,049 / 70,897 | n/a | Claude Code session file (session `bac4d8c3`): `usage` of the 58 responses from 2026-12-20T14:46:08Z to 16:29:52Z (Jira sandbox setup, P1–P3, manual export test) | #73 |
+| 2026-12-20 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 20 | 9,488 | 447,195 / 85,945 | n/a | Same file: 7 responses from 16:29:52Z to 18:05:48Z (P4, stopping the local stack) | #73 |
+| 2026-12-20 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 44 | 15,919 | 2,916,403 / 79,378 | n/a | Same file: 21 responses from 18:05:48Z to 18:14:05Z (P5) | #73 |
+| 2026-12-20 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 18 | 5,688 | 1,388,258 / 9,791 | n/a | Same file: 8 responses from 18:14:05Z to 18:16:53Z (rebase onto `project-template`, line fix, this log) | #73 |
 
 Responses are counted once per message id. The session also held other work (PR reviews, local
 setup), which is logged in the files of those branches.
