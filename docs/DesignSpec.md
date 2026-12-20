@@ -114,35 +114,66 @@ Constraints: on Render's free plan the API and worker share one 512 MB, 0.1 CPU 
 
 ### 2.2 Component (Package) Diagram
 
-
 ```mermaid
 flowchart TB
-    FE["Frontend App / UI"]
+    UI["CMP-01: Web UI<br/>app/api/pages.py, templates, static/js"]
 
-    subgraph Backend["Backend App"]
-        API["Request handling / service entry point"]
-        AUTH["CMP-01: Auth Service"]
-        REC["CMP-02: Recommendation Service"]
-        MOV["CMP-03: Movie Service"]
+    subgraph Backend["Epilogos backend"]
+        AUTH["CMP-02: Auth and Access Control<br/>auth, users, shares, deps, core.security"]
+        MEET["CMP-03: Meeting and Media<br/>meetings, transcript, services.uploads"]
+        JOB["CMP-04: Job Orchestration<br/>workers.*, api.jobs"]
+        SPEECH["CMP-05: Speech Pipeline<br/>preprocess, speech, transcribe, diarize, align"]
+        MASK["CMP-06: Masking<br/>pipeline.masking"]
+        EXT["CMP-07: Extraction<br/>extract, prompts, services.llm_client"]
+        REV["CMP-08: Review and Jira Export<br/>items, jira, export_service, jira_client, core.crypto"]
+        DATA["CMP-09: Persistence<br/>db.models, db.session, Alembic"]
     end
 
-    DB[("Database")]
-    LB["Letterboxd"]
-    FB["Firebase"]
+    DB[("PostgreSQL")]
+    Q[("Redis")]
+    Jira["Jira Cloud"]
+    AI["Groq / local models / diarization service"]
 
-    FE -->|Requests| API
-    API -->|Auth interface| AUTH
-    API -->|Recommendation interface| REC
-    API -->|Movie interface| MOV
-    AUTH -.->|Example dependency| FB
-    REC -.->|Example dependency| MOV
-    MOV -.->|Example dependency| DB
-    MOV -.->|Example dependency| LB
+    UI -->|"/api JSON"| AUTH
+    UI -->|"/api JSON"| MEET
+    UI -->|"/api JSON"| JOB
+    UI -->|"/api JSON"| REV
+    MEET -->|get_current_user, get_meeting_for_user| AUTH
+    REV -->|get_current_user, get_meeting_for_user| AUTH
+    JOB -->|get_meeting_for_user| AUTH
+    MEET -->|kick_worker| JOB
+    MEET -.->|probe| SPEECH
+    JOB -->|extract_audio, transcribe, diarize, assign_speakers| SPEECH
+    JOB -->|mask_text| MASK
+    JOB -->|extract| EXT
+    REV -->|mask_text on edits| MASK
+    AUTH --> DATA
+    MEET --> DATA
+    JOB --> DATA
+    REV --> DATA
+    DATA --> DB
+    JOB -->|job id| Q
+    SPEECH -.-> AI
+    EXT -.-> AI
+    REV -->|REST| Jira
 ```
 
-**Component diagram notes:**  
+**Component diagram notes:**
+Solid arrows are calls between packages; dotted arrows are calls to external services. Every API component checks access through CMP-02 (`get_meeting_for_user` answers 404 for a meeting the user may not see). CMP-03 calls `probe` (CMP-05) to validate uploads and `kick_worker` (CMP-04) to queue the job. Only CMP-04 runs CMP-05, CMP-06 and CMP-07 on transcripts, through the runners in `app/workers/runners.py`. CMP-08 calls CMP-06 because user edits count as unmasked (FR-21). Only CMP-09 talks to the database.
 
 #### Component and Service Responsibilities
+
+| ID | Component | Responsibility | Owner |
+|---|---|---|---|
+| CMP-01 | Web UI | Pages UI-01–UI-09, polling, player and transcript sync, review forms | Yunus |
+| CMP-02 | Auth and Access Control | Register, login, refresh, roles, sharing, access checks | Abdul |
+| CMP-03 | Meeting and Media | Upload validation and storage, meeting list and detail, transcript, speaker rename, media stream, deletion | Enes (upload, delete), Yunus |
+| CMP-04 | Job Orchestration | Queue, attempts, checkpoints, resume, status and re-submit | Enes, Yunus (runners) |
+| CMP-05 | Speech Pipeline | Audio extraction, speech gaps, STT, diarization, alignment | Furkan |
+| CMP-06 | Masking | Detect and irreversibly mask secrets and e-mail addresses | Abdul |
+| CMP-07 | Extraction | Chunk the masked transcript, build prompts, call the LLM, validate | İlke |
+| CMP-08 | Review and Jira Export | Item edit, approve, reject; Jira connection, user search, idempotent export | Yunus (review API), İlke (Jira) |
+| CMP-09 | Persistence | ORM models, sessions, migrations | Abdul |
 
 ---
 
@@ -153,6 +184,126 @@ Describe how the components defined in Section 2 are implemented and how they co
 ### 3.1 Class Diagrams
 
 Provide **one class diagram for each designed software component**. Show major classes and interfaces, important attributes with data types and visibility, operations with parameters and return types, and relationships between classes. Indicate multiplicities where appropriate.
+
+#### CMP-01 — Web UI
+
+```mermaid
+classDiagram
+    class pages {
+        <<module>>
+        +render(request, name, active, context) HTMLResponse
+        +login_page(request) HTMLResponse
+        +meetings_page(request) HTMLResponse
+        +upload_page(request) HTMLResponse
+        +progress_page(request, meeting_id) HTMLResponse
+        +meeting_page(request, meeting_id) HTMLResponse
+        +admin_jira_page(request) HTMLResponse
+        +admin_users_page(request) HTMLResponse
+    }
+    class api_js {
+        <<script>>
+        +apiFetch(path, opts) Promise
+        +refreshSession() Promise
+        +redirectToLogin() void
+        +safeNextPath(next) str
+        +getCurrentUser() Promise
+    }
+    class ui_js {
+        <<script>>
+        +progressPercent(status, inferenceMode) int
+        +stageLabel(stage) str
+    }
+    class progress_js {
+        <<script>>
+        +initProgress() void
+    }
+    class transcript_js {
+        <<script>>
+        +initTranscript() void
+        +activeIndex(segments, ms) int
+        +seekSeconds(segment) float
+        +canRename(role, inferenceMode) bool
+    }
+    class review_js {
+        <<script>>
+        +initReview() void
+        +reviewActions(state, role) List
+        +changedFields(item, draft) dict
+        +summarizeExport(results, items) str
+    }
+    pages ..> progress_js : includes
+    pages ..> transcript_js : includes
+    pages ..> review_js : includes
+    progress_js ..> ui_js
+    progress_js ..> api_js
+    transcript_js ..> api_js
+    review_js ..> api_js
+```
+
+Pages carry no data; scripts load it from `/api` through `apiFetch`, so every access check stays in the API. On a 401 `apiFetch` refreshes the session once, else redirects to `/login`; `safeNextPath` only allows a local path after login (no open redirect), and `getCurrentUser` reads the role from `/api/auth/me` to show or hide actions. `progress.js` polls the job status and uses `ui.js` for the stage labels and the percentage; `transcript.js` seeks the player on a segment click (FR-39) and highlights the segment found by `activeIndex` (FR-40).
+
+#### CMP-03 — Meeting and Media
+
+```mermaid
+classDiagram
+    class meetings_api {
+        <<router>>
+        +upload_meeting(file, title, meeting_date, speaker_count_hint) MeetingOut
+        +list_meetings() List~MeetingOut~
+        +get_meeting(meeting_id) MeetingOut
+        +delete_recording(meeting_id) Response
+        +delete_meeting(meeting_id) Response
+    }
+    class transcript_api {
+        <<router>>
+        +get_transcript(meeting_id) List~SegmentOut~
+        +rename_speaker(meeting_id, speaker_id, payload) SpeakerOut
+        +stream_media(meeting_id) FileResponse
+    }
+    class uploads {
+        <<module>>
+        +check_title(title) str
+        +check_extension(filename) str
+        +check_media(info, limits: UploadLimits) None
+        +probe_and_check(path, limits, probe) MediaInfo
+        +save_upload(upload, path, limits) int
+        +media_path(media_dir, meeting_id, fmt) Path
+        +remove_media_files(paths) List~Path~
+    }
+    class UploadLimits {
+        +int max_bytes
+        +int max_duration_s
+        +from_settings(settings)$ UploadLimits
+    }
+    class UploadRejected {
+        +str rule
+        +int status_code
+    }
+    class Meeting {
+        +UUID id
+        +UUID owner_id
+        +str title
+        +datetime uploaded_at
+        +date meeting_date
+        +int speaker_count_hint
+        +str inference_mode
+    }
+    class MediaFile {
+        +UUID id
+        +str kind
+        +str storage_path
+        +str format
+        +int size_bytes
+        +float duration_s
+    }
+    meetings_api ..> uploads
+    uploads ..> UploadLimits
+    uploads ..> UploadRejected : raises
+    meetings_api ..> Meeting
+    Meeting "1" *-- "0..2" MediaFile
+```
+
+Uploads are checked by name before storage and by `probe` after (FR-08). The file is streamed in 1 MiB chunks to `MEDIA_DIR/<meeting id>/original.<format>`; above 1 GB the stream stops and the partial file is deleted. `UploadRejected` names the broken rule (format 415, size 413, duration or title 422). The media stream answers HTTP range requests, so the player can jump to any point. Deleting a recording removes both media files and their rows (FR-42, NFR-20); deleting a meeting also removes its rows by cascade (FR-43).
 
 #### CMP-04 — Job Orchestration
 
@@ -406,11 +557,13 @@ Provide **a sequence diagram or a collaboration (communication) diagram for each
 
 | Use case ID | Use case name | Related functional requirement ID(s) | Participating component ID(s) | Diagram reference |
 |---|---|---|---|---|
-| UC-01 | [Use case name] | FR-01, [FR-##] | [CMP-##] | Section 3.2.2 |
-| UC-02 | [Use case name] | FR-02, [FR-##] | [CMP-##] | Section 3.2.3 |
-| UC-03 | [Use case name] | FR-03, [FR-##] | [CMP-##] | Section 3.2.4 |
-
-[Add rows until every use case from the Requirements Specification is covered. Include indirect or supporting use cases if they are defined separately in that document.]
+| UC-01 | Process a meeting recording | FR-07–FR-18, FR-20–FR-24, FR-45, FR-46 | CMP-01–CMP-07, CMP-09 | Section 3.2.2 |
+| UC-02 | Review and export action items to Jira | FR-05, FR-21, FR-25–FR-28, FR-31–FR-36 | CMP-01, CMP-02, CMP-06, CMP-08, CMP-09 | Section 3.2.3 |
+| UC-03 | Share a meeting and delete its recording | FR-05, FR-37, FR-38, FR-41–FR-44 | CMP-01–CMP-03, CMP-09 | Section 3.2.4 |
+| UC-04 | Register and log in | FR-01, FR-02, FR-06 | CMP-01, CMP-02, CMP-09 | Section 3.2.5 |
+| UC-05 | Manage user roles | FR-03, FR-05, FR-06 | CMP-01, CMP-02, CMP-09 | Section 3.2.6 |
+| UC-06 | Configure the Jira connection | FR-04, FR-29, FR-30 | CMP-01, CMP-02, CMP-08, CMP-09 | Section 3.2.7 |
+| UC-07 | Browse meetings, play back a recording and rename speakers | FR-05, FR-19, FR-37–FR-40, FR-44 | CMP-01–CMP-03, CMP-09 | Section 3.2.8 |
 
 #### 3.2.2 UC-01 — Process a Meeting Recording
 
@@ -617,6 +770,60 @@ The token is encrypted with `JIRA_ENCRYPTION_KEY` and never returned (FR-30). Th
 - **Existing connection changed (A1):** the same `PUT` replaces the single connection row (FR-04).
 - **Test fails (E1):** the result names the reason (wrong token, unknown project or issue type).
 - **Not an Admin (E2):** 403 (FR-04, FR-06).
+
+#### 3.2.8 UC-07 — Browse Meetings, Play Back a Recording and Rename Speakers
+
+| Field | Description |
+|---|---|
+| **Use case ID** | UC-07 |
+| **Use case name** | Browse meetings, play back a recording and rename speakers |
+| **Related Project Plan task(s)** | T-11; WBS-11.1, 11.2 |
+| **Related functional requirement(s)** | FR-05, FR-19, FR-37–FR-40, FR-44 |
+| **Actor(s)** | UT-02 — Member; UT-03 — Viewer (UT-01 Admin) |
+| **Participating components** | CMP-01, CMP-02, CMP-03, CMP-09 |
+| **Pre-condition(s)** | The user can access at least one meeting. |
+| **Post-condition(s)** | The user has read the transcript and, if the recording exists, listened to it. |
+
+**Sequence diagram:**
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant UI as Web UI (/, meeting page)
+    participant MA as meetings_api
+    participant TA as transcript_api
+    participant D as deps
+    participant DB as PostgreSQL
+    participant FS as Media storage
+
+    UI->>MA: GET /api/meetings
+    MA->>DB: own + shared (all for Admin)
+    MA-->>UI: list with date and status
+    U->>UI: open meeting
+    UI->>TA: GET /api/meetings/{id}/transcript
+    TA->>D: get_meeting_for_user
+    TA-->>UI: segments with speakers
+    UI->>TA: GET /api/meetings/{id}/media (Range)
+    alt Recording exists
+        TA->>FS: read bytes
+        TA-->>UI: 206 Partial Content
+    else Deleted
+        TA-->>UI: 404, page shows notice
+    end
+    U->>UI: click segment
+    UI->>UI: player.currentTime = start, highlight
+    U->>UI: rename "Speaker 1"
+    UI->>TA: PATCH /api/meetings/{id}/speakers/{sid}
+    TA->>DB: update Speaker.display_name
+```
+
+**Main success flow:**
+The list shows owned and shared meetings (all for an Admin) with upload date and status (FR-37). The meeting page loads the transcript and plays the recording with HTTP range requests (FR-38). A click on a segment sets the player time (FR-39) and the playing segment is highlighted (FR-40). Renaming a speaker updates one `Speaker` row, so every segment of that speaker shows the new name (FR-19).
+
+**Alternative / exception flows:**
+- **Recording deleted (A1):** the media endpoint answers 404 and the page says playback is no longer available; the transcript stays (FR-38).
+- **Session expired while playing (A2):** the player refreshes the session once and reloads the recording at the same second (FR-02).
+- **No access (E1):** 404 (FR-44). **Viewer renames (E2):** 403 (FR-05). Without speakers, the rename control is hidden.
 
 ### 3.3 Data Flow Diagram
 
