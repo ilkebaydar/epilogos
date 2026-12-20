@@ -142,6 +142,53 @@ def test_system_prompt_covers_extraction_rules_and_injection_defense() -> None:
     assert "masked" in lower
 
 
+@pytest.mark.parametrize(
+    "required_phrase",
+    [
+        "after the meeting",  # an action item is follow-up work, not what happens in the meeting
+        "answered during the meeting",  # a question settled in the meeting is not a task
+        "estimate",  # an estimate given in the meeting is a decision, not a task
+        "already done",  # work reported as finished is not a task
+        "commits to",  # someone has to take the work on or be given it
+    ],
+)
+def test_system_prompt_defines_what_is_and_is_not_an_action_item(required_phrase: str) -> None:
+    assert required_phrase in EXTRACTION_SYSTEM_PROMPT.lower()
+
+
+def test_system_prompt_says_how_to_name_an_assignee_without_a_name() -> None:
+    lower = EXTRACTION_SYSTEM_PROMPT.lower()
+    assert "speaker label" in lower
+    assert "never invent" in lower
+
+
+def _example_with_in_meeting_discussion() -> tuple[str, ExtractionResult]:
+    for example in FEW_SHOT_EXAMPLES:
+        transcript = example.transcript.lower()
+        if "?" in transcript and "story points" in transcript and "already" in transcript:
+            return transcript, ExtractionResult.model_validate(json.loads(example.output_json))
+    raise AssertionError("no few-shot example with an in-meeting Q&A, estimate and finished work")
+
+
+def test_few_shot_example_keeps_in_meeting_discussion_out_of_action_items() -> None:
+    _, parsed = _example_with_in_meeting_discussion()
+
+    titles = " ".join(item.title.lower() for item in parsed.action_items)
+    for not_a_task in ("explain", "clarify", "rationale", "align", "estimate", "story point"):
+        assert not_a_task not in titles
+    # The estimate agreed in the meeting is a decision; the story itself is the follow-up work.
+    assert any("story point" in d.statement.lower() for d in parsed.decisions)
+    assert len(parsed.action_items) >= 1
+    assert all(item.assignee_name for item in parsed.action_items)
+
+
+def test_planning_example_is_the_last_one_before_the_real_transcript() -> None:
+    # A 7B local model copied a short final example into its answer; the planning example,
+    # closest to a real sprint meeting, stays last.
+    transcript, _ = _example_with_in_meeting_discussion()
+    assert FEW_SHOT_EXAMPLES[-1].transcript.lower() == transcript
+
+
 def test_few_shot_examples_validate_against_extraction_result() -> None:
     assert len(FEW_SHOT_EXAMPLES) >= 2
     has_injection_example = False
