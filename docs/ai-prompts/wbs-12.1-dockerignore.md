@@ -28,3 +28,4 @@ Checked with a real build: with a fake `.env`, `.env.local` and `.venv` in the f
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
+| 2026-12-21 | Mehmet Enes Tekgöz | 12.1 | Claude Code / Opus 5.5 | 1.9M | 1.6M | 907.9M / 6.4M | $272.08 (5-hour limit 8%, weekly 2%) | usage report 2026-12-21T20:34Z ("may leave out earlier messages that haven't loaded"); whole session, cumulative: includes the earlier rows of this session ($128.21 latest) and is the same total in the contracts-diarize-stub, wbs-3.2-kick-worker, wbs-12.1-dockerignore and wbs-12.4-remote-diarization-stages logs, count only the latest, once | #59 |
