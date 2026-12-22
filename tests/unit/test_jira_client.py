@@ -38,13 +38,24 @@ def test_jira_connection_in_validates_and_normalizes_fields() -> None:
         account_email=" jira-export@example.com ",
         api_token="   ",
         project_key=" EPI ",
-        issue_type="   ",
+        issue_type=" Görev ",
     )
     assert payload.site_url == "https://example-team.atlassian.net"
     assert payload.account_email == "jira-export@example.com"
     assert payload.api_token is None
     assert payload.project_key == "EPI"
-    assert payload.issue_type == "Task"
+    assert payload.issue_type == "Görev"
+
+
+def test_jira_connection_in_rejects_a_blank_issue_type() -> None:
+    # Blank used to become "Task", which a Jira in another language does not have.
+    with pytest.raises(ValidationError):
+        JiraConnectionIn(
+            site_url="https://example-team.atlassian.net",
+            account_email="jira-export@example.com",
+            project_key="EPI",
+            issue_type="   ",
+        )
 
 
 @pytest.mark.parametrize("bad_url", ["", "example.atlassian.net", "ftp://example.com", "https://"])
