@@ -40,6 +40,28 @@ segment alone, and so "The password is" / "hunter2" reached the database and the
 - Not covered, and pinned by a test: a filler between cue and value ("uh"), a question and its
   answer ("What's the password?" / "hunter2"), an ordinary word as the password ("Winter").
 
+### P2 — 2026-12-22 · Claude Code (claude-opus-5-6)
+**Prompts** (from one session; the parts about other tasks are left out):
+> Let's deal with PR#82. Why did it fail? What exactly failed? Let's think about the problem here.
+
+> Show me the diff between old approach and new.
+
+> All right, you can commit this and push.
+
+**Result:** CI had failed once in `test_a_long_transcript_is_masked_quickly`: 2.09 s, the limit is 2.0 s.
+- Cause: `_resolve_overlaps` compared every span with every span already kept, so twice as many
+  secrets took four times as long. It was like this since the first masking PR; the coverage tracing
+  in CI makes it about four times slower still.
+- Fix: the kept spans stay in text order, and a binary search finds the two neighbours to check.
+  The test now takes about 0.5 s with coverage, on the member's computer.
+- Tests: 20,000 spans in under 2 s (98 s before the fix), and 3,000 random span lists that must give
+  the same result as comparing every pair.
+
+**Kept / changed / rejected:**
+- The order in which spans are chosen is unchanged, so the masking results are the same.
+- Rejected: a higher time limit, which would only hide the cause.
+- Changed in Abdul's review: the comment on `kept` now says why the list is in text order.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
