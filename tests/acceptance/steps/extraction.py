@@ -48,22 +48,27 @@ class FakeLLM:
         body = json.loads(request.content)
         self.requests.append(body)
         self.events.append("llm request")
-        tool = body["tools"][0]["function"]["name"]
-        message = {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [{
-                "id": f"call_{len(self.requests)}",
-                "type": "function",
-                "function": {"name": tool, "arguments": json.dumps(self.answer)},
-            }],
-        }
+        if "tools" in body:  # local mode: Instructor asks for a tool call
+            tool = body["tools"][0]["function"]["name"]
+            message: dict[str, Any] = {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": f"call_{len(self.requests)}",
+                    "type": "function",
+                    "function": {"name": tool, "arguments": json.dumps(self.answer)},
+                }],
+            }
+            finish_reason = "tool_calls"
+        else:  # cloud mode: a JSON-schema answer (response_format), see llm_client
+            message = {"role": "assistant", "content": json.dumps(self.answer)}
+            finish_reason = "stop"
         return httpx.Response(200, json={
             "id": f"chatcmpl-{len(self.requests)}",
             "object": "chat.completion",
             "created": 0,
             "model": body["model"],
-            "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls"}],
+            "choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
             "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
         })
 

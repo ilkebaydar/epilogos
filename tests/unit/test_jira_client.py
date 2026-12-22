@@ -38,13 +38,24 @@ def test_jira_connection_in_validates_and_normalizes_fields() -> None:
         account_email=" jira-export@example.com ",
         api_token="   ",
         project_key=" EPI ",
-        issue_type="   ",
+        issue_type=" Görev ",
     )
     assert payload.site_url == "https://example-team.atlassian.net"
     assert payload.account_email == "jira-export@example.com"
     assert payload.api_token is None
     assert payload.project_key == "EPI"
-    assert payload.issue_type == "Task"
+    assert payload.issue_type == "Görev"
+
+
+def test_jira_connection_in_rejects_a_blank_issue_type() -> None:
+    # Blank used to become "Task", which a Jira in another language does not have.
+    with pytest.raises(ValidationError):
+        JiraConnectionIn(
+            site_url="https://example-team.atlassian.net",
+            account_email="jira-export@example.com",
+            project_key="EPI",
+            issue_type="   ",
+        )
 
 
 @pytest.mark.parametrize("bad_url", ["", "example.atlassian.net", "ftp://example.com", "https://"])
@@ -154,6 +165,60 @@ def test_test_connection_reports_missing_project_or_issue_type() -> None:
 
     assert missing_type.ok is False
     assert "Epic" in missing_type.message
+
+
+# A team-managed project created by a Turkish-language Jira account: Jira stores the issue types
+# under Turkish names, and the API returns them so whatever language the client asks for.
+_TURKISH_PROJECT = {
+    "key": "SCRUM",
+    "issueTypes": [
+        {"id": "10001", "name": "Epik", "subtask": False},
+        {"id": "10002", "name": "Subtask", "subtask": True},
+        {"id": "10003", "name": "Görev", "subtask": False},
+        {"id": "10004", "name": "Hikaye", "subtask": False},
+    ],
+}
+
+
+def _test_against(project: dict[str, object], cfg: JiraConfig) -> JiraTestResult:
+    with respx.mock() as mock:
+        mock.get("https://example-team.atlassian.net/rest/api/3/myself").mock(
+            return_value=httpx.Response(200, json={"accountId": "acc-1"})
+        )
+        mock.get(
+            f"https://example-team.atlassian.net/rest/api/3/project/{cfg.project_key}"
+        ).mock(return_value=httpx.Response(200, json=project))
+        return jira_client.test_connection(cfg)
+
+
+def test_test_connection_returns_the_projects_issue_types_without_subtasks() -> None:
+    cfg = _sample_config(project_key="SCRUM", issue_type="Görev")
+    result = _test_against(_TURKISH_PROJECT, cfg)
+
+    assert result.ok is True
+    assert result.issue_types == ["Epik", "Görev", "Hikaye"]  # Jira's order; sub-tasks left out
+
+
+def test_test_connection_names_the_available_issue_types_when_the_chosen_one_is_missing() -> None:
+    cfg = _sample_config(project_key="SCRUM", issue_type="Task")
+    result = _test_against(_TURKISH_PROJECT, cfg)
+
+    assert result.ok is False
+    assert "Issue type 'Task' was not found in project 'SCRUM'" in result.message
+    assert "Available: Epik, Görev, Hikaye." in result.message
+    assert result.issue_types == ["Epik", "Görev", "Hikaye"]
+
+
+def test_test_connection_returns_no_issue_types_when_the_project_is_not_reached() -> None:
+    cfg = _sample_config()
+    with respx.mock() as mock:
+        mock.get("https://example-team.atlassian.net/rest/api/3/myself").mock(
+            return_value=httpx.Response(401, json={"message": "Unauthorized"})
+        )
+        result = jira_client.test_connection(cfg)
+
+    assert result.ok is False
+    assert result.issue_types == []
 
 
 def test_test_connection_handles_network_error_cleanly() -> None:

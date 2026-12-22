@@ -12,13 +12,18 @@ once, and a placeholder is never matched again: ``mask_text`` is idempotent, whi
 Speech-to-text writes secrets as they are spoken (issue #58), so these forms are covered too:
 "alice at example dot com", "the password is, hunter2", "s k dash <rest of the key>".
 
+A transcript comes in segments, often cut at a pause: "The password is" / "hunter2". ``mask_texts``
+masks a list of texts together, so a cue and its value may be in different ones.
+
 Known limits (Design Spec): a value that is itself spelled out or split into words ("h u n t e r 2",
 "s k dash demo one two three") is not detected; a spoken password is only found after a cue such
-as "the password is"; "<word> at <domain>" is read as an e-mail address unless the word is in
-``_NOT_A_MAILBOX``.
+as "the password is", not after a question ("What's the password?" / "hunter2") or a filler ("the
+password is" / "uh" / "hunter2"); "<word> at <domain>" is read as an e-mail address unless the word
+is in ``_NOT_A_MAILBOX``.
 """
 
 import re
+from bisect import bisect_left, bisect_right
 from typing import NamedTuple
 
 from pydantic import BaseModel
@@ -224,7 +229,8 @@ def _looks_like_password_strict(value: str) -> bool:
     """``_looks_like_password`` with more conditions, for places where an ordinary word is likely:
 
     - after the weak cue "password, <value>": often a name ("What was the password, Furkan?") or
-      the next entry of a list ("login, password, 2 buttons").
+      the next entry of a list ("login, password, 2 buttons");
+    - at the start of a transcript segment ("The password is" / "Okay, let's move on").
 
     So a capital first letter or a hyphen is not enough, and a value has at least 4 characters.
     Passphrases and inner capitals ("blueOcean") still count.
@@ -267,11 +273,15 @@ def _find_spans(text: str) -> list[_Span]:
 
 
 def _resolve_overlaps(spans: list[_Span]) -> list[_Span]:
+    # Kept in text order, so a new span only has to be checked against its two neighbours.
     kept: list[_Span] = []
     for span in sorted(spans, key=lambda s: (s.priority, s.start, s.start - s.end)):
-        if all(span.end <= k.start or span.start >= k.end for k in kept):
-            kept.append(span)
-    return sorted(kept, key=lambda s: s.start)
+        i = bisect_left(kept, span.start, key=lambda k: k.start)
+        fits_before = i == 0 or kept[i - 1].end <= span.start
+        fits_after = i == len(kept) or span.end <= kept[i].start
+        if fits_before and fits_after:
+            kept.insert(i, span)
+    return kept
 
 
 def mask_text(text: str) -> MaskResult:
@@ -284,3 +294,64 @@ def mask_text(text: str) -> MaskResult:
         cursor = span.end
     parts.append(text[cursor:])
     return MaskResult(text="".join(parts), counts=counts)
+
+
+# "The password is." / "hunter2": speech-to-text may write a full stop only because the segment ends.
+_STOP_AFTER_LINK = re.compile(r"(?:(?<=\bis)|(?<=\bwas))\.(?=\s*$)", re.IGNORECASE)
+
+
+def _starts_its_text(text: str, position: int) -> bool:
+    return not any(c.isalnum() for c in text[:position])
+
+
+def mask_texts(texts: list[str]) -> tuple[list[str], dict[str, int]]:
+    """``mask_text`` for consecutive texts (transcript segments) that may share a secret.
+
+    Returns the masked texts, one for each input text and in the same order, and the counts.
+    Every text is searched alone, as ``mask_text`` does, and then all of them joined, for secrets
+    that only show together. A secret that covers two texts leaves a placeholder in both and is
+    counted once. The joined text is only searched, never returned.
+    """
+    starts: list[int] = []  # where each text begins in the joined text
+    spans: list[_Span] = []
+    length = 0
+    for text in texts:
+        starts.append(length)
+        spans += [s._replace(start=s.start + length, end=s.end + length) for s in _find_spans(text)]
+        length += len(text) + 1  # the space between two texts
+
+    found_alone = {(s.start, s.end) for s in spans}
+    # Same length as the texts themselves, so that the positions stay valid.
+    joined = " ".join(_STOP_AFTER_LINK.sub(" ", text) for text in texts)
+    for span in _find_spans(joined):
+        if (span.start, span.end) in found_alone:
+            continue
+        if span.kind == "password":
+            index = bisect_right(starts, span.start) - 1
+            # A segment often starts with a capital letter, which alone does not make a password:
+            # "The password is" / "Okay, let's move on".
+            if _starts_its_text(texts[index], span.start - starts[index]) and (
+                not _looks_like_password_strict(joined[span.start : span.end])
+            ):
+                continue
+        spans.append(span)
+
+    spans = _resolve_overlaps(spans)
+    counts = dict.fromkeys(KINDS, 0)
+    parts: list[list[str]] = [[] for _ in texts]
+    cursors = [0] * len(texts)
+    for span in spans:
+        counts[span.kind] += 1
+        index = bisect_right(starts, span.start) - 1
+        while index < len(texts) and starts[index] < span.end:
+            start = max(span.start - starts[index], 0)
+            end = min(span.end - starts[index], len(texts[index]))
+            if start < end:
+                parts[index] += [texts[index][cursors[index] : start], PLACEHOLDERS[span.kind]]
+                cursors[index] = end
+            index += 1
+    masked = [
+        "".join(done) + text[cursor:]
+        for done, text, cursor in zip(parts, texts, cursors, strict=True)
+    ]
+    return masked, counts

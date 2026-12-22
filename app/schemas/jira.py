@@ -8,6 +8,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+_COLUMN_LENGTH = 32  # jira_connection.project_key and .issue_type are String(32)
+
 
 def _strip_required(value: str, field_name: str) -> str:
     cleaned = value.strip()
@@ -106,8 +108,18 @@ class JiraConnectionIn(BaseModel):
 
     @field_validator("issue_type")
     @classmethod
-    def _normalize_issue_type(cls, value: str) -> str:
-        return value.strip() or "Task"
+    def _require_issue_type(cls, value: str) -> str:
+        # Empty means the Admin has not picked one of the project's types yet (admin page).
+        return _strip_required(value, "issue_type")
+
+    @field_validator("project_key", "issue_type")
+    @classmethod
+    def _fit_column(cls, value: str, info: object) -> str:
+        # Both columns are String(32): a longer value is a 422 here, not a database error.
+        if len(value) > _COLUMN_LENGTH:
+            field_name = getattr(info, "field_name", "value")
+            raise ValueError(f"{field_name} must be at most {_COLUMN_LENGTH} characters")
+        return value
 
 
 class JiraConnectionOut(BaseModel):
@@ -129,6 +141,9 @@ class JiraTestResult(BaseModel):
 
     ok: bool
     message: str
+    # The project's issue types (sub-tasks left out) once the project was reached, so the admin
+    # page can offer the real names: a Jira in another language stores e.g. "Görev", not "Task".
+    issue_types: list[str] = Field(default_factory=list)
 
 
 class JiraUser(BaseModel):

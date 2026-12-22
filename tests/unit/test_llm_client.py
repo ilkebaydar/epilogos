@@ -13,7 +13,7 @@ from instructor.core.exceptions import InstructorRetryException
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
-from app.services.llm_client import structured_completion
+from app.services.llm_client import MAX_RATE_LIMIT_RETRIES, structured_completion
 
 
 class _NestedItem(BaseModel):
@@ -37,7 +37,8 @@ def _reset_settings_cache() -> Iterator[None]:
     get_settings.cache_clear()
 
 
-def _tool_call_response(model_name: str, arguments: dict[str, object]) -> dict[str, object]:
+def _json_answer(model_name: str, arguments: dict[str, object]) -> dict[str, object]:
+    """A chat completion whose message is the JSON object (JSON-schema structured output)."""
     return {
         "id": "chatcmpl-test-1",
         "object": "chat.completion",
@@ -46,25 +47,30 @@ def _tool_call_response(model_name: str, arguments: dict[str, object]) -> dict[s
         "choices": [
             {
                 "index": 0,
-                "message": {
-                    "role": "assistant",
-                    "content": None,
-                    "tool_calls": [
-                        {
-                            "id": "call_test_1",
-                            "type": "function",
-                            "function": {
-                                "name": "_SampleResult",
-                                "arguments": json.dumps(arguments),
-                            },
-                        }
-                    ],
-                },
-                "finish_reason": "tool_calls",
+                "message": {"role": "assistant", "content": json.dumps(arguments)},
+                "finish_reason": "stop",
             }
         ],
         "usage": {"prompt_tokens": 10, "completion_tokens": 8, "total_tokens": 18},
     }
+
+
+def _tool_call_answer(model_name: str, arguments: dict[str, object]) -> dict[str, object]:
+    """A chat completion that answers with a call of the response model's tool (local mode)."""
+    answer = _json_answer(model_name, arguments)
+    answer["choices"][0]["message"] = {  # type: ignore[index]
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": "call_test_1",
+                "type": "function",
+                "function": {"name": "_SampleResult", "arguments": json.dumps(arguments)},
+            }
+        ],
+    }
+    answer["choices"][0]["finish_reason"] = "tool_calls"  # type: ignore[index]
+    return answer
 
 
 def test_stub_mode_returns_deterministic_valid_model_without_network(
@@ -114,7 +120,7 @@ def test_cloud_mode_calls_configured_endpoint_with_low_temperature(
         route = mock.post("https://api.example.com/v1/chat/completions").mock(
             return_value=httpx.Response(
                 200,
-                json=_tool_call_response("llama-3.3-70b-versatile", expected),
+                json=_json_answer("llama-3.3-70b-versatile", expected),
             )
         )
 
@@ -151,7 +157,7 @@ def test_local_mode_works_without_api_key(monkeypatch: pytest.MonkeyPatch) -> No
 
     with respx.mock() as mock:
         route = mock.post("http://localhost:11434/v1/chat/completions").mock(
-            return_value=httpx.Response(200, json=_tool_call_response("qwen2.5:7b", expected))
+            return_value=httpx.Response(200, json=_tool_call_answer("qwen2.5:7b", expected))
         )
 
         result = structured_completion(
@@ -164,6 +170,56 @@ def test_local_mode_works_without_api_key(monkeypatch: pytest.MonkeyPatch) -> No
     assert body["model"] == "qwen2.5:7b"
     assert body["temperature"] <= 0.2
     assert result.summary == "Local summary"
+
+
+_EMPTY_RESULT = {"summary": "Nothing", "count": 1, "confidence": 0.5, "approved": False, "items": []}
+
+
+def test_cloud_mode_asks_for_a_json_schema_answer_not_a_tool_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # With tool calls, gpt-oss-120b on Groq often skips or misnames the call when a chunk has
+    # nothing to extract, and Groq answers 400 "Parsing failed"; the whole stage then fails.
+    monkeypatch.setenv("INFERENCE_MODE", "cloud")
+    monkeypatch.setenv("INFERENCE_API_BASE", "https://api.example.com/v1")
+    monkeypatch.setenv("INFERENCE_API_KEY", "gsk-secret-test-key")
+    monkeypatch.setenv("LLM_MODEL", "openai/gpt-oss-120b")
+    get_settings.cache_clear()
+
+    with respx.mock() as mock:
+        route = mock.post("https://api.example.com/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                200, json=_json_answer("openai/gpt-oss-120b", _EMPTY_RESULT)
+            )
+        )
+        result = structured_completion([{"role": "user", "content": "Nothing here"}], _SampleResult)
+
+    body = json.loads(route.calls.last.request.content)
+    assert "tools" not in body and "tool_choice" not in body
+    assert body["response_format"]["type"] == "json_schema"
+    schema = body["response_format"]["json_schema"]["schema"]
+    assert set(schema["properties"]) == set(_SampleResult.model_fields)
+    assert result.items == []
+
+
+def test_local_mode_keeps_tool_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    # On Ollama, qwen2.5:7b found fewer items when held to a JSON schema than with a tool call.
+    monkeypatch.setenv("INFERENCE_MODE", "local")
+    monkeypatch.setenv("INFERENCE_API_BASE", "http://localhost:11434/v1")
+    monkeypatch.setenv("INFERENCE_API_KEY", "")
+    monkeypatch.setenv("LLM_MODEL", "qwen2.5:7b")
+    get_settings.cache_clear()
+
+    with respx.mock() as mock:
+        route = mock.post("http://localhost:11434/v1/chat/completions").mock(
+            return_value=httpx.Response(200, json=_tool_call_answer("qwen2.5:7b", _EMPTY_RESULT))
+        )
+        result = structured_completion([{"role": "user", "content": "Nothing here"}], _SampleResult)
+
+    body = json.loads(route.calls.last.request.content)
+    assert body["tools"][0]["function"]["name"] == "_SampleResult"
+    assert "response_format" not in body
+    assert result.items == []
 
 
 def test_cloud_mode_requires_api_key_and_model(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -243,10 +299,10 @@ def test_instructor_retries_on_validation_error_up_to_3_times(
     with respx.mock() as mock:
         route = mock.post("https://api.example.com/v1/chat/completions").mock(
             side_effect=[
-                httpx.Response(200, json=_tool_call_response("llama-3.3-70b-versatile", invalid_args)),
-                httpx.Response(200, json=_tool_call_response("llama-3.3-70b-versatile", invalid_args)),
-                httpx.Response(200, json=_tool_call_response("llama-3.3-70b-versatile", invalid_args)),
-                httpx.Response(200, json=_tool_call_response("llama-3.3-70b-versatile", valid_args)),
+                httpx.Response(200, json=_json_answer("llama-3.3-70b-versatile", invalid_args)),
+                httpx.Response(200, json=_json_answer("llama-3.3-70b-versatile", invalid_args)),
+                httpx.Response(200, json=_json_answer("llama-3.3-70b-versatile", invalid_args)),
+                httpx.Response(200, json=_json_answer("llama-3.3-70b-versatile", valid_args)),
             ]
         )
 
@@ -279,7 +335,7 @@ def test_instructor_raises_after_exceeding_3_validation_retries(
     with respx.mock() as mock:
         route = mock.post("https://api.example.com/v1/chat/completions").mock(
             return_value=httpx.Response(
-                200, json=_tool_call_response("llama-3.3-70b-versatile", invalid_args)
+                200, json=_json_answer("llama-3.3-70b-versatile", invalid_args)
             )
         )
 
@@ -321,7 +377,7 @@ def test_rate_limit_429_triggers_exponential_backoff_and_recovers(
                     json={"error": {"message": "rate limit"}},
                     headers={"Retry-After": "3"},
                 ),
-                httpx.Response(200, json=_tool_call_response("llama-3.3-70b-versatile", valid_args)),
+                httpx.Response(200, json=_json_answer("llama-3.3-70b-versatile", valid_args)),
             ]
         )
 
@@ -385,7 +441,7 @@ def test_secrets_and_messages_are_not_logged(
 
     with caplog.at_level(logging.DEBUG), respx.mock() as mock:
         mock.post("https://api.example.com/v1/chat/completions").mock(
-            return_value=httpx.Response(200, json=_tool_call_response("llama-3.3-70b-versatile", valid_args))
+            return_value=httpx.Response(200, json=_json_answer("llama-3.3-70b-versatile", valid_args))
         )
         structured_completion(
             [{"role": "user", "content": "TOP_SECRET_TRANSCRIPT_TEXT"}],
@@ -434,7 +490,7 @@ def test_transient_provider_errors_are_retried_with_backoff(
         route = mock.post("https://api.example.com/v1/chat/completions").mock(
             side_effect=[
                 first_failure,
-                httpx.Response(200, json=_tool_call_response("llama-3.3-70b-versatile", _VALID_ARGS)),
+                httpx.Response(200, json=_json_answer("llama-3.3-70b-versatile", _VALID_ARGS)),
             ]
         )
         result = structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
@@ -442,6 +498,90 @@ def test_transient_provider_errors_are_retried_with_backoff(
     assert route.call_count == 2
     assert len(sleeps) == 1
     assert result.summary == "Recovered"
+
+
+def _groq_unparsable_output(code: str, message: str) -> httpx.Response:
+    return httpx.Response(
+        400,
+        json={
+            "error": {
+                "message": message,
+                "type": "invalid_request_error",
+                "code": code,
+                "failed_generation": "MODEL_OUTPUT_THAT_MUST_NOT_BE_LOGGED",
+            }
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ("json_validate_failed", "Failed to generate JSON. Please adjust your prompt."),
+        ("json_validate_failed", "Failed to validate JSON. Please adjust your prompt."),
+        ("tool_use_failed", "Failed to call a function. Please adjust your prompt."),
+        (
+            "output_parse_failed",
+            "Parsing failed. The model generated output that could not be parsed.",
+        ),
+    ],
+    ids=["generate-json", "validate-json", "tool-use", "output-parse"],
+)
+def test_groq_unparsable_structured_output_is_retried(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, code: str, message: str
+) -> None:
+    sleeps = _cloud_env(monkeypatch)
+    with caplog.at_level(logging.DEBUG), respx.mock() as mock:
+        route = mock.post("https://api.example.com/v1/chat/completions").mock(
+            side_effect=[
+                _groq_unparsable_output(code, message),
+                httpx.Response(200, json=_json_answer("llama-3.3-70b-versatile", _VALID_ARGS)),
+            ]
+        )
+        result = structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
+
+    assert route.call_count == 2
+    assert len(sleeps) == 1
+    assert result.summary == "Recovered"
+    assert "MODEL_OUTPUT_THAT_MUST_NOT_BE_LOGGED" not in caplog.text
+
+
+def test_groq_unparsable_structured_output_gives_up_after_the_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _cloud_env(monkeypatch)
+    with respx.mock() as mock:
+        route = mock.post("https://api.example.com/v1/chat/completions").mock(
+            return_value=_groq_unparsable_output(
+                "json_validate_failed", "Failed to generate JSON. Please adjust your prompt."
+            )
+        )
+        with pytest.raises(openai.BadRequestError):
+            structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
+
+    assert route.call_count == MAX_RATE_LIMIT_RETRIES + 1
+
+
+def test_other_400_codes_are_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    sleeps = _cloud_env(monkeypatch)
+    with respx.mock() as mock:
+        route = mock.post("https://api.example.com/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "message": "The model does not exist.",
+                        "type": "invalid_request_error",
+                        "code": "model_not_found",
+                    }
+                },
+            )
+        )
+        with pytest.raises(openai.BadRequestError):
+            structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
+
+    assert route.call_count == 1
+    assert sleeps == []
 
 
 def test_client_errors_other_than_429_are_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,7 +1,11 @@
 """WBS-10.1: unit tests for app/api/jira.py and UI-07 (admin_jira.html + admin_jira.js)."""
 
+import json
+import shutil
+import subprocess
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -13,6 +17,8 @@ from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.main import app
+
+_ADMIN_JIRA_JS = Path(__file__).resolve().parents[2] / "app" / "static" / "js" / "admin_jira.js"
 
 
 @pytest.fixture(autouse=True)
@@ -263,6 +269,7 @@ def test_test_connection_endpoint_records_result_and_handles_unconfigured_ac21(
     assert res.json() == {
         "ok": False,
         "message": "Jira rejected the API token (401 Unauthorized).",
+        "issue_types": [],
     }
     assert seen_tokens == ["bad-token-123"]
 
@@ -275,11 +282,15 @@ def test_test_connection_endpoint_records_result_and_handles_unconfigured_ac21(
     monkeypatch.setattr(
         jira.jira_client,
         "test_connection",
-        lambda cfg: JiraTestResult(ok=True, message="Connected to EPI (Task)."),
+        lambda cfg: JiraTestResult(
+            ok=True, message="Connected to EPI (Task).", issue_types=["Task", "Story"]
+        ),
     )
     ok_res = client.post("/api/jira/connection/test")
     assert ok_res.status_code == 200
     assert ok_res.json()["ok"] is True
+    # The page fills its issue-type list from these (a Jira in another language has other names).
+    assert ok_res.json()["issue_types"] == ["Task", "Story"]
     assert client.get("/api/jira/connection").json()["last_test_result"] == "ok"
 
 
@@ -334,6 +345,149 @@ def test_ui07_admin_jira_page_and_script_served() -> None:
     assert js_res.status_code == 200
     assert "/api/jira/connection" in js_res.text
     assert "/api/jira/connection/test" in js_res.text
+    # The issue-type list is filled from the project's real types after a test.
+    assert "result.issue_types" in js_res.text
+
+
+_CONNECTION = {
+    "site_url": "https://example-team.atlassian.net",
+    "account_email": "jira-export@example.com",
+    "api_token": "secret-token",
+    "project_key": "EPI",
+    "issue_type": "Task",
+}
+
+
+def test_save_rejects_an_empty_issue_type() -> None:
+    # The admin page leaves the type empty until the Admin picks one, so an empty value is an
+    # error, not a silent "Task" that the project may not have.
+    _as_user("Admin")
+    client = TestClient(app)
+
+    res = client.put("/api/jira/connection", json={**_CONNECTION, "issue_type": "  "})
+
+    assert res.status_code == 422
+    assert "issue_type" in res.text
+
+
+@pytest.mark.parametrize("field", ["issue_type", "project_key"])
+def test_save_rejects_values_longer_than_the_32_character_column(field: str) -> None:
+    # jira_connection.issue_type and project_key are String(32): a longer value must be a 422,
+    # not a database error. Real project issue types can now be picked, and some are long.
+    _as_user("Admin")
+    client = TestClient(app)
+
+    too_long = client.put("/api/jira/connection", json={**_CONNECTION, field: "A" * 33})
+    longest = client.put("/api/jira/connection", json={**_CONNECTION, field: "A" * 32})
+
+    assert too_long.status_code == 422
+    assert field in too_long.text
+    assert longest.status_code == 200
+    assert longest.json()[field] == "A" * 32
+
+
+def _admin_jira_js(expression: str, *args: Any) -> Any:
+    """Evaluate ``expression`` with admin_jira.js loaded and ``args`` available as ``a``."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    script = (
+        "const vm = require('vm'), fs = require('fs');"
+        # The page code needs a DOM; without one it stops at once. Only the helpers are tested.
+        "globalThis.document = { getElementById: () => null };"
+        f"vm.runInThisContext(fs.readFileSync({json.dumps(str(_ADMIN_JIRA_JS))}, 'utf8'));"
+        f"const a = {json.dumps(args)};"
+        f"const out = vm.runInThisContext('(a) => (' + {json.dumps(expression)} + ')')(a);"
+        "process.stdout.write(JSON.stringify(out === undefined ? null : out));"
+    )
+    done = subprocess.run(
+        [node, "-e", script], capture_output=True, check=False, encoding="utf-8", timeout=30
+    )
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def test_issue_type_is_left_unselected_when_the_project_lacks_the_saved_one() -> None:
+    # Selecting the first type would pick "Epik" in a Turkish project: items would be exported
+    # as epics if the Admin saved without looking.
+    names = ["Epik", "Görev", "Hikaye"]
+
+    assert _admin_jira_js("matchingIssueType(a[0], a[1])", names, "Task") == ""
+    assert _admin_jira_js("matchingIssueType(a[0], a[1])", names, "görev") == "Görev"
+    assert _admin_jira_js("matchingIssueType(a[0], a[1])", names, "") == ""
+
+
+def test_admin_page_asks_for_an_issue_type_instead_of_defaulting_to_task() -> None:
+    js_text = _ADMIN_JIRA_JS.read_text(encoding="utf-8")
+
+    assert "Select a type" in js_text
+    assert "names[0]" not in js_text
+    assert "issueTypeSelect.value || 'Task'" not in js_text
+
+
+def test_admin_page_has_no_fixed_issue_types() -> None:
+    # Every Jira names its types itself ("Task", "Görev", ...): the list comes only from the
+    # connected project, never from a fixed Task / Story / Bug list.
+    html = TestClient(app).get("/admin/jira").text
+
+    for fixed in ('value="Task"', 'value="Story"', 'value="Bug"'):
+        assert fixed not in html
+    assert "Save the connection to load the project" in html
+
+
+def test_save_body_leaves_out_an_issue_type_that_was_not_picked() -> None:
+    # Before the first save no type can be listed yet: the server then keeps its default.
+    fields = {
+        "site_url": " https://example-team.atlassian.net ",
+        "account_email": " jira@example.com ",
+        "project_key": " epi ",
+        "issue_type": "",
+        "api_token": "",
+    }
+
+    body = _admin_jira_js("connectionBody(a[0])", fields)
+    picked = _admin_jira_js("connectionBody(a[0])", {**fields, "issue_type": "Görev"})
+    with_token = _admin_jira_js("connectionBody(a[0])", {**fields, "api_token": " tok "})
+
+    assert body == {
+        "site_url": "https://example-team.atlassian.net",
+        "account_email": "jira@example.com",
+        "project_key": "EPI",
+    }
+    assert picked["issue_type"] == "Görev"
+    assert with_token["api_token"] == "tok"
+
+
+def test_issue_types_are_loaded_after_save_and_when_the_page_opens() -> None:
+    # The list is filled from the connected Jira without pressing "Test connection": once after
+    # saving and once on opening the page with a stored token (and still by the button).
+    js_text = _ADMIN_JIRA_JS.read_text(encoding="utf-8")
+
+    assert "async function runConnectionTest(" in js_text
+    assert "await runConnectionTest(true)" in js_text  # after Save
+    assert js_text.count("runConnectionTest()") >= 2  # button and page open
+
+
+def test_test_banner_after_save_still_says_the_connection_was_saved() -> None:
+    # The automatic test after Save replaces the "Connection saved" banner, so its own banner has
+    # to say it; otherwise a failed test hides that the settings were stored.
+    missing_type = {
+        "ok": False,
+        "message": "Issue type 'Task' was not found in project 'EPI'. Available: Epic, Story.",
+        "issue_types": ["Epic", "Story"],
+    }
+    passed = {"ok": True, "message": "Connected to EPI (Story).", "issue_types": ["Story"]}
+
+    after_save = _admin_jira_js("testBanner(a[0], a[1], a[2])", missing_type, False, True)
+    passed_after_save = _admin_jira_js("testBanner(a[0], a[1], a[2])", passed, True, True)
+    from_button = _admin_jira_js("testBanner(a[0], a[1], a[2])", missing_type, False, False)
+
+    assert after_save[0] == "error"
+    assert after_save[1].startswith("Connection saved.")
+    assert "Pick one" in after_save[2]
+    assert passed_after_save[0] == "success"
+    assert passed_after_save[1].startswith("Connection saved.")
+    assert from_button[1] == "Connection test failed."
 
 
 def test_export_endpoint_enforces_auth_and_meeting_access_and_exports_approved(

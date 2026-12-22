@@ -250,11 +250,13 @@ class JiraConfig(BaseModel):      # internal only, built from jira_connection wi
     site_url: str; account_email: str; api_token: str; project_key: str; issue_type: str
 class JiraConnectionIn(BaseModel):   # PUT /api/jira/connection (api_token optional on update)
     site_url: str; account_email: str; api_token: str | None = None; project_key: str; issue_type: str = "Task"
+    # project_key and issue_type: at most 32 characters (String(32)); issue_type, if sent, not empty
 class JiraConnectionOut(BaseModel):  # GET /api/jira/connection — never returns the token
     site_url: str; account_email: str; project_key: str; issue_type: str; has_token: bool
     last_test_result: str | None; last_tested_at: datetime | None
 class JiraTestResult(BaseModel):  # POST /api/jira/connection/test
     ok: bool; message: str
+    issue_types: list[str] = []  # the project's issue types (no sub-task types), once it was reached
 class JiraUser(BaseModel):        # GET /api/jira/users?q= → list
     account_id: str; display_name: str; email: str | None = None
 ```

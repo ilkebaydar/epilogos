@@ -64,12 +64,10 @@
           <label for="issue-type" class="block text-sm font-medium text-slate-700">Issue type</label>
           <select id="issue-type" name="issue_type"
                   class="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200">
-            <option value="Task" selected>Task</option>
-            <option value="Story">Story</option>
-            <option value="Bug">Bug</option>
+            <option value="" disabled selected>Save the connection to load the project's issue types</option>
           </select>
           <p class="mt-1.5 text-xs text-slate-500">
-            Items without a parent use this issue type; items with a parent issue become sub-tasks of that issue.
+            The list comes from the Jira project. Items without a parent use this issue type; items with a parent issue become sub-tasks of that issue.
           </p>
         </div>
       </div>
