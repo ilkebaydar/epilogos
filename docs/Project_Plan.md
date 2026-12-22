@@ -11,7 +11,7 @@
 | **Group members** | Furkan Kural — 150210056, İlke Başak Baydar — 150140709, Muhammed Yunus Doğru — 150210092, Mehmet Enes Tekgöz — 150210089, Abdul Akhundzada — 150220926 |
 | **Instructor** | Ayşe Tosun Kühn, Tolga Ovatman |
 | **Submission date** | 2026-10-25 |
-| **Document version** | 1.1 |
+| **Document version** | 1.2 |
 
 ---
 
@@ -21,6 +21,7 @@
 |---|---|---|---|---|
 | 1.0 | 2026-10-25 | 4 Bytes | All | Initial Project Plan. |
 | 1.1 | 2026-12-20 | İlke Başak Baydar | 1.1, 1.2, 1.3, 1.4, 2, 3, 4, 6 | Models in use: local mode runs Qwen 2.5 7B Instruct on an OpenAI-compatible local server (Ollama; vLLM optional on a CUDA GPU) instead of vLLM with Qwen 2.5 3B; cloud mode uses Groq `whisper-large-v3` and `openai/gpt-oss-120b`. Extraction quality is measured with an LLM judge on AMI samples instead of DeepEval, because DeepEval's per-metric judge calls do not fit Groq's free daily token limit. |
+| 1.2 | 2026-12-22 | İlke Başak Baydar | 1.1, 2, 5 | Dates from the course: code freeze and `v1.0.0` release on 2026-12-24, demo on 2026-12-25 (were 2026-12-25 and 2026-12-26); W9 has 4 working days. |
 
 ## 1. Introduction
 
@@ -105,7 +106,7 @@ Engineering teams make many technical decisions and assign many follow-up tasks 
 
 **Assumptions and constraints:**
 - **Team:** five students taking other courses in parallel. Each member is planned at **0.5 FTE (≈20 h/week)**, split into **0.4 FTE for development** and **0.1 FTE for course documentation**.
-- **Time:** the schedule is fixed by the course. Development runs from 2026-10-26 until the **code freeze on 2026-12-25**, the demo is on 2026-12-26 and the final presentation on 2026-12-28. The intermediate report deadlines are fixed milestones.
+- **Time:** the schedule is fixed by the course. Development runs from 2026-10-26 until the **code freeze on 2026-12-24**, the demo is on 2026-12-25 and the final presentation on 2026-12-28. The intermediate report deadlines are fixed milestones.
 - **Exam weeks:** the BLG411E midterm is on 2026-11-23 (W5), in the same week as the Requirements Analysis deadline, and other courses' midterms fall around W3–W5. This is expected to reduce effective availability below the planned 0.5 FTE. The buffer for this is described in Section 4.2 and in R-10.
 - **Customer communication & meetings:** Formal customer meetings with the course teaching assistant are scheduled approximately every 2 weeks (as determined by TA). Day-to-day clarifications, scope questions, and feedback are handled asynchronously via GitHub issues/comments and the team's WhatsApp group.
 - **Budget:** zero monetary budget. The project uses open-source and open-weight models, free cloud tiers (Render, Groq/OpenRouter, Jira Cloud Free) and free datasets.
@@ -195,7 +196,7 @@ Size scale: **T = Tiny · S = Small · M = Medium · L = Large · XL = Extra-lar
 | WBS-12.1 | T-12 | Docker Compose environment & basic CI (local mode) | Containers for the API, workers, Redis and PostgreSQL (the local LLM server runs beside them), and a basic GitHub Actions workflow (lint + Pytest) so that test-first development is enforced from W1. *Done when* `docker compose up` starts all services on every member's machine and the basic CI runs on every PR. | S |
 | WBS-12.2 | T-12 | CI/CD pipeline & cloud deployment | Extends the basic CI with pytest-cov coverage gates and branch protection, and adds continuous deployment of cloud mode to Render. *Done when* CI is required to pass before merge and the main branch is reachable at a live URL. | M |
 | WBS-12.3 | T-12 | Test infrastructure & E2E test automation | Shared fixtures, mocks (unittest.mock), test datasets, organization of `tests/unit`, `tests/integration`, `tests/security` and `tests/e2e`, and E2E tests of the full flow. Coordinates module-level tests written by each developer. *Done when* the E2E suite runs in CI and backend coverage is ≥ 70%. | M |
-| WBS-12.4 | T-12 | System integration, bug fixing & demo preparation | End-to-end testing in both modes, bug fixing, demo data and script, `v1.0.0` release on main. Includes the NFR assessments: a task-based walkthrough with at least 3 users outside the team, a Lighthouse accessibility check and a simple load test of the main endpoints. *Done when* the code freeze release is published on 2026-12-25 and the demo flow runs without errors. | XL |
+| WBS-12.4 | T-12 | System integration, bug fixing & demo preparation | End-to-end testing in both modes, bug fixing, demo data and script, `v1.0.0` release on main. Includes the NFR assessments: a task-based walkthrough with at least 3 users outside the team, a Lighthouse accessibility check and a simple load test of the main endpoints. *Done when* the code freeze release is published on 2026-12-24 and the demo flow runs without errors. | XL |
 | WBS-13.1 | T-13 | Requirements Specification report | User stories and requirements for the WBS activities, each with Gherkin (Given/When/Then) acceptance criteria that become the first acceptance tests in `tests/`. *Done when* `requirements-spec-v1.0` is released by 2026-11-08. | S |
 | WBS-13.2 | T-13 | Requirements Analysis report | Analysis models (use cases, domain model, etc.). *Done when* `requirements-analysis-v1.0` is released by 2026-11-29. | S |
 | WBS-13.3 | T-13 | Software Design report | Architecture (dual-mode deployment), component, sequence and database design documentation. *Done when* `design-spec-v1.0` is released by 2026-12-13. | M |
@@ -353,8 +354,8 @@ All estimates include writing the module's own unit and edge-case tests (test-fi
 | W1 | 2026-10-26 – 11-01 | W6 | 2026-11-30 – 12-06 |
 | W2 | 2026-11-02 – 11-08 | W7 | 2026-12-07 – 12-13 |
 | W3 | 2026-11-09 – 11-15 | W8 | 2026-12-14 – 12-20 |
-| W4 | 2026-11-16 – 11-22 | W9 | 2026-12-21 – 12-25 (5 working days, ends at code freeze) |
-| W5 | 2026-11-23 – 11-29 | — | Demo 2026-12-26 · Final presentation 2026-12-28 |
+| W4 | 2026-11-16 – 11-22 | W9 | 2026-12-21 – 12-24 (4 working days, ends at code freeze) |
+| W5 | 2026-11-23 – 11-29 | — | Demo 2026-12-25 · Final presentation 2026-12-28 |
 
 ### 5.1 PERT Chart — Activity Sequence
 
@@ -497,7 +498,7 @@ After WBS-6.2 there are two more zero-float branches of the same length: `WBS-6.
 | WBS-12.3 *(parallel branch)* | 2 | E2E tests need the speaker-attributed pipeline, and integration needs the E2E suite (TF = 0). |
 | WBS-12.4 | 1 | Final integration and demo preparation, which must finish by the code freeze (TF = 0). |
 
-**Total project schedule:** **9 weeks**, from **2026-10-26** to **2026-12-25** (code freeze; W9 has 5 working days). The demo follows on 2026-12-26 and the final presentation on 2026-12-28.
+**Total project schedule:** **9 weeks**, from **2026-10-26** to **2026-12-24** (code freeze; W9 has 4 working days). The demo follows on 2026-12-25 and the final presentation on 2026-12-28.
 
 **Critical-path explanation:**  
 A forward pass gives the earliest start and finish of each activity (Section 5.1 table). The project finishes at the EF of WBS-12.4, which is 9 weeks. A backward pass from week 9 gives the latest times. The activities with zero total float (LS = ES) form the longest paths through the network. All of them share the speech pipeline segment (4.1 → 5.1 → 6.1 → 6.2) and end in system integration (12.4). The main path through end-to-end orchestration has a length of 1 + 2 + 2 + 1 + 2 + 1 = **9 weeks**, which sets the project duration. The two parallel branches through WBS-6.3 and WBS-12.3 have the same length. A delay in any zero-float activity directly delays the code freeze.
@@ -570,8 +571,8 @@ gantt
     Design Spec due                    :milestone, m3, 2026-12-13, 0d
     Increment v0.4 (feature complete)  :milestone, i4, 2026-12-20, 0d
     Test Spec due                      :milestone, m4, 2026-12-21, 0d
-    Code freeze v1.0.0                 :milestone, m5, 2026-12-25, 0d
-    Demo                               :milestone, m6, 2026-12-26, 0d
+    Code freeze v1.0.0                 :milestone, m5, 2026-12-24, 0d
+    Demo                               :milestone, m6, 2026-12-25, 0d
     Final presentation                 :milestone, m7, 2026-12-28, 0d
 ```
 
@@ -583,15 +584,15 @@ gantt
 | v0.2 | W4 (2026-11-22) | Celery queues with the full chain running end to end on stub stages, JWT/RBAC, faster-whisper and cloud transcription, inference engine in both modes. An upload produces a real transcript; later stages return stub output. |
 | v0.3 | W6 (2026-12-06) | Diarization and speaker alignment, PII masking, LLM extraction, synchronized player, progress and review APIs, Jira connection, cloud deployment at a live URL. |
 | v0.4 | W8 (2026-12-20) | Real stages replace all stubs, review page, Jira export, E2E suite and benchmarks. Feature complete for the integration week. |
-| v1.0.0 | W9 (2026-12-25) | Integrated, tested release on main at the code freeze; the demo runs from this release. |
+| v1.0.0 | W9 (2026-12-24) | Integrated, tested release on main at the code freeze; the demo runs from this release. |
 
 **Schedule consistency check:**
 - **WBS IDs:** every WBS activity in Section 2 appears with the same ID in Sections 3, 4.2, 5.1 and 5.3.
-- **Durations:** every Gantt duration equals the effort in Section 3 divided by the allocation in Section 4.2. For example, WBS-11.2 is 1.2 man-weeks at 0.4 FTE (3 weeks), and WBS-3.3 is 0.2 man-weeks at 0.2 FTE (1 week). WBS-12.4 represents 2.0 man-weeks across all 5 team members (2.0 FTE) and is drawn as one week (W9) like every other weekly activity. Its work ends with the `v1.0.0` release at the code freeze milestone on 2026-12-25; the bar covers the rest of the calendar week, including the demo.
+- **Durations:** every Gantt duration equals the effort in Section 3 divided by the allocation in Section 4.2. For example, WBS-11.2 is 1.2 man-weeks at 0.4 FTE (3 weeks), and WBS-3.3 is 0.2 man-weeks at 0.2 FTE (1 week). WBS-12.4 represents 2.0 man-weeks across all 5 team members (2.0 FTE) and is drawn as one week (W9) like every other weekly activity. Its work ends with the `v1.0.0` release at the code freeze milestone on 2026-12-24; the bar covers the rest of the calendar week, including the demo.
 - **Dependencies:** every Gantt start is at or after the scheduled finish of all predecessors in the PERT network.
 - **Member load:** each member has exactly 0.4 FTE of development work in every week, 3.6 man-weeks each over W1–W9. Yunus works on 3.1 → 11.1 → 11.2 → 3.3 & 9.1 (0.2 FTE each) → 3.4 → 12.4, and Enes on 12.1 → 2.1 → 3.2 → 12.2 → 12.3 → 12.4.
 - **Totals:** the sum of all estimates (21.0 man-weeks) fits within the team capacity (22.5 man-weeks).
-- **Deadlines:** each documentation activity ends by its course deadline (Requirements Spec 11-08, Requirements Analysis 11-29, Design Spec 12-13, Test Spec 12-21). The critical path ends on the code freeze date (2026-12-25), one day before the demo.
+- **Deadlines:** each documentation activity ends by its course deadline (Requirements Spec 11-08, Requirements Analysis 11-29, Design Spec 12-13, Test Spec 12-21). The critical path ends on the code freeze date (2026-12-24), one day before the demo.
 
 ---
 
