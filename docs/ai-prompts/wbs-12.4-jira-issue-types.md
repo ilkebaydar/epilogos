@@ -43,7 +43,8 @@ Then:
   real types; the saved type stays selected if it exists, else the banner asks to pick one, save
   and test again.
 **Kept / changed / rejected:** Kept. Sub-task types are still found by their `subtask` flag at
-export time (unchanged). The fixed English list stays as the default before the first test.
+export time (unchanged). The fixed English list stays as the default before the first test
+(removed later, see P6).
 
 ### P3 — 2026-12-20 · Claude Code (claude-opus-5-5)
 **Prompt** (when rejecting an edit that only shortened a test line):
@@ -119,6 +120,15 @@ proposed loading the list automatically; I corrected the framing: nothing is lan
 every Admin connects their own Jira (an English one has "Task" and keeps it selected). Kept the
 automatic loading and dropped the fixed list entirely. Not changed: the model's column length
 (not my file); the PR comment asks its owner whether to widen it.
+Second review round: the test after Save replaced the "Connection saved" banner, so a failed test
+hid that the settings were stored; `testBanner` now starts its title with "Connection saved." in
+that case (test first). Stale texts fixed: a code comment, this log and the PR description.
+Manual check on 2026-12-22: after the account language had been switched to English, the project
+returned `Epic`, `Task`, `Story`, so P1's conclusion that the names never follow the account
+language was wrong (they changed later, not at once). The page left the type unselected, since
+`Görev` was gone, and the test passed after `Task` was saved. A sub-task under SCRUM-5 was exported
+(SCRUM-7), an exported item could not be exported again, and an item without a Jira user was
+exported unassigned.
 
 ## Files
 
@@ -126,13 +136,15 @@ automatic loading and dropped the fixed list entirely. Not changed: the model's 
 |---|---|
 | `app/schemas/jira.py` | `JiraTestResult.issue_types`; `JiraConnectionIn` requires `issue_type` and checks the 32-character limit (P6) |
 | `app/services/jira_client.py` | `test_connection` returns the project's issue types; `_parent_issue_type_names` |
-| `app/static/js/admin_jira.js` | `fillIssueTypeOptions`: the list shows the project's real types after a test; automatic test after Save and on page open, no first-type fallback (P6) |
+| `app/static/js/admin_jira.js` | `fillIssueTypeOptions`: the list shows the project's real types after a test; automatic test after Save and on page open, no first-type fallback; `testBanner` keeps "Connection saved" in the banner of the test after Save (P6) |
 | `app/templates/admin_jira.html` | fixed issue type options removed (P6) |
 | `tests/unit/test_jira_client.py` | 3 new tests (team-managed project with Turkish type names); blank `issue_type` rejected (P6) |
-| `tests/unit/test_jira.py` | endpoint and page script tests for `issue_types`; save validation, no fixed list, `matchingIssueType` and `connectionBody` run in Node (P6) |
+| `docs/CONTRACTS.md` | `JiraTestResult.issue_types`; save rules of `JiraConnectionIn` (P6) |
+| `tests/unit/test_jira.py` | endpoint and page script tests for `issue_types`; save validation, no fixed list, `matchingIssueType`, `connectionBody` and `testBanner` run in Node (P6) |
 
-`docs/CONTRACTS.md` lists `JiraTestResult` as `ok: bool; message: str`; the new field is optional
-and only added. CONTRACTS.md is not my file, so the PR asks its owner to add it.
+`docs/CONTRACTS.md` §2.8 now lists `JiraTestResult.issue_types` and the save rules of
+`JiraConnectionIn`. CONTRACTS.md is Yunus's file; at my request the two lines were added in this PR,
+and the PR tells him so.
 
 ## Token usage
 

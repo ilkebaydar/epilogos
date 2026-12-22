@@ -8,6 +8,16 @@ function matchingIssueType(names, current) {
   return names.find((name) => name.toLowerCase() === wanted) || '';
 }
 
+// [kind, title, message] of the banner after a connection test. After Save the test replaces the
+// "Connection saved" banner, so the title says it: a failed test must not hide that the settings
+// were stored.
+function testBanner(result, savedTypeFound, afterSave) {
+  const saved = afterSave ? 'Connection saved. ' : '';
+  if (result.ok) return ['success', `${saved}Connection test succeeded.`, result.message];
+  const hint = savedTypeFound ? '' : ' Pick one in "Issue type" and save.';
+  return ['error', `${saved}Connection test failed.`, `${result.message}${hint}`];
+}
+
 // Body of PUT /api/jira/connection. An issue type is sent only once one is picked: before the
 // first save the project's types cannot be listed yet, and the server keeps its default.
 function connectionBody(fields) {
@@ -111,9 +121,9 @@ function connectionBody(fields) {
     issueTypeSelect.value = target;
   }
 
-  // Replace the fixed Task / Story / Bug choices with the project's real issue types, which a
-  // Jira in another language names differently (e.g. "Görev"). Returns true if the saved type is
-  // among them; otherwise nothing is selected and the form cannot be saved until one is picked.
+  // Fill "Issue type" with the connected project's own issue types: every Jira names them itself
+  // (e.g. "Task" or "Görev"). Returns true if the saved type is among them; otherwise nothing is
+  // selected and the form cannot be saved until one is picked.
   function fillIssueTypeOptions(names) {
     if (!Array.isArray(names) || names.length === 0) return true;
     const match = matchingIssueType(names, issueTypeSelect.value);
@@ -210,13 +220,15 @@ function connectionBody(fields) {
       saveBtn.disabled = false;
     }
     // Test right away: it checks the new settings and fills the list from the connected project.
-    if (saved) await runConnectionTest();
+    if (saved) await runConnectionTest(true);
   });
 
   testBtn.addEventListener('click', () => runConnectionTest());
 
   // Checks the stored connection and fills "Issue type" with the project's own types.
-  async function runConnectionTest() {
+  // afterSave: run right after Save, so the banner also says the connection was saved.
+  async function runConnectionTest(afterSave = false) {
+    const saved = afterSave ? 'Connection saved. ' : '';
     clearBanner();
     testBtn.disabled = true;
     const originalLabel = testBtn.textContent;
@@ -225,22 +237,12 @@ function connectionBody(fields) {
     try {
       const res = await apiFetch('/api/jira/connection/test', { method: 'POST' });
       if (!res.ok) {
-        showBanner('error', 'Connection test failed.', await extractErrorDetail(res));
+        showBanner('error', `${saved}Connection test failed.`, await extractErrorDetail(res));
         return;
       }
       const result = await res.json();
       const savedTypeFound = fillIssueTypeOptions(result.issue_types);
-      if (result.ok) {
-        showBanner('success', 'Connection test succeeded.', result.message);
-      } else if (!savedTypeFound) {
-        showBanner(
-          'error',
-          'Connection test failed.',
-          `${result.message} Pick one in "Issue type" and save.`,
-        );
-      } else {
-        showBanner('error', 'Connection test failed.', result.message);
-      }
+      showBanner(...testBanner(result, savedTypeFound, afterSave));
 
       const refreshed = await apiFetch('/api/jira/connection');
       if (refreshed.ok) {
@@ -254,7 +256,7 @@ function connectionBody(fields) {
         }
       }
     } catch (err) {
-      showBanner('error', 'Connection test failed.', err.message || 'Request failed.');
+      showBanner('error', `${saved}Connection test failed.`, err.message || 'Request failed.');
     } finally {
       testBtn.textContent = originalLabel;
       testBtn.disabled = !hasStoredToken;
