@@ -10,11 +10,13 @@ comes from `queue_position(db, job)` in `app/workers/queueing.py` and is not com
 
 Re-submit (FR-14, AC-10): any Admin or Member who can open the meeting may re-submit its `failed`
 job. The job goes to the back of the queue with four new attempts per stage and continues after
-its last checkpoint. Without the recording (deleted, FR-42) that is only possible when the masked
-transcript is already saved.
+its last checkpoint. Without the recording (deleted, FR-42, or lost with a temporary disk) that is
+only possible when the masked transcript is already saved; otherwise the answer asks for a new
+upload.
 """
 
 import logging
+from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
@@ -24,7 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_meeting_for_user
-from app.db.models import JOB_QUEUE_SEQ, Checkpoint, Job, MediaFile, User
+from app.db.models import JOB_QUEUE_SEQ, Checkpoint, Job, MediaFile, MediaKind, User
 from app.schemas.jobs import JobStatusOut
 from app.workers.celery_app import kick_worker
 from app.workers.queueing import QUEUED, queue_position
@@ -44,9 +46,23 @@ async def _saved_stages(db: AsyncSession, job_id: UUID) -> list[str]:
     return [stage for stage in STAGES if stage in saved]
 
 
-async def _has_recording(db: AsyncSession, meeting_id: UUID) -> bool:
-    query = select(MediaFile.id).where(MediaFile.meeting_id == meeting_id).limit(1)
-    return await db.scalar(query) is not None
+async def _require_recording(db: AsyncSession, meeting_id: UUID) -> None:
+    """409 unless the original recording is still there: its row and the file on the disk."""
+    path = await db.scalar(
+        select(MediaFile.storage_path).where(
+            MediaFile.meeting_id == meeting_id, MediaFile.kind == MediaKind.ORIGINAL
+        )
+    )
+    if path is None:
+        reason = "The recording was deleted"
+    elif not await run_in_threadpool(Path(path).is_file):
+        reason = "The recording is no longer on the server"
+    else:
+        return
+    raise HTTPException(
+        status.HTTP_409_CONFLICT,
+        f"{reason}, so this job cannot run again. Upload it as a new meeting.",
+    )
 
 
 @router.get("/meetings/{meeting_id}/job", response_model=JobStatusOut)
@@ -87,11 +103,8 @@ async def resubmit_job(
             f"Only a failed job can be re-submitted; this one is {job.status}.",
         )
     checkpoints = await _saved_stages(db, job.id)
-    if "masking" not in checkpoints and not await _has_recording(db, meeting_id):
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "The recording was deleted, so this job cannot run again. Upload it as a new meeting.",
-        )
+    if "masking" not in checkpoints:
+        await _require_recording(db, meeting_id)
 
     job.status = QUEUED
     job.failed_stage = None
