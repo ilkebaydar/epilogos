@@ -28,6 +28,12 @@ MAX_BACKOFF_SECONDS = 30.0
 REQUEST_TIMEOUT_SECONDS = 60.0
 # Transient provider answers retried with the same backoff as a 429 (cloud demo robustness).
 _TRANSIENT_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+# Groq answers 400 with one of these codes when the model's structured output could not be
+# parsed ("Failed to generate JSON", "Parsing failed", ...). The same request usually passes on
+# the next try, so they are retried like the transient codes above.
+_UNPARSABLE_OUTPUT_CODES = frozenset(
+    {"json_validate_failed", "tool_use_failed", "output_parse_failed"}
+)
 
 
 def structured_completion(messages: list[dict[str, Any]], response_model: type[T]) -> T:
@@ -45,13 +51,25 @@ def structured_completion(messages: list[dict[str, Any]], response_model: type[T
             max_retries=0,
             http_client=http_client,
         )
-        client = instructor.from_openai(raw_client)
+        client = instructor.from_openai(raw_client, mode=_structured_output_mode(settings))
         return _call_with_rate_limit_backoff(
             client=client,
             model=model,
             messages=messages,
             response_model=response_model,
         )
+
+
+def _structured_output_mode(settings: Settings) -> instructor.Mode:
+    """How the model is asked for the structured answer, per inference mode.
+
+    Cloud: a JSON schema. With tool calls, gpt-oss-120b on Groq often skips or misnames the call
+    when a chunk has nothing to extract, and Groq answers 400 "Parsing failed".
+    Local: tool calls. On Ollama, qwen2.5:7b found fewer items when held to a JSON schema.
+    """
+    if settings.inference_mode == "cloud":
+        return instructor.Mode.JSON_SCHEMA
+    return instructor.Mode.TOOLS
 
 
 def _resolve_client_config(settings: Settings) -> tuple[str, str | None, str]:
@@ -128,12 +146,18 @@ def _extract_api_error(exc: BaseException) -> openai.APIError | None:
 def _is_transient(err: openai.APIError) -> bool:
     if isinstance(err, openai.APIConnectionError):  # includes APITimeoutError
         return True
-    return isinstance(err, openai.APIStatusError) and err.status_code in _TRANSIENT_STATUS_CODES
+    if not isinstance(err, openai.APIStatusError):
+        return False
+    if err.status_code in _TRANSIENT_STATUS_CODES:
+        return True
+    return err.status_code == 400 and err.code in _UNPARSABLE_OUTPUT_CODES
 
 
 def _describe(err: openai.APIError) -> str:
+    # Status and error code only: the message body may carry the model's output
+    # ("failed_generation"), which can quote the transcript.
     if isinstance(err, openai.APIStatusError):
-        return f"HTTP {err.status_code}"
+        return f"HTTP {err.status_code} {err.code}" if err.code else f"HTTP {err.status_code}"
     return err.__class__.__name__
 
 
