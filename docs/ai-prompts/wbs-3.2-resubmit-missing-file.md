@@ -1,5 +1,5 @@
 # AI log — wbs-3.2-resubmit-missing-file
-Member: Mehmet Enes Tekgöz · WBS: 3.2 (fix) · PR: (opened after this log)
+Member: Mehmet Enes Tekgöz · WBS: 3.2 (fix) · PR: https://github.com/ilkebaydar/epilogos/pull/83
 
 ## Prompts
 
@@ -27,3 +27,4 @@ new upload." on the progress page (Yunus's file).
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
+| 2026-12-22 | Mehmet Enes Tekgöz | 3.2 | Claude Code / Opus 5.5 + Opus 5.6 | 5.5: 1.9M; 5.6: 339.5K | 5.5: 1.6M; 5.6: 110K | 5.5: 918.1M / 6.6M; 5.6: 39.6M / 946.2K | $295.77 for both (5-hour limit 14%, weekly 12%) | usage report 2026-12-22T19:14Z ("may leave out earlier messages that haven't loaded"); whole session, cumulative: includes the earlier rows of this session ($272.08 latest), count only the latest, once | #83 |
