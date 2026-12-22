@@ -23,7 +23,7 @@ is in ``_NOT_A_MAILBOX``.
 """
 
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from typing import NamedTuple
 
 from pydantic import BaseModel
@@ -273,11 +273,15 @@ def _find_spans(text: str) -> list[_Span]:
 
 
 def _resolve_overlaps(spans: list[_Span]) -> list[_Span]:
+    # Kept in text order, so a new span only has to be checked against its two neighbours.
     kept: list[_Span] = []
     for span in sorted(spans, key=lambda s: (s.priority, s.start, s.start - s.end)):
-        if all(span.end <= k.start or span.start >= k.end for k in kept):
-            kept.append(span)
-    return sorted(kept, key=lambda s: s.start)
+        i = bisect_left(kept, span.start, key=lambda k: k.start)
+        fits_before = i == 0 or kept[i - 1].end <= span.start
+        fits_after = i == len(kept) or span.end <= kept[i].start
+        if fits_before and fits_after:
+            kept.insert(i, span)
+    return kept
 
 
 def mask_text(text: str) -> MaskResult:
