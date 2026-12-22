@@ -90,22 +90,16 @@ def test_connection(cfg: JiraConfig) -> JiraTestResult:
                 )
 
             project_data = project_resp.json()
-            if isinstance(project_data, dict):
-                issue_types = project_data.get("issueTypes")
-                if isinstance(issue_types, list) and issue_types:
-                    available = {
-                        str(it.get("name", "")).strip().casefold()
-                        for it in issue_types
-                        if isinstance(it, dict) and it.get("name")
-                    }
-                    if available and cfg.issue_type.strip().casefold() not in available:
-                        return JiraTestResult(
-                            ok=False,
-                            message=(
-                                f"Issue type '{cfg.issue_type}' was not found "
-                                f"in project '{cfg.project_key}'."
-                            ),
-                        )
+            names = _parent_issue_type_names(project_data)
+            if names and cfg.issue_type.strip().casefold() not in {n.casefold() for n in names}:
+                return JiraTestResult(
+                    ok=False,
+                    message=(
+                        f"Issue type '{cfg.issue_type}' was not found "
+                        f"in project '{cfg.project_key}'. Available: {', '.join(names)}."
+                    ),
+                    issue_types=names,
+                )
     except httpx.RequestError as exc:
         return JiraTestResult(
             ok=False,
@@ -120,7 +114,27 @@ def test_connection(cfg: JiraConfig) -> JiraTestResult:
     return JiraTestResult(
         ok=True,
         message=f"Connected to {cfg.project_key} ({cfg.issue_type}).",
+        issue_types=names,
     )
+
+
+def _parent_issue_type_names(project_data: object) -> list[str]:
+    """The project's issue-type names in Jira's order, without sub-task types.
+
+    Names are whatever the project stores: a team-managed project created in Turkish has "Görev"
+    where an English one has "Task", and asking in English does not change them.
+    """
+    issue_types = project_data.get("issueTypes") if isinstance(project_data, dict) else None
+    if not isinstance(issue_types, list):
+        return []
+    names: list[str] = []
+    for issue_type in issue_types:
+        if not isinstance(issue_type, dict) or issue_type.get("subtask") is True:
+            continue
+        name = str(issue_type.get("name") or "").strip()
+        if name and name.casefold() not in {n.casefold() for n in names}:
+            names.append(name)
+    return names
 
 
 def search_users(cfg: JiraConfig, query: str) -> list[JiraUser]:

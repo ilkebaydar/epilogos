@@ -1,6 +1,37 @@
 // UI-07 Jira connection settings page (Admin only). Owner: İlke (WBS-10.1).
 'use strict';
 
+// The project's type that matches the saved one (any case), or '' when there is none. Then the
+// Admin picks one on purpose; the first type is often Epic ("Epik"), which items must not become.
+function matchingIssueType(names, current) {
+  const wanted = (current || '').toLowerCase();
+  return names.find((name) => name.toLowerCase() === wanted) || '';
+}
+
+// [kind, title, message] of the banner after a connection test. After Save the test replaces the
+// "Connection saved" banner, so the title says it: a failed test must not hide that the settings
+// were stored.
+function testBanner(result, savedTypeFound, afterSave) {
+  const saved = afterSave ? 'Connection saved. ' : '';
+  if (result.ok) return ['success', `${saved}Connection test succeeded.`, result.message];
+  const hint = savedTypeFound ? '' : ' Pick one in "Issue type" and save.';
+  return ['error', `${saved}Connection test failed.`, `${result.message}${hint}`];
+}
+
+// Body of PUT /api/jira/connection. An issue type is sent only once one is picked: before the
+// first save the project's types cannot be listed yet, and the server keeps its default.
+function connectionBody(fields) {
+  const body = {
+    site_url: (fields.site_url || '').trim(),
+    account_email: (fields.account_email || '').trim(),
+    project_key: (fields.project_key || '').trim().toUpperCase(),
+  };
+  if (fields.issue_type) body.issue_type = fields.issue_type;
+  const token = (fields.api_token || '').trim();
+  if (token) body.api_token = token;
+  return body;
+}
+
 (async function initAdminJira() {
   const layout = document.getElementById('jira-layout');
   const notice = document.getElementById('non-admin-notice');
@@ -79,7 +110,7 @@
   }
 
   function ensureIssueTypeOption(issueType) {
-    const target = issueType || 'Task';
+    const target = issueType;
     const exists = Array.from(issueTypeSelect.options).some((opt) => opt.value === target);
     if (!exists) {
       const opt = document.createElement('option');
@@ -88,6 +119,29 @@
       issueTypeSelect.appendChild(opt);
     }
     issueTypeSelect.value = target;
+  }
+
+  // Fill "Issue type" with the connected project's own issue types: every Jira names them itself
+  // (e.g. "Task" or "Görev"). Returns true if the saved type is among them; otherwise nothing is
+  // selected and the form cannot be saved until one is picked.
+  function fillIssueTypeOptions(names) {
+    if (!Array.isArray(names) || names.length === 0) return true;
+    const match = matchingIssueType(names, issueTypeSelect.value);
+    issueTypeSelect.innerHTML = '';
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Select a type…';
+    placeholder.disabled = true;
+    issueTypeSelect.appendChild(placeholder);
+    names.forEach((name) => {
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = name;
+      issueTypeSelect.appendChild(opt);
+    });
+    issueTypeSelect.required = true;
+    issueTypeSelect.value = match;
+    return Boolean(match);
   }
 
   function formatTimestamp(isoString) {
@@ -101,7 +155,9 @@
     siteUrlInput.value = data.site_url || '';
     emailInput.value = data.account_email || '';
     projectKeyInput.value = data.project_key || '';
-    ensureIssueTypeOption(data.issue_type || 'Task');
+    // The saved type is shown until the project's list arrives; with nothing saved, the
+    // placeholder stays.
+    if (data.has_token && data.issue_type) ensureIssueTypeOption(data.issue_type);
     setTokenState(Boolean(data.has_token), false);
     testBtn.disabled = !data.has_token;
 
@@ -140,34 +196,39 @@
     clearBanner();
     saveBtn.disabled = true;
 
-    const rawToken = !tokenInput.disabled ? tokenInput.value.trim() : '';
-    const body = {
-      site_url: siteUrlInput.value.trim(),
-      account_email: emailInput.value.trim(),
-      project_key: projectKeyInput.value.trim().toUpperCase(),
-      issue_type: issueTypeSelect.value || 'Task',
-    };
-    if (rawToken) {
-      body.api_token = rawToken;
-    }
+    const body = connectionBody({
+      site_url: siteUrlInput.value,
+      account_email: emailInput.value,
+      project_key: projectKeyInput.value,
+      issue_type: issueTypeSelect.value,
+      api_token: !tokenInput.disabled ? tokenInput.value : '',
+    });
 
+    let saved = false;
     try {
       const res = await apiFetch('/api/jira/connection', { method: 'PUT', body });
       if (!res.ok) {
         showBanner('error', 'Could not save connection.', await extractErrorDetail(res));
         return;
       }
-      const data = await res.json();
-      applyConnectionState(data);
-      showBanner('success', 'Connection saved.', 'Run "Test connection" to verify access.');
+      applyConnectionState(await res.json());
+      showBanner('success', 'Connection saved.', 'Loading the project\'s issue types...');
+      saved = true;
     } catch (err) {
       showBanner('error', 'Could not save connection.', err.message || 'Request failed.');
     } finally {
       saveBtn.disabled = false;
     }
+    // Test right away: it checks the new settings and fills the list from the connected project.
+    if (saved) await runConnectionTest(true);
   });
 
-  testBtn.addEventListener('click', async () => {
+  testBtn.addEventListener('click', () => runConnectionTest());
+
+  // Checks the stored connection and fills "Issue type" with the project's own types.
+  // afterSave: run right after Save, so the banner also says the connection was saved.
+  async function runConnectionTest(afterSave = false) {
+    const saved = afterSave ? 'Connection saved. ' : '';
     clearBanner();
     testBtn.disabled = true;
     const originalLabel = testBtn.textContent;
@@ -176,15 +237,12 @@
     try {
       const res = await apiFetch('/api/jira/connection/test', { method: 'POST' });
       if (!res.ok) {
-        showBanner('error', 'Connection test failed.', await extractErrorDetail(res));
+        showBanner('error', `${saved}Connection test failed.`, await extractErrorDetail(res));
         return;
       }
       const result = await res.json();
-      if (result.ok) {
-        showBanner('success', 'Connection test succeeded.', result.message);
-      } else {
-        showBanner('error', 'Connection test failed.', result.message);
-      }
+      const savedTypeFound = fillIssueTypeOptions(result.issue_types);
+      showBanner(...testBanner(result, savedTypeFound, afterSave));
 
       const refreshed = await apiFetch('/api/jira/connection');
       if (refreshed.ok) {
@@ -198,17 +256,20 @@
         }
       }
     } catch (err) {
-      showBanner('error', 'Connection test failed.', err.message || 'Request failed.');
+      showBanner('error', `${saved}Connection test failed.`, err.message || 'Request failed.');
     } finally {
       testBtn.textContent = originalLabel;
       testBtn.disabled = !hasStoredToken;
     }
-  });
+  }
 
   try {
     const res = await apiFetch('/api/jira/connection');
     if (res.ok) {
-      applyConnectionState(await res.json());
+      const data = await res.json();
+      applyConnectionState(data);
+      // A stored connection: show the connected project's types without pressing the button.
+      if (data.has_token) await runConnectionTest();
     } else if (res.status === 403) {
       layout.hidden = true;
       notice.hidden = false;
