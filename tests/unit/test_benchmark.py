@@ -8,6 +8,7 @@ import io
 import json
 import shutil
 import sys
+import time
 import wave
 from pathlib import Path
 
@@ -342,6 +343,39 @@ def test_environment_info_records_models_and_machine() -> None:
     assert "faster-whisper" in env["packages"]  # "n/a" when not installed
     assert "language en" in env["whisper_settings"]
     assert "simplified" in env["wer_normaliser"]  # not Whisper's own EnglishTextNormalizer
+
+
+def test_environment_info_says_where_each_model_ran() -> None:
+    settings = Settings(
+        _env_file=None, inference_mode="local", local_whisper_device="cuda",
+        diarization_device="cuda",
+    )
+    env = bm.environment_info(settings)
+    assert env["whisper_settings"].startswith("cuda, float16")
+    assert env["diarization_device"] == "cuda"
+    cpu = bm.environment_info(Settings(_env_file=None, inference_mode="local"))
+    assert cpu["whisper_settings"].startswith("cpu, int8")
+    assert cpu["gpu"] is None  # not used, so not named
+
+
+def test_gpu_memory_is_the_highest_value_seen() -> None:
+    readings = iter([1000.0, 3000.0, 2000.0])
+    with bm.GpuMemory(lambda: next(readings, 1500.0), every_s=0.001) as gpu:
+        time.sleep(0.1)
+    assert (gpu.before_mb, gpu.peak_mb) == (1000.0, 3000.0)
+    with bm.GpuMemory(None) as none:
+        pass
+    assert (none.before_mb, none.peak_mb) == (None, None)
+
+
+def test_gpu_memory_needs_a_cuda_build_of_pytorch(monkeypatch: pytest.MonkeyPatch) -> None:
+    # faster-whisper can use the GPU while PyTorch is the CPU build: measure nothing, no crash.
+    cuda = Settings(_env_file=None, inference_mode="local", local_whisper_device="cuda")
+    monkeypatch.setattr(bm, "_gpu_name", lambda: None)
+    assert bm.gpu_memory_reader(cuda) is None
+    monkeypatch.setattr(bm, "_gpu_name", lambda: "a GPU")
+    assert bm.gpu_memory_reader(cuda) is bm._gpu_used_mb
+    assert bm.gpu_memory_reader(Settings(_env_file=None, inference_mode="local")) is None
 
 
 # --------------------------------------------------------------------------- end to end (stub)

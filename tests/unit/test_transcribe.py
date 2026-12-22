@@ -921,3 +921,75 @@ def test_local_segments_are_neither_dropped_nor_merged(
         RawSegment(start_ms=400, end_ms=800, text="no"),
     ]
     assert options[0]["vad_filter"] is True
+
+
+def test_local_on_the_gpu_uses_float16_and_is_tried_once_at_loading(
+    monkeypatch: pytest.MonkeyPatch, fake_faster_whisper: type[_FakeWhisperModel]
+) -> None:
+    _use_settings(monkeypatch, inference_mode="local", local_whisper_device="cuda")
+    tr.load_local_model()
+    (model,) = fake_faster_whisper.instances
+    assert (model.kwargs["device"], model.kwargs["compute_type"]) == ("cuda", "float16")
+    assert len(model.calls) == 1  # a missing CUDA library only shows when the model runs
+    transcribe([AudioChunk(path=Path("audio.wav"), offset_ms=0)])
+    assert len(fake_faster_whisper.instances) == 1
+
+
+@pytest.mark.parametrize("where", ["__init__", "transcribe"])
+def test_local_without_a_usable_gpu_is_a_clear_error(
+    monkeypatch: pytest.MonkeyPatch, fake_faster_whisper: type[_FakeWhisperModel], where: str
+) -> None:
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("Library cublas64_12.dll is not found or cannot be loaded")
+
+    monkeypatch.setattr(fake_faster_whisper, where, broken)
+    _use_settings(monkeypatch, inference_mode="local", local_whisper_device="cuda")
+    with pytest.raises(RuntimeError, match="LOCAL_WHISPER_DEVICE=cuda.*cublas64_12"):
+        tr.load_local_model()
+
+
+def test_local_settings_against_invented_and_lost_words(
+    monkeypatch: pytest.MonkeyPatch, fake_faster_whisper: type[_FakeWhisperModel]
+) -> None:
+    # Measured on three AMI meetings with large-v3: see LOCAL_OPTIONS.
+    _use_settings(monkeypatch, inference_mode="local")
+    transcribe([AudioChunk(path=Path("audio.wav"), offset_ms=0)])
+    options = fake_faster_whisper.instances[0].options[0]
+    assert options["condition_on_previous_text"] is False
+    assert options["vad_filter"] is True
+    assert options["vad_parameters"] == {
+        "threshold": 0.35, "min_silence_duration_ms": 2000, "speech_pad_ms": 1000,
+    }
+
+
+@pytest.mark.parametrize(
+    ("words", "expected"),
+    [
+        ([(0.0, 0.5, " Hello,"), (0.5, 1.2, " world")], [(5000, 5500, 6), (5500, 6200, 12)]),
+        # "world" in two pieces, as in "user-friendly", "1.4" or a key: never split inside a word.
+        (
+            [(0.0, 0.5, " Hello,"), (0.5, 0.8, " wor"), (0.8, 1.2, "ld")],
+            [(5000, 5500, 6), (5500, 6200, 12)],
+        ),
+        ([(0.0, 0.5, " Hello,")], None),  # does not add up to the text: not used
+        ([], None),
+        (None, None),
+    ],
+)
+def test_local_word_times(
+    monkeypatch: pytest.MonkeyPatch, fake_faster_whisper: type[_FakeWhisperModel],
+    words: Any, expected: Any,
+) -> None:
+    item = _FakeSegment(0.0, 1.2, " Hello, world")
+    item.words = words and [types.SimpleNamespace(start=s, end=e, word=w) for s, e, w in words]
+    options: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        fake_faster_whisper, "transcribe",
+        lambda _self, _audio, **kw: (options.append(kw), (iter([item]), None))[1],
+    )
+    _use_settings(monkeypatch, inference_mode="local")
+    (segment,) = transcribe([AudioChunk(path=Path("audio.wav"), offset_ms=5000)])
+    words_found = getattr(segment, "words", None)
+    found = words_found and [(w.start_ms, w.end_ms, w.end_char) for w in words_found]
+    assert found == expected
+    assert options[0]["word_timestamps"] is True

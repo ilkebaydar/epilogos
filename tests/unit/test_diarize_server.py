@@ -19,7 +19,14 @@ import pytest
 
 from app.core.config import Settings
 from app.pipeline import diarize as dz
-from app.pipeline.types import AudioChunk, MediaInfo, SpeakerTurn
+from app.pipeline.types import (
+    AudioChunk,
+    MediaInfo,
+    RawSegment,
+    SpeakerTurn,
+    TimedSegment,
+    WordTime,
+)
 from scripts import diarize_server as srv
 
 TOKEN = "unit-test-token-not-real"
@@ -268,6 +275,91 @@ async def test_waiting_audio_is_deleted_at_stop(work: Path, fake: FakeDiarizatio
     assert len(fake.calls) == 1
 
 
+# --------------------------------------------------------------------------- transcription
+
+
+SEGMENTS = [RawSegment(start_ms=0, end_ms=1500, text="private words")]
+
+
+async def test_a_transcription_job(
+    work: Path, fake: FakeDiarization, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    seen: list[bytes] = []
+
+    def transcribe(upload: Path) -> list[RawSegment]:
+        seen.append(upload.read_bytes())
+        return SEGMENTS
+
+    async with _serve(srv.JobStore(work, fake, transcribe)) as client:
+        assert (await _post(client, kind="transcribe")).status_code == 202
+        body = await _until(client, ID_A, "done", "failed")
+        assert body == {
+            "status": "done",
+            "segments": [{"start_ms": 0, "end_ms": 1500, "text": "private words"}],
+        }
+        await _post(client, ID_B)  # no kind: diarization, as before
+        assert "turns" in await _until(client, ID_B, "done")
+    assert (seen, len(fake.calls)) == ([AUDIO], 1)
+    assert "private words" not in caplog.text
+
+
+async def test_word_times_are_sent(work: Path, fake: FakeDiarization) -> None:
+    word = WordTime(start_ms=0, end_ms=900, end_char=5)
+    segment = TimedSegment(start_ms=0, end_ms=900, text="Hello", words=[word])
+    async with _serve(srv.JobStore(work, fake, lambda _upload: [segment])) as client:
+        await _post(client, kind="transcribe")
+        body = await _until(client, ID_A, "done", "failed")
+    assert body["segments"] == [
+        {"start_ms": 0, "end_ms": 900, "text": "Hello", "words": [word.model_dump()]}
+    ]
+
+
+async def test_transcription_and_diarization_share_one_line(
+    work: Path, fake: FakeDiarization
+) -> None:
+    # Both need the GPU: they never run at the same time.
+    ran: list[int] = []
+
+    def transcribe(_upload: Path) -> list[RawSegment]:
+        ran.append(fake.active)
+        return SEGMENTS
+
+    fake.gate.clear()
+    async with _serve(srv.JobStore(work, fake, transcribe)) as client:
+        await _post(client, ID_A)
+        await _until(client, ID_A, "running")
+        await _post(client, ID_B, kind="transcribe")
+        assert (await client.get(f"/jobs/{ID_B}")).json() == {"status": "queued"}
+        fake.gate.set()
+        await _until(client, ID_B, "done")
+    assert ran == [0]
+
+
+async def test_kinds_it_cannot_do_are_refused_before_the_upload(
+    client: httpx.AsyncClient, work: Path
+) -> None:
+    assert (await _post(client, kind="transcribe")).status_code == 501  # started without it
+    assert (await _post(client, kind="translate")).status_code == 422
+    assert _files(work) == []
+
+
+def test_an_upload_to_transcribe_is_opened_like_one_to_diarize(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls = _fake_pipeline(monkeypatch)
+    chunks: list[AudioChunk] = []
+    monkeypatch.setattr(
+        srv.transcribe_module, "transcribe", lambda c: (chunks.extend(c), SEGMENTS)[1]
+    )
+    assert srv.transcribe_upload(tmp_path / "upload", max_duration_s=60) == SEGMENTS
+    assert [c[0] for c in calls] == ["probe", "extract"]
+    assert chunks == [AudioChunk(path=tmp_path / "audio.wav", offset_ms=0)]
+    _fake_pipeline(monkeypatch, duration_s=62)
+    with pytest.raises(ValueError, match="too long"):
+        srv.transcribe_upload(tmp_path / "upload", max_duration_s=60)
+
+
 # --------------------------------------------------------------------------- who may ask
 
 
@@ -493,6 +585,9 @@ def started(monkeypatch: pytest.MonkeyPatch, work: Path) -> dict[str, Any]:
     monkeypatch.setattr(
         srv.diarize_module, "load_local_model", lambda: seen["order"].append("load")
     )
+    monkeypatch.setattr(
+        srv.transcribe_module, "load_local_model", lambda: seen["order"].append("load stt")
+    )
     monkeypatch.setattr(srv.uvicorn, "Server", Server)
     monkeypatch.setattr(srv, "work_folder", lambda _port: work)
     return seen
@@ -502,9 +597,14 @@ def test_main_loads_the_model_then_listens_on_this_computer_only(
     started: dict[str, Any],
 ) -> None:
     assert srv.main(["--port", "0"]) == 0
-    assert started["order"] == ["load", "serve"]
+    assert started["order"] == ["load stt", "load", "serve"]
     assert started["address"][0] == "127.0.0.1"
     assert started["config"].access_log is False
+
+
+def test_main_can_leave_transcription_out(started: dict[str, Any]) -> None:
+    assert srv.main(["--port", "0", "--no-transcription"]) == 0
+    assert started["order"] == ["load", "serve"]
 
 
 def test_main_reports_a_model_error_without_serving(
@@ -516,7 +616,7 @@ def test_main_reports_a_model_error_without_serving(
     monkeypatch.setattr(srv.diarize_module, "load_local_model", no_gpu)
     assert srv.main(["--port", "0"]) == 1
     assert "DIARIZATION_DEVICE=cuda" in capsys.readouterr().err
-    assert started["order"] == []
+    assert "serve" not in started["order"]
 
 
 def test_a_second_service_on_the_same_port_stops_before_touching_anything(
