@@ -2,7 +2,14 @@
 
 from pathlib import Path
 
-from app.pipeline.types import AudioChunk, MediaInfo, RawSegment, SpeakerTurn
+from app.pipeline.types import (
+    AudioChunk,
+    MediaInfo,
+    RawSegment,
+    SpeakerTurn,
+    TimedSegment,
+    WordTime,
+)
 
 
 def test_audio_chunk_fields_and_path_coercion() -> None:
@@ -41,3 +48,13 @@ def test_field_names_match_contract() -> None:
     assert list(RawSegment.model_fields) == ["start_ms", "end_ms", "text", "speaker"]
     assert list(MediaInfo.model_fields) == ["format", "duration_s", "size_bytes"]
     assert list(SpeakerTurn.model_fields) == ["start_ms", "end_ms", "label"]
+
+
+def test_word_times_hold_no_text_and_are_never_stored() -> None:
+    # Checkpoints are made with model_dump() after masking: nothing unmasked may slip in (FR-45).
+    segment = TimedSegment(
+        start_ms=0, end_ms=900, text="secret", words=[WordTime(start_ms=0, end_ms=900, end_char=6)]
+    )
+    assert "words" not in segment.model_dump()
+    assert "words" not in segment.model_dump_json()
+    assert set(WordTime.model_fields) == {"start_ms", "end_ms", "end_char"}

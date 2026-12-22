@@ -3,11 +3,12 @@
 Runs the real pipeline — extract_audio → transcribe → diarize → assign_speakers — on a few
 meetings and reports WER (jiwer) and DER (pyannote.metrics) against reference annotations, the
 speaker attribution of the aligned transcript, CPU time, the real-time factor (processing time /
-audio length) and the process's peak memory. Targets (NFR-14): WER ≤ 25 %, DER ≤ 30 %.
+audio length) and the process's peak memory; on a GPU also the card's memory.
+Targets (NFR-14): WER ≤ 25 %, DER ≤ 30 %.
 Both models are loaded and warmed up on a short clip first; that time is reported on its own.
 
 Setup (once):
-    pip install -e ".[local]" jiwer pyannote.metrics
+    pip install -e ".[local,bench]"
     .env: INFERENCE_MODE=local, LOCAL_WHISPER_MODEL=small, HF_TOKEN=… (pyannote licence accepted)
 
 Data: a small AMI subset, e.g. a few meetings from the AMI test set (ES2004a, IS1009a, …):
@@ -47,15 +48,17 @@ import os
 import platform
 import re
 import sys
+import threading
 import time
 import wave
 import xml.etree.ElementTree as ET
 from array import array
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from app.core.config import Settings, get_settings
 from app.pipeline import diarize as dz
@@ -71,7 +74,7 @@ TARGET_DER = 0.30  # NFR-14
 PACKAGES = (
     "faster-whisper", "ctranslate2", "pyannote.audio", "torch", "jiwer", "pyannote.metrics",
 )
-_INSTALL_HINT = "benchmark tools missing: pip install jiwer pyannote.metrics"
+_INSTALL_HINT = 'benchmark tools missing: pip install -e ".[bench]"'
 FILLERS = frozenset({"hmm", "mm", "mhm", "mmm", "uh", "um"})  # Whisper's normaliser drops these
 WER_NORMALISER = (
     "simplified, inspired by Whisper's English normaliser (not EnglishTextNormalizer): "
@@ -480,6 +483,63 @@ def peak_memory_mb() -> float | None:
     return peak / 2**20 if sys.platform == "darwin" else peak / 1024
 
 
+def _gpu_used_mb() -> float:
+    import torch
+
+    free, total = torch.cuda.mem_get_info()
+    return (total - free) / 2**20
+
+
+def _gpu_name() -> str | None:
+    try:
+        import torch
+    except ImportError:
+        return None
+    return torch.cuda.get_device_name() if torch.cuda.is_available() else None
+
+
+class GpuMemory:
+    """Memory in use on the whole card (MiB) before and at its highest inside the ``with`` block.
+
+    The whole card, because Windows does not report it per process and faster-whisper allocates
+    outside PyTorch: close other GPU programs, and read ``peak - before`` as the pipeline's share.
+    ``read=None`` (no GPU used) measures nothing.
+    """
+
+    def __init__(self, read: Callable[[], float] | None, every_s: float = 0.1) -> None:
+        self._read, self._every_s = read, every_s
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._watch, daemon=True)
+        self.before_mb: float | None = None
+        self.peak_mb: float | None = None
+
+    def __enter__(self) -> Self:
+        if self._read is not None:
+            self.before_mb = self.peak_mb = self._read()
+            self._thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        if self._read is not None:
+            self._stop.set()
+            self._thread.join()
+
+    def _watch(self) -> None:
+        assert self._read is not None
+        while not self._stop.wait(self._every_s):
+            self.peak_mb = max(self.peak_mb or 0.0, self._read())
+
+
+def uses_gpu(settings: Settings) -> bool:
+    return settings.inference_mode == "local" and "cuda" in (
+        settings.local_whisper_device, settings.diarization_device,
+    )
+
+
+def gpu_memory_reader(settings: Settings) -> Callable[[], float] | None:
+    return _gpu_used_mb if uses_gpu(settings) and _gpu_name() else None
+
+
 def environment_info(settings: Settings) -> dict[str, Any]:
     """What was measured on: for the Test Spec results table."""
     packages: dict[str, str] = {}
@@ -497,9 +557,13 @@ def environment_info(settings: Settings) -> dict[str, Any]:
         "inference_mode": settings.inference_mode,
         "local_whisper_model": settings.local_whisper_model,
         "whisper_settings": (
-            f"CPU, int8, beam {tr.LOCAL_BEAM_SIZE}, VAD filter on, language {tr.STT_LANGUAGE}"
+            f"{settings.local_whisper_device}, "
+            f"{tr.LOCAL_COMPUTE_TYPE[settings.local_whisper_device]}, beam {tr.LOCAL_BEAM_SIZE}, "
+            f"careful VAD filter, no context, language {tr.STT_LANGUAGE}"
         ),
         "diarization_model": dz.DIARIZATION_MODEL,
+        "diarization_device": settings.diarization_device,
+        "gpu": _gpu_name() if uses_gpu(settings) else None,
         "wer_normaliser": WER_NORMALISER,
         "packages": packages,
     }
@@ -646,6 +710,18 @@ def main(argv: list[str] | None = None) -> int:
         if diarization and any(i.reference_rttm for i in items) else None
     )
 
+    with GpuMemory(gpu_memory_reader(settings)) as gpu:
+        return _run(args, settings, items, diarization, der_metric, gpu)
+
+
+def _run(
+    args: argparse.Namespace,
+    settings: Settings,
+    items: list[BenchItem],
+    diarization: bool,
+    der_metric: Any,
+    gpu: GpuMemory,
+) -> int:
     print("loading and warming up the models ...", file=sys.stderr, flush=True)
     model_load = warm_up(args.work_dir, diarization=diarization)
 
@@ -676,6 +752,8 @@ def main(argv: list[str] | None = None) -> int:
         "skip_overlap": False,
         "model_load_s": {name: round(seconds, 1) for name, seconds in model_load.items()},
         "peak_memory_mb": _round(peak_memory_mb()),
+        "gpu_memory_before_mb": _round(gpu.before_mb),
+        "gpu_memory_peak_mb": _round(gpu.peak_mb),
     }
     report = format_markdown(
         results, total_wer=total_wer, total_der=total_der, env=env,

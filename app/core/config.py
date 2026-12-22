@@ -40,12 +40,15 @@ class Settings(BaseSettings):
     stt_model: str = "whisper-large-v3"  # Groq STT (cloud mode), agreed with the team
     llm_model: str = "openai/gpt-oss-120b"  # Groq extraction model (cloud mode), agreed with İlke
     local_whisper_model: str = "small"  # faster-whisper size in local mode
+    local_whisper_device: Literal["cpu", "cuda"] = "cpu"  # where it runs in local mode
     hf_token: SecretStr = SecretStr("")  # pyannote models (local mode)
 
     # Speaker diarization on another computer (WBS-12.4): cloud mode sends the audio to
     # scripts/diarize_server.py at this address. Empty = cloud mode has no speakers (FR-18).
     diarization_url: str = ""
     diarization_token: SecretStr = SecretStr("")  # the same on both computers
+    # Cloud mode: the same service also transcribes; the cloud provider is the fallback.
+    remote_transcription: bool = False
     diarization_device: Literal["cpu", "cuda"] = "cpu"  # where pyannote runs in local mode
 
     # Database & Redis (defaults match docker-compose for local development).
@@ -68,6 +71,11 @@ class Settings(BaseSettings):
         """Cloud mode with speakers from the service at ``diarization_url``."""
         return self.inference_mode == "cloud" and bool(self.diarization_url)
 
+    @property
+    def uses_remote_transcription(self) -> bool:
+        """Cloud mode with the transcript from the service at ``diarization_url``."""
+        return self.remote_diarization and self.remote_transcription
+
     @field_validator("diarization_url")
     @classmethod
     def _clean_diarization_url(cls, url: str) -> str:
@@ -80,6 +88,8 @@ class Settings(BaseSettings):
         if not all("!" <= char <= "~" for char in token):  # it is sent in an HTTP header
             raise ValueError("DIARIZATION_TOKEN must be ASCII letters, digits or signs, no spaces")
         if not self.diarization_url:
+            if self.remote_transcription:
+                raise ValueError("REMOTE_TRANSCRIPTION needs DIARIZATION_URL")
             return self
         if not token:
             raise ValueError("DIARIZATION_URL needs DIARIZATION_TOKEN")

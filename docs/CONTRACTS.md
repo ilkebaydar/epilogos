@@ -53,6 +53,9 @@ class RawSegment(BaseModel):
     text: str
     speaker: str | None = None   # "Speaker 1" … in local mode, None in cloud mode
 
+# WordTime(start_ms: int, end_ms: int, end_char: int): when one word was spoken, where it ends in the text
+# TimedSegment(RawSegment) adds words: list[WordTime]; only transcribe -> align, left out of every dump
+
 class MediaInfo(BaseModel):
     format: str             # "mp4" | "mkv" | "wav"
     duration_s: float
@@ -80,6 +83,7 @@ def diarize(audio_path: Path, num_speakers: int | None) -> list[SpeakerTurn]
 
 # app/pipeline/align.py  (Furkan, WBS-6.2)
 def assign_speakers(segments: list[RawSegment], turns: list[SpeakerTurn]) -> list[RawSegment]
+    # may return more segments than it receives: a TimedSegment is split where the speaker changes
 
 # app/pipeline/masking.py  (Abdul, WBS-7.1)
 class MaskResult(BaseModel):

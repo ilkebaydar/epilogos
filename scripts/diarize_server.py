@@ -1,11 +1,14 @@
-"""Speaker diarization for the deployed site, on a computer with a GPU (WBS-12.4). Owner: Furkan.
+"""Diarization and transcription for the deployed site, on a GPU computer (WBS-12.4). Owner: Furkan.
 
-The site runs in cloud mode on a small server that cannot run pyannote. It sends a meeting's audio
-to this service through an HTTPS tunnel and gets back who spoke when: times and labels, no text.
-The client is ``app/pipeline/diarize.py`` (``DIARIZATION_URL``).
+The site runs in cloud mode on a small server that cannot run the models. It sends a meeting's
+audio to this service through an HTTPS tunnel and gets back who spoke when (times and labels), and
+with ``REMOTE_TRANSCRIPTION`` on the site also the transcript. The clients are
+``app/pipeline/diarize.py`` (``DIARIZATION_URL``) and ``app/pipeline/transcribe.py``.
 
-    POST   /jobs?job_id=<64 hex digits>&num_speakers=<1-20, optional>   body: the audio → 202
-    GET    /jobs/{job_id}   {"status": "queued" | "running" | "done" | "failed"}, "turns" when done
+    POST   /jobs?job_id=<64 hex digits>&kind=<diarize (default) | transcribe>
+           &num_speakers=<1-20, optional>   body: the audio → 202
+    GET    /jobs/{job_id}   {"status": "queued" | "running" | "done" | "failed"}; when done also
+                            "turns" (diarize) or "segments" (transcribe)
     DELETE /jobs/{job_id}   forget the job and its audio → 204
     GET    /health          {"status": "ok"}, the only route without the token
 
@@ -15,13 +18,15 @@ The client is ``app/pipeline/diarize.py`` (``DIARIZATION_URL``).
 - Posting a job id again never starts a second run. One job runs at a time, in its own thread.
 - Uploads are untrusted: they are opened by the guarded ``extract_audio``, and nothing the client
   sends is used in a file path. Audio is deleted when its job ends and when the service starts.
-- Results are kept in memory for an hour: after a restart the client sends the audio again.
-- The log has no token, no audio content and no error texts, only error types.
+- Results are kept in memory for an hour: after a restart the client sends the audio again. A
+  transcript is unmasked text, so the client deletes it as soon as it has it; never on disk.
+- The log has no token, no audio content, no transcript and no error texts, only error types.
 
 Run from the project folder (needs the ``.[local]`` extra, FFmpeg and the downloaded models):
-``INFERENCE_MODE=local`` and ``DIARIZATION_TOKEN`` set, ``DIARIZATION_DEVICE=cuda`` for the GPU:
+``INFERENCE_MODE=local`` and ``DIARIZATION_TOKEN`` set; for the GPU ``DIARIZATION_DEVICE=cuda`` and
+``LOCAL_WHISPER_DEVICE=cuda``, with the folder of ``cublas64_12.dll`` on PATH:
 
-    python -m scripts.diarize_server [--port 8200]
+    python -m scripts.diarize_server [--port 8200] [--no-transcription]
 """
 
 import argparse
@@ -54,8 +59,9 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.core.config import Settings, get_settings
 from app.pipeline import diarize as diarize_module
+from app.pipeline import transcribe as transcribe_module
 from app.pipeline.preprocess import SAMPLE_RATE, extract_audio, probe
-from app.pipeline.types import SpeakerTurn
+from app.pipeline.types import AudioChunk, RawSegment, SpeakerTurn, TimedSegment
 
 logger = logging.getLogger("diarize_server")
 
@@ -75,7 +81,9 @@ DURATION_TOLERANCE_S = 1.0
 
 JobId = Annotated[str, PathParam(pattern=r"\A[0-9a-f]{64}\z")]
 Status = Literal["queued", "running", "done", "failed"]
+Kind = Literal["diarize", "transcribe"]
 Diarize = Callable[[Path, int | None], list[SpeakerTurn]]
+Transcribe = Callable[[Path], list[RawSegment]]
 
 
 class StartError(Exception):
@@ -86,6 +94,10 @@ class QueueFull(Exception):
     pass
 
 
+class KindNotOffered(Exception):
+    pass
+
+
 # --------------------------------------------------------------------------- jobs
 
 
@@ -93,16 +105,15 @@ class QueueFull(Exception):
 class Job:
     folder: Path
     num_speakers: int | None
+    kind: Kind = "diarize"
     status: Status = "queued"
     uploaded: bool = False
     forgotten: bool = False
-    turns: list[SpeakerTurn] = field(default_factory=list)
+    result: dict[str, Any] = field(default_factory=dict)  # "turns" or "segments"
     finished_at: float | None = None
 
     def answer(self) -> dict[str, Any]:
-        if self.status != "done":
-            return {"status": self.status}
-        return {"status": "done", "turns": [t.model_dump() for t in self.turns]}
+        return {"status": self.status, **self.result}
 
 
 class JobStore:
@@ -116,6 +127,7 @@ class JobStore:
         self,
         work_dir: Path,
         diarize: Diarize,
+        transcribe: Transcribe | None = None,
         *,
         max_waiting: int = MAX_WAITING,
         result_ttl_s: float = RESULT_TTL_S,
@@ -124,6 +136,7 @@ class JobStore:
     ) -> None:
         self._work_dir = work_dir
         self._diarize = diarize
+        self._transcribe = transcribe
         self._max_waiting = max_waiting
         self._result_ttl_s = result_ttl_s
         self._stop_wait_s = stop_wait_s
@@ -156,8 +169,12 @@ class JobStore:
             job = self._jobs.get(job_id)
             return job.answer() if job else None
 
-    def reserve(self, job_id: str, num_speakers: int | None) -> Job | dict[str, Any]:
+    def reserve(
+        self, job_id: str, num_speakers: int | None, kind: Kind = "diarize"
+    ) -> Job | dict[str, Any]:
         """A new job with an empty folder for its upload, or the answer of the one that exists."""
+        if kind == "transcribe" and self._transcribe is None:
+            raise KindNotOffered
         self._drop_old_results()
         with self._lock:
             if known := self._jobs.get(job_id):
@@ -165,7 +182,7 @@ class JobStore:
             if sum(j.status == "queued" for j in self._jobs.values()) >= self._max_waiting:
                 raise QueueFull
             # A name of our own: the client's id is never part of a path.
-            job = Job(self._work_dir / uuid.uuid4().hex, num_speakers)
+            job = Job(self._work_dir / uuid.uuid4().hex, num_speakers, kind)
             job.folder.mkdir()
             self._jobs[job_id] = job
             return job
@@ -225,21 +242,39 @@ class JobStore:
             _delete(job.folder)
             return
         started = time.monotonic()
-        turns: list[SpeakerTurn] = []
+        result: dict[str, Any] = {}
         status: Status = "failed"
         try:
-            turns = self._diarize(job.folder / UPLOAD_NAME, job.num_speakers)
+            result = self._result(job)
             status = "done"
         except Exception as exc:  # noqa: BLE001 - one bad recording must not stop the service
             # The text may quote the file (FFmpeg, parsers): the type only.
-            logger.warning("A job failed after %.0f s: %s", _since(started), type(exc).__name__)
+            logger.warning(
+                "A job (%s) failed after %.0f s: %s",
+                job.kind, _since(started), type(exc).__name__,
+            )
         else:
-            speakers = len({t.label for t in turns})
-            logger.info("A job is done after %.0f s: %d speaker(s)", _since(started), speakers)
+            speakers = {t["label"] for t in result.get("turns", ())}
+            found = f"{len(speakers)} speaker(s)" if job.kind == "diarize" else "a transcript"
+            logger.info("A job is done after %.0f s: %s", _since(started), found)
         finally:
             _delete(job.folder)
         with self._lock:
-            job.status, job.turns, job.finished_at = status, turns, self._now()
+            job.status, job.result, job.finished_at = status, result, self._now()
+
+    def _result(self, job: Job) -> dict[str, Any]:
+        upload = job.folder / UPLOAD_NAME
+        if job.kind == "transcribe":
+            assert self._transcribe is not None  # checked in reserve
+            return {"segments": [_segment_answer(s) for s in self._transcribe(upload)]}
+        return {"turns": [t.model_dump() for t in self._diarize(upload, job.num_speakers)]}
+
+
+def _segment_answer(segment: RawSegment) -> dict[str, Any]:
+    answer = segment.model_dump(exclude={"speaker"})
+    if isinstance(segment, TimedSegment):  # left out of a dump on purpose (types.py)
+        answer["words"] = [w.model_dump() for w in segment.words]
+    return answer
 
 
 def _since(started: float) -> float:
@@ -260,13 +295,23 @@ def diarize_upload(
     upload: Path, num_speakers: int | None, *, max_duration_s: float
 ) -> list[SpeakerTurn]:
     """Open an untrusted upload and diarize it; works in the upload's own folder."""
+    return diarize_module.diarize(_open_upload(upload, max_duration_s), num_speakers)
+
+
+def transcribe_upload(upload: Path, *, max_duration_s: float) -> list[RawSegment]:
+    """Open an untrusted upload and transcribe it; works in the upload's own folder."""
+    audio = _open_upload(upload, max_duration_s)
+    return transcribe_module.transcribe([AudioChunk(path=audio, offset_ms=0)])
+
+
+def _open_upload(upload: Path, max_duration_s: float) -> Path:
     limit_s = max_duration_s + DURATION_TOLERANCE_S
     if probe(upload).duration_s > limit_s:  # before a small file unpacks into a huge one
         raise ValueError("the recording is too long")
     (chunk,) = extract_audio(upload, upload.parent, chunk_for_cloud=False)
     if chunk.path.stat().st_size > limit_s * SAMPLE_RATE * 2:  # the header may lie
         raise ValueError("the recording is too long")
-    return diarize_module.diarize(chunk.path, num_speakers)
+    return chunk.path
 
 
 # --------------------------------------------------------------------------- HTTP
@@ -323,12 +368,15 @@ def create_app(
         request: Request,
         job_id: Annotated[str, Query(pattern=r"\A[0-9a-f]{64}\z")],
         num_speakers: Annotated[int | None, Query(ge=1, le=MAX_SPEAKERS)] = None,
+        kind: Kind = "diarize",
     ) -> dict[str, Any]:
         announced = request.headers.get("content-length", "")
         if announced.isdecimal() and int(announced) > max_upload_bytes:
             raise HTTPException(413, "the audio is too large")
         try:
-            job = store.reserve(job_id, num_speakers)
+            job = store.reserve(job_id, num_speakers, kind)
+        except KindNotOffered:
+            raise HTTPException(501, "this service does not transcribe") from None
         except QueueFull:
             raise HTTPException(
                 503, "too many waiting jobs", headers={"Retry-After": str(BUSY_RETRY_AFTER_S)}
@@ -413,8 +461,9 @@ def work_folder(port: int) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Speaker diarization service (localhost only)")
+    parser = argparse.ArgumentParser(description="GPU service for the site (localhost only)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--no-transcription", action="store_true", help="speakers only")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
@@ -426,15 +475,26 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     with sock:
         port = sock.getsockname()[1]
-        logger.info("Loading the model on %s …", settings.diarization_device)
         try:
+            if not args.no_transcription:
+                logger.info(
+                    "Loading faster-whisper %s on %s …",
+                    settings.local_whisper_model, settings.local_whisper_device,
+                )
+                transcribe_module.load_local_model()
+            logger.info("Loading pyannote on %s …", settings.diarization_device)
             diarize_module.load_local_model()
         except RuntimeError as exc:
             print(f"Not started: {exc}", file=sys.stderr)
             return 1
-        diarize = partial(diarize_upload, max_duration_s=settings.max_duration_min * 60)
+        max_duration_s = settings.max_duration_min * 60
+        diarize = partial(diarize_upload, max_duration_s=max_duration_s)
+        transcribe = (
+            None if args.no_transcription
+            else partial(transcribe_upload, max_duration_s=max_duration_s)
+        )
         config = uvicorn.Config(
-            create_app(token, JobStore(work_folder(port), diarize)),
+            create_app(token, JobStore(work_folder(port), diarize, transcribe)),
             access_log=False,
             server_header=False,
             ws="none",

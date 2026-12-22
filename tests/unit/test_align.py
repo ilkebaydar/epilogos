@@ -1,7 +1,12 @@
 """WBS-6.2: segment ↔ speaker alignment by maximum time overlap (FR-17, AC-12)."""
 
+from itertools import pairwise
+
+import pytest
+
+from app.pipeline import align
 from app.pipeline.align import assign_speakers
-from app.pipeline.types import RawSegment, SpeakerTurn
+from app.pipeline.types import RawSegment, SpeakerTurn, TimedSegment, WordTime
 
 
 def seg(start: int, end: int, text: str = "x", speaker: str | None = None) -> RawSegment:
@@ -167,3 +172,102 @@ def test_order_times_and_text_are_kept_and_inputs_not_mutated() -> None:
     assert speakers(result) == ["Speaker 2", "Speaker 1"]
     assert segments == before
     assert all(r is not s for r, s in zip(result, segments, strict=True))
+
+
+# --------------------------------------------------------------------------- word by word
+
+
+def _timed(text: str, *times: tuple[int, int]) -> TimedSegment:
+    """A segment whose words (split at spaces) have these times."""
+    words, end = [], 0
+    for word, (start_ms, end_ms) in zip(text.split(), times, strict=True):
+        end = text.index(word, end) + len(word)
+        words.append(WordTime(start_ms=start_ms, end_ms=end_ms, end_char=end))
+    return TimedSegment(start_ms=times[0][0], end_ms=times[-1][1], text=text, words=words)
+
+
+A_THEN_B = [
+    SpeakerTurn(start_ms=0, end_ms=2000, label="A"),
+    SpeakerTurn(start_ms=2000, end_ms=5000, label="B"),
+]
+
+
+def _lines(segments: list[RawSegment]) -> list[tuple[int, int, str, str | None]]:
+    return [(s.start_ms, s.end_ms, s.text, s.speaker) for s in segments]
+
+
+def test_a_segment_is_split_where_the_speaker_changes() -> None:
+    segment = _timed("Is it done? Yes, since Monday.",
+                     (0, 500), (500, 900), (900, 1800), (2100, 2500), (2500, 3000), (3000, 4000))
+    assert _lines(assign_speakers([segment], A_THEN_B)) == [
+        (0, 1800, "Is it done?", "Speaker 1"),
+        (2100, 4000, "Yes, since Monday.", "Speaker 2"),
+    ]
+    assert len(segment.words) == 6  # the input is not changed
+
+
+def test_one_word_alone_does_not_split_a_segment() -> None:
+    # One word at a border is more often a small timing error than another person.
+    segment = _timed("Done. I will send it", (1000, 1900), (2000, 2300), (2300, 2600),
+                     (2600, 3000), (3000, 3500))
+    assert _lines(assign_speakers([segment], A_THEN_B)) == [
+        (1000, 3500, "Done. I will send it", "Speaker 1")
+    ]
+
+
+def test_the_words_never_leave_the_alignment() -> None:
+    segment = _timed("one two", (0, 500), (500, 900))
+    for turns in (A_THEN_B, []):
+        assert [type(s) for s in assign_speakers([segment], turns)] == [RawSegment]
+
+
+def test_no_word_is_lost_or_moved_by_splitting() -> None:
+    text = "a b c d e f g h"
+    turns = [SpeakerTurn(start_ms=i * 300, end_ms=(i + 1) * 300, label="AB"[i % 2])
+             for i in range(8)]
+    for shift in (0, 100, 250):
+        segment = _timed(text, *((i * 200 + shift, i * 200 + shift + 200) for i in range(8)))
+        parts = assign_speakers([segment], turns)
+        assert " ".join(p.text for p in parts) == text
+        assert parts[0].start_ms == segment.start_ms and parts[-1].end_ms == segment.end_ms
+        assert all(a.end_ms <= b.start_ms for a, b in pairwise(parts))
+        assert all(a.speaker != b.speaker for a, b in pairwise(parts))
+
+
+def test_one_word_joins_the_words_before_it() -> None:
+    # B says most of the segment, but the single word between C's words is not a line of its own.
+    turns = [SpeakerTurn(start_ms=0, end_ms=5000, label="B"),
+             SpeakerTurn(start_ms=5000, end_ms=5400, label="C"),
+             SpeakerTurn(start_ms=5400, end_ms=5600, label="B"),
+             SpeakerTurn(start_ms=5600, end_ms=6000, label="C")]
+    segment = _timed("one two c1 c2 x c3 c4", (0, 2500), (2500, 5000), (5000, 5200),
+                     (5200, 5400), (5400, 5600), (5600, 5800), (5800, 6000))
+    assert [s.text for s in assign_speakers([segment], turns)] == ["one two", "c1 c2 x c3 c4"]
+
+
+def test_a_word_in_a_gap_takes_the_nearest_turn_even_outside_the_segment() -> None:
+    turns = [SpeakerTurn(start_ms=0, end_ms=900, label="A"),
+             SpeakerTurn(start_ms=9000, end_ms=9900, label="B")]
+    segment = _timed("a b c d", (1000, 1200), (1200, 1400), (8000, 8400), (8400, 8800))
+    assert [(s.text, s.speaker) for s in assign_speakers([segment], turns)] == [
+        ("a b", "Speaker 1"), ("c d", "Speaker 2"),
+    ]
+
+
+def test_parts_never_end_before_they_start() -> None:
+    segment = _timed("a b c d", (0, 500), (500, 900), (2100, 2500), (2500, 2600))
+    segment.end_ms = 2000  # word times and segment times can disagree slightly
+    assert all(s.start_ms <= s.end_ms for s in assign_speakers([segment], A_THEN_B))
+
+
+def test_words_look_only_at_the_turns_near_their_segment(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A 90-minute meeting has over 10,000 words and hundreds of turns, and the site's CPU is small.
+    looked: list[int] = []
+    real = align._best_label
+    monkeypatch.setattr(
+        align, "_best_label", lambda s, turns: (looked.append(len(turns)), real(s, turns))[1]
+    )
+    turns = [SpeakerTurn(start_ms=i * 1000, end_ms=i * 1000 + 900, label="AB"[i % 2])
+             for i in range(500)]
+    assign_speakers([_timed("a b", (250_000, 250_400), (250_400, 250_800))], turns)
+    assert sorted(looked)[:2] == [3, 3]  # the turn itself and its two neighbours
