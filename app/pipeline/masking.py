@@ -220,12 +220,14 @@ def _looks_like_password(value: str) -> bool:
 _ORDINARY_WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")  # "Furkan", "e-mail", "don’t"
 
 
-def _looks_like_password_after_comma(value: str) -> bool:
-    """``_looks_like_password`` for the weak cue "password, <value>".
+def _looks_like_password_strict(value: str) -> bool:
+    """``_looks_like_password`` with more conditions, for places where an ordinary word is likely:
 
-    Here the next word is often a name ("What was the password, Furkan?") or the next entry of a
-    list ("login, password, 2 buttons"). So a capital first letter or a hyphen is not enough, and
-    a value has at least 4 characters. Passphrases and inner capitals ("blueOcean") still count.
+    - after the weak cue "password, <value>": often a name ("What was the password, Furkan?") or
+      the next entry of a list ("login, password, 2 buttons").
+
+    So a capital first letter or a hyphen is not enough, and a value has at least 4 characters.
+    Passphrases and inner capitals ("blueOcean") still count.
     """
     word = value.rstrip("!")
     if len(word) < 4:
@@ -257,7 +259,7 @@ def _find_spans(text: str) -> list[_Span]:
                 continue  # punctuation only, e.g. the dash in "password is - [password masked]"
             check = _VALUE_CHECKS[kind]
             if kind == "password" and m.groupdict().get("weak"):
-                check = _looks_like_password_after_comma
+                check = _looks_like_password_strict
             if check(value):
                 start = m.start("value")
                 spans.append(_Span(start, start + len(value), kind, _P_CUE))
