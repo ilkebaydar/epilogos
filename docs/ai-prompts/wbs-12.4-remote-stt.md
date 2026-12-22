@@ -1,5 +1,5 @@
 # AI log — wbs-12.4-remote-stt
-Member: Furkan Kural · WBS: 12.4 · PR: (added when opened)
+Member: Furkan Kural · WBS: 12.4 · PR: https://github.com/ilkebaydar/epilogos/pull/85
 
 **Roles in this work**
 - Furkan: set the goal, chose what to download and what to skip, approved the settings and the word-level matching, runs the service, talks to the owners of the other files.
@@ -58,5 +58,5 @@ başkalarının dosyalarını değiştirme, bana söyle ben arkadaşlarıma mesa
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-22 | Furkan Kural | 12.4 | Claude Code / Opus 5.6 | 12.3K | 125.4K | 27.2M / 351.9K | $10.84 (both models) | usage report of the session (Claude desktop app), read before the commit | |
-| 2026-12-22 | Furkan Kural | 12.4 | Claude Code / Haiku 5.5 | 30.5K | 2.8K | 0 / 0 | in the row above | same report | |
+| 2026-12-22 | Furkan Kural | 12.4 | Claude Code / Opus 5.6 | 12.3K | 125.4K | 27.2M / 351.9K | $10.84 (both models) | usage report of the session (Claude desktop app), read before the commit | #85 |
+| 2026-12-22 | Furkan Kural | 12.4 | Claude Code / Haiku 5.5 | 30.5K | 2.8K | 0 / 0 | in the row above | same report | #85 |
