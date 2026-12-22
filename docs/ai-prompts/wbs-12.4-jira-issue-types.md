@@ -1,7 +1,7 @@
 # AI log — wbs-12.4-jira-issue-types
 Member: İlke Başak Baydar · WBS: 12.4 · Branch: `fix/wbs-12.4-jira-issue-types` · PR: #73
 
-Planned: W9 (2026-12-21) · Delivered: 2026-12-20
+Planned: W9 (2026-12-21) · Delivered: 2026-12-20 · Review follow-up: 2026-12-22
 
 Found while testing the Jira export end to end in local mode against a free Jira Cloud sandbox site
 (team-managed Scrum project, key `SCRUM`). "Test connection" failed with "Issue type 'Task' was not
@@ -92,15 +92,44 @@ and model names match the code. Findings sent to the author:
 **Kept / changed / rejected:** Sent as listed. Item 3 is mine to fix in the Requirements
 Specification and Project Plan after the tunnel work.
 
+### P6 — 2026-12-22 · Claude Code (claude-opus-5-5) — review notes on this PR
+**Prompts:**
+> 78'i en sona bırakalım. şimdi 73'e bakalım approve edilmiş ama bi not da düşülmüş ne o
+
+> düzeltmeleri ekleyelim ikisinin önerisini de. acaba jira'dan çekemiyor muyuz select a type kısmını ya onu merak ediyorum bir de
+
+> hayır hayırr yanlış, kim hangi jira ile girerse o değişiyor ki benim jiram türkçeymiş diye öyle oldu, örneğin cloud mode içinde enes kendi jirasını ingilizce bağlayabiliyordu ki
+
+> evet, sabit listeyi kaldır ve otomatik doldur
+
+**Result:** The reviewer's two notes were confirmed in the code: when the saved type was not in the
+project, the first type (`Epik`) was selected, so items could be exported as epics; and
+`issue_type`/`project_key` had no length check against their `String(32)` columns (a database error
+instead of a 422). Test first (8 new or changed tests, all failing for the expected reason), then:
+- `app/schemas/jira.py`: `JiraConnectionIn` rejects an empty `issue_type` (it no longer becomes
+  "Task") and values over 32 characters for both fields.
+- `app/templates/admin_jira.html`: the fixed Task / Story / Bug options are gone; a placeholder says
+  the list is loaded after saving.
+- `app/static/js/admin_jira.js`: the connection test runs after Save, when the page opens with a
+  stored token, and on the button; it fills the list from the connected project. If the saved type
+  is missing, "Select a type…" stays selected and the form cannot be saved until one is picked.
+  `matchingIssueType` and `connectionBody` are top-level functions so Node can test them.
+**Kept / changed / rejected:** The AI first explained the empty choice with the Turkish project and
+proposed loading the list automatically; I corrected the framing: nothing is language-specific,
+every Admin connects their own Jira (an English one has "Task" and keeps it selected). Kept the
+automatic loading and dropped the fixed list entirely. Not changed: the model's column length
+(not my file); the PR comment asks its owner whether to widen it.
+
 ## Files
 
 | File | Change |
 |---|---|
-| `app/schemas/jira.py` | `JiraTestResult.issue_types` |
+| `app/schemas/jira.py` | `JiraTestResult.issue_types`; `JiraConnectionIn` requires `issue_type` and checks the 32-character limit (P6) |
 | `app/services/jira_client.py` | `test_connection` returns the project's issue types; `_parent_issue_type_names` |
-| `app/static/js/admin_jira.js` | `fillIssueTypeOptions`: the list shows the project's real types after a test |
-| `tests/unit/test_jira_client.py` | 3 new tests (team-managed project with Turkish type names) |
-| `tests/unit/test_jira.py` | endpoint and page script tests for `issue_types` |
+| `app/static/js/admin_jira.js` | `fillIssueTypeOptions`: the list shows the project's real types after a test; automatic test after Save and on page open, no first-type fallback (P6) |
+| `app/templates/admin_jira.html` | fixed issue type options removed (P6) |
+| `tests/unit/test_jira_client.py` | 3 new tests (team-managed project with Turkish type names); blank `issue_type` rejected (P6) |
+| `tests/unit/test_jira.py` | endpoint and page script tests for `issue_types`; save validation, no fixed list, `matchingIssueType` and `connectionBody` run in Node (P6) |
 
 `docs/CONTRACTS.md` lists `JiraTestResult` as `ok: bool; message: str`; the new field is optional
 and only added. CONTRACTS.md is not my file, so the PR asks its owner to add it.
@@ -113,6 +142,9 @@ and only added. CONTRACTS.md is not my file, so the PR asks its owner to add it.
 | 2026-12-20 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 20 | 9,488 | 447,195 / 85,945 | n/a | Same file: 7 responses from 16:29:52Z to 18:05:48Z (P4, stopping the local stack) | #73 |
 | 2026-12-20 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 44 | 15,919 | 2,916,403 / 79,378 | n/a | Same file: 21 responses from 18:05:48Z to 18:14:05Z (P5) | #73 |
 | 2026-12-20 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 18 | 5,688 | 1,388,258 / 9,791 | n/a | Same file: 8 responses from 18:14:05Z to 18:16:53Z (rebase onto `project-template`, line fix, this log) | #73 |
+| 2026-12-20 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 26 | 9,505 | 1,859,165 / 9,337 | n/a | Same file: 10 responses from 18:16:53Z to 18:26:20Z (PR description, opening the PR, CI check) | #73 |
+| 2026-12-22 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 86 | 27,582 | 6,497,283 / 45,818 | n/a | Same file: 34 responses from 18:04:53Z to 18:21:05Z (P6, PR comment) | #73 |
 
 Responses are counted once per message id. The session also held other work (PR reviews, local
-setup), which is logged in the files of those branches.
+setup), which is logged in the files of those branches. The last row ends at 18:21:05Z; writing
+this entry after that point is not counted.
