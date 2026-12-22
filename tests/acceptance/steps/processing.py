@@ -12,6 +12,7 @@ A "restart" is ``start_worker`` followed by ``drain_queue``, as the worker's sta
 ``process_next`` task do.
 """
 
+from pathlib import Path
 from typing import Any
 
 from pytest_bdd import given, parsers, then, when
@@ -65,14 +66,15 @@ def _stages(ctx: dict) -> Stages:
 
 
 async def _job(db, owner, *, status: str = "queued", attempts: dict | None = None,
-               checkpoints: dict | None = None, recording: bool = False) -> Job:
+               checkpoints: dict | None = None, recording: Path | None = None) -> Job:
     meeting = Meeting(owner_id=owner.id, title="Sprint review", inference_mode="stub")
     db.add(meeting)
     await db.flush()
     job = Job(meeting_id=meeting.id, status=status, stage_attempts=attempts or {})
     db.add(job)
     if recording:
-        db.add(MediaFile(meeting_id=meeting.id, kind="original", storage_path="/tmp/x.mp4",
+        recording.write_bytes(b"x")
+        db.add(MediaFile(meeting_id=meeting.id, kind="original", storage_path=str(recording),
                          format="mp4", size_bytes=1))
     await db.flush()
     for stage, output in (checkpoints or {}).items():
@@ -134,9 +136,9 @@ def transcription_fails(ctx: dict, db, make_user, run) -> None:
 
 
 @given(parsers.parse('a job in status "{status}"'))
-def job_in_status(ctx: dict, db, make_user, run, status: str) -> None:
+def job_in_status(ctx: dict, db, make_user, run, tmp_path: Path, status: str) -> None:
     ctx["job"] = run(_job(
-        db, _owner(ctx, make_user, run), status=status, recording=True,
+        db, _owner(ctx, make_user, run), status=status, recording=tmp_path / "original.mp4",
         attempts={"preprocessing": 1, "transcribing": 4},
         checkpoints={"preprocessing": {"stage": "preprocessing"}},
     ))
