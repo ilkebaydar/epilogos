@@ -33,7 +33,7 @@ import wave
 from collections.abc import Callable, Iterator
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Any, BinaryIO
+from typing import Annotated, Any, BinaryIO, TypeVar
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -69,6 +69,7 @@ REMOTE_END_TOLERANCE_MS = 2_000  # a turn may end slightly after the audio (mode
 _READ_BYTES = 64 * 1024
 _sleep: Callable[[float], None] = time.sleep  # replaced in tests
 _now: Callable[[], float] = time.monotonic
+_Result = TypeVar("_Result")
 
 
 def diarize(audio_path: Path, num_speakers: int | None) -> list[SpeakerTurn]:
@@ -207,7 +208,7 @@ def _turns_from_annotation(annotation: Any) -> list[SpeakerTurn]:
 
 
 class RemoteDiarizationError(Exception):
-    """No speakers from the other computer. The message goes to the log: no secrets, no content."""
+    """No result from the other computer. The message goes to the log: no secrets, no content."""
 
 
 class _RetryLater(Exception):
@@ -218,6 +219,36 @@ def _diarize_remote(
     audio_path: Path, num_speakers: int | None, settings: Settings
 ) -> list[SpeakerTurn]:
     """Turns from the remote service, or none (with a warning) if it cannot give them."""
+    try:
+        return run_remote_job(
+            settings,
+            audio_path,
+            lambda: remote_job_id(audio_path, num_speakers),
+            {} if num_speakers is None else {"num_speakers": str(num_speakers)},
+            lambda job: turns_from_answer(job, duration_ms=wav_duration_ms(audio_path)),
+            total_s=REMOTE_TOTAL_S,
+        )
+    except RemoteDiarizationError as exc:
+        reason = str(exc)
+    logger.warning("Remote diarization failed, the meeting gets no speaker labels: %s", reason)
+    return []
+
+
+def run_remote_job(
+    settings: Settings,
+    audio_path: Path,
+    job_id: Callable[[], str],
+    params: dict[str, str],
+    parse: Callable[[dict[str, Any]], _Result],
+    *,
+    total_s: float,
+    forget: bool = False,
+) -> _Result:
+    """One job on the service at ``DIARIZATION_URL``, also used by transcribe.py.
+
+    ``parse`` checks the finished job's answer. ``forget`` deletes the result there once it is
+    here. Everything that goes wrong is a ``RemoteDiarizationError``.
+    """
     token = settings.diarization_token.get_secret_value().strip()
     try:
         with httpx.Client(
@@ -225,13 +256,14 @@ def _diarize_remote(
             timeout=REMOTE_TIMEOUT,
             follow_redirects=False,  # a redirect would carry the audio and the token elsewhere
         ) as client:
-            return _RemoteJob(client, settings.diarization_url, audio_path, num_speakers).turns()
-    except RemoteDiarizationError as exc:
-        reason = str(exc)
+            job = _RemoteJob(
+                client, settings.diarization_url, audio_path, job_id(), params, total_s
+            )
+            return job.result(parse, forget=forget)
     except (OSError, RuntimeError, EOFError, wave.Error, httpx.InvalidURL) as exc:
-        reason = f"the audio could not be prepared or sent ({type(exc).__name__})"
-    logger.warning("Remote diarization failed, the meeting gets no speaker labels: %s", reason)
-    return []
+        raise RemoteDiarizationError(
+            f"the audio could not be prepared or sent ({type(exc).__name__})"
+        ) from None
 
 
 def remote_job_id(audio_path: Path, num_speakers: int | None) -> str:
@@ -245,26 +277,32 @@ class _RemoteJob:
     """One recording on the remote service: upload if it is not there yet, then poll."""
 
     def __init__(
-        self, client: httpx.Client, base_url: str, audio_path: Path, num_speakers: int | None
+        self,
+        client: httpx.Client,
+        base_url: str,
+        audio_path: Path,
+        job_id: str,
+        params: dict[str, str],
+        total_s: float,
     ) -> None:
         self._client = client
-        self._deadline = _now() + REMOTE_TOTAL_S
+        self._deadline = _now() + total_s
         self._arrived = False  # the service knows the job
         self._audio_path = audio_path
-        self._job_id = remote_job_id(audio_path, num_speakers)
         self._jobs_url = f"{base_url}/jobs"
-        self._job_url = f"{self._jobs_url}/{self._job_id}"
-        self._params: dict[str, str] = {"job_id": self._job_id}
-        if num_speakers is not None:
-            self._params["num_speakers"] = str(num_speakers)
+        self._job_url = f"{self._jobs_url}/{job_id}"
+        self._params = {"job_id": job_id, **params}
 
-    def turns(self) -> list[SpeakerTurn]:
+    def result(self, parse: Callable[[dict[str, Any]], _Result], *, forget: bool) -> _Result:
         try:
-            return turns_from_answer(self._wait(), duration_ms=_wav_duration_ms(self._audio_path))
+            result = parse(self._wait())
         except RemoteDiarizationError:
             if self._arrived:
                 self._forget()
             raise
+        if forget:
+            self._forget()
+        return result
 
     def _wait(self) -> dict[str, Any]:
         """Ask for the job until it is done. Every request, the upload too, is retried by asking
@@ -362,7 +400,7 @@ class _RemoteJob:
 
 def _check_time(deadline: float) -> None:
     if _now() >= deadline:
-        raise RemoteDiarizationError(f"no result within {REMOTE_TOTAL_S / 60:.0f} minutes")
+        raise RemoteDiarizationError("no result in time")
 
 
 def _read_until(file: BinaryIO, deadline: float) -> Iterator[bytes]:
@@ -371,7 +409,7 @@ def _read_until(file: BinaryIO, deadline: float) -> Iterator[bytes]:
         yield part
 
 
-def _wav_duration_ms(path: Path) -> int:
+def wav_duration_ms(path: Path) -> int:
     with wave.open(str(path), "rb") as wav:
         return wav.getnframes() * 1000 // wav.getframerate()
 

@@ -16,26 +16,37 @@
   merging here could join two people's words, and ``vad_filter`` already skips the silence. For
   the same reason not when the speakers come from the remote service (``DIARIZATION_URL``): then
   ``merge_short_segments`` is called after ``assign_speakers``.
-- ``local``: faster-whisper on CPU, int8, size from ``LOCAL_WHISPER_MODEL`` (``.[local]`` extra).
+- ``cloud`` with ``REMOTE_TRANSCRIPTION``: each chunk goes to scripts/diarize_server.py on the
+  computer with the GPU, over the same address and token as the speakers (diarize.py), and is
+  transcribed there as in local mode. The transcript is deleted there once it arrived. If that
+  computer is off, too slow or answers nonsense, a warning is logged and the cloud provider
+  transcribes the rest, so ``INFERENCE_API_*`` must still be set.
+- ``local``: faster-whisper, size from ``LOCAL_WHISPER_MODEL`` (``.[local]`` extra), on
+  ``LOCAL_WHISPER_DEVICE``: CPU with int8 (default) or GPU with float16.
 
 Both real modes ask for English (assumption A-01: meetings are mainly in English).
 Speakers are never set here: align.py adds them, if there are any (FR-17, FR-18).
 Never log transcript text or the API key (AGENTS.md §3).
 """
 
+import hashlib
 import logging
 import tempfile
 import time
 from collections.abc import Callable
 from functools import lru_cache
+from itertools import pairwise
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
+import numpy as np
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.config import Settings, get_settings
+from app.pipeline.diarize import RemoteDiarizationError, run_remote_job, wav_duration_ms
 from app.pipeline.speech import CutAudio, cut_gaps, write_wav
-from app.pipeline.types import AudioChunk, RawSegment
+from app.pipeline.types import AudioChunk, RawSegment, TimedSegment, WordTime
 
 logger = logging.getLogger(__name__)
 
@@ -74,8 +85,26 @@ MERGE_MAX_PAUSE_MS = 500
 MERGE_MAX_LENGTH_MS = 10_000
 _SENTENCE_END = (".", "?", "!")
 
+# --- cloud with REMOTE_TRANSCRIPTION
+REMOTE_CHUNK_TOTAL_S = 5 * 60.0  # per chunk of 10 minutes: upload, waiting and retries together
+REMOTE_MAX_SEGMENTS = 20_000
+
 # --- local
 LOCAL_BEAM_SIZE = 5
+LOCAL_COMPUTE_TYPE = {"cpu": "int8", "cuda": "float16"}
+# Measured with large-v3 on three AMI meetings (70 min): WER 22.9 % with the library's defaults,
+# 19.7 % with these and 20.8 % with word times as well; invented words fell from 3.7 % to 0.9 %.
+LOCAL_OPTIONS: dict[str, Any] = {
+    # With its own earlier text as context, Whisper repeats and invents phrases.
+    "condition_on_previous_text": False,
+    # Skips long silences, where Whisper tends to invent text, but carefully: the library's own
+    # limits also cut quiet speech.
+    "vad_filter": True,
+    "vad_parameters": {
+        "threshold": 0.35, "min_silence_duration_ms": 2_000, "speech_pad_ms": 1_000,
+    },
+    "word_timestamps": True,  # align.py splits segments where the speaker changes
+}
 
 # --- stub: (start_ms, end_ms, text) relative to the chunk start. The fake e-mail address lets
 # CI runs show masking (FR-20) without real personal data.
@@ -118,6 +147,19 @@ def _transcribe_stub(chunks: list[AudioChunk]) -> list[RawSegment]:
 
 
 def _transcribe_cloud(chunks: list[AudioChunk], settings: Settings) -> list[RawSegment]:
+    segments: list[RawSegment] = []
+    if settings.uses_remote_transcription:
+        segments, chunks = _transcribe_remote(chunks, settings)
+    if chunks or not settings.uses_remote_transcription:
+        segments += _ask_provider(chunks, settings)
+    # All chunks together: they are cut at a fixed time, so a phrase can cross the boundary.
+    segments = _in_time_order(segments)
+    if settings.remote_diarization:  # who speaks is not known yet: merge after assign_speakers
+        return segments
+    return merge_short_segments(segments)
+
+
+def _ask_provider(chunks: list[AudioChunk], settings: Settings) -> list[RawSegment]:
     base = settings.inference_api_base.strip().rstrip("/")
     api_key = settings.inference_api_key.get_secret_value().strip()
     model = settings.stt_model.strip()
@@ -152,11 +194,7 @@ def _transcribe_cloud(chunks: list[AudioChunk], settings: Settings) -> list[RawS
                 )
                 continue
             segments.extend(_segments_from_verbose_json(data, chunk.offset_ms, cut))
-    # All chunks together: they are cut at a fixed time, so a phrase can cross the boundary.
-    segments = _in_time_order(segments)
-    if settings.remote_diarization:  # who speaks is not known yet: merge after assign_speakers
-        return segments
-    return merge_short_segments(segments)
+    return segments
 
 
 def _post_samples(
@@ -342,11 +380,124 @@ def _segment(offset_ms: int, start_s: Any, end_s: Any, text: Any) -> RawSegment 
     return RawSegment(start_ms=start, end_ms=end, text=text)
 
 
+# --------------------------------------------------------------------------- remote
+
+
+def _transcribe_remote(
+    chunks: list[AudioChunk], settings: Settings
+) -> tuple[list[RawSegment], list[AudioChunk]]:
+    """The segments from the GPU computer, and the chunks it did not transcribe.
+
+    After the first failure it is not asked again: every chunk would wait for the same timeouts.
+    """
+    segments: list[RawSegment] = []
+    for index, chunk in enumerate(chunks):
+        try:
+            segments += _transcribe_chunk_remotely(chunk, settings)
+        except RemoteDiarizationError as exc:
+            logger.warning(
+                "Remote transcription failed, the cloud provider takes over %d of %d chunk(s): %s",
+                len(chunks) - index,
+                len(chunks),
+                exc,
+            )
+            return segments, chunks[index:]
+    return segments, []
+
+
+def _transcribe_chunk_remotely(chunk: AudioChunk, settings: Settings) -> list[RawSegment]:
+    return run_remote_job(
+        settings,
+        chunk.path,
+        lambda: remote_transcription_id(chunk.path),
+        {"kind": "transcribe"},
+        lambda job: _segments_from_answer(job, chunk.offset_ms, wav_duration_ms(chunk.path)),
+        total_s=REMOTE_CHUNK_TOTAL_S,
+        forget=True,  # unmasked text: it must not stay there
+    )
+
+
+def remote_transcription_id(path: Path) -> str:
+    """The same audio is the same job, so a retry does not start a second one."""
+    with path.open("rb") as file:
+        audio = hashlib.file_digest(file, "sha256").hexdigest()
+    return hashlib.sha256(f"epilogos-transcribe-1:{audio}".encode()).hexdigest()
+
+
+class _AnswerWord(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    start_ms: Annotated[int, Field(ge=0)]
+    end_ms: int
+    end_char: int
+
+
+class _AnswerSegment(BaseModel):
+    """A segment as the service sends it: exact types, nothing extra."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    start_ms: Annotated[int, Field(ge=0)]
+    end_ms: int
+    text: Annotated[str, Field(max_length=10_000)]
+    words: Annotated[list[_AnswerWord], Field(max_length=10_000)] | None = None
+
+    def usable_words(self) -> list[_AnswerWord]:
+        """The word times if they fit the text, else none. The text is still good without them:
+        the service may run an older version than the site."""
+        words = self.words or []
+        ends = [0, *(w.end_char for w in words)]
+        fits = (
+            all(w.start_ms <= w.end_ms for w in words)
+            and all(a < b for a, b in pairwise(ends))
+            and ends[-1] == len(self.text) == len(self.text.strip())
+            and all(self.text[end].isspace() for end in ends[1:-1])
+        )
+        return words if fits else []
+
+
+class _Answer(BaseModel):
+    segments: Annotated[list[_AnswerSegment], Field(max_length=REMOTE_MAX_SEGMENTS)]
+
+
+def _segments_from_answer(
+    job: dict[str, Any], offset_ms: int, duration_ms: int
+) -> list[RawSegment]:
+    try:
+        items = _Answer.model_validate(job).segments
+    except ValidationError:  # its text quotes the transcript
+        raise RemoteDiarizationError("the service sent an invalid transcript") from None
+    if any(item.end_ms < item.start_ms for item in items):
+        raise RemoteDiarizationError("the service sent an invalid transcript")
+
+    def at(ms: int) -> int:
+        return offset_ms + min(ms, duration_ms)
+
+    segments: list[RawSegment] = []
+    for item in items:
+        text = item.text.strip()
+        if not text:
+            continue
+        segment = RawSegment(start_ms=at(item.start_ms), end_ms=at(item.end_ms), text=text)
+        words = [
+            WordTime(start_ms=at(w.start_ms), end_ms=at(w.end_ms), end_char=w.end_char)
+            for w in item.usable_words()
+        ]
+        segments.append(_with_words(segment, words))
+    return segments
+
+
 # --------------------------------------------------------------------------- local
 
 
+def load_local_model() -> None:
+    """Load the model now instead of in the first ``transcribe`` call (diarize_server.py)."""
+    settings = get_settings()
+    _local_model(settings.local_whisper_model, settings.local_whisper_device)
+
+
 @lru_cache(maxsize=1)
-def _local_model(size: str) -> Any:
+def _local_model(size: str, device: str = "cpu") -> Any:
     """Load faster-whisper once per worker process (loading takes seconds)."""
     try:
         from faster_whisper import WhisperModel
@@ -355,7 +506,18 @@ def _local_model(size: str) -> Any:
             'local transcription needs faster-whisper: pip install -e ".[local]"'
         ) from exc
     try:
-        return WhisperModel(size, device="cpu", compute_type="int8")
+        model = WhisperModel(size, device=device, compute_type=LOCAL_COMPUTE_TYPE[device])
+        if device == "cuda":
+            _try_out(model)
+        return model
+    except RuntimeError as exc:  # no GPU, or a CUDA library is missing
+        if device != "cuda":
+            raise
+        raise RuntimeError(
+            f"LOCAL_WHISPER_DEVICE=cuda, but faster-whisper cannot use the GPU ({exc}). It needs "
+            "an NVIDIA GPU and the CUDA 12 cuBLAS library in a folder on PATH; or set "
+            "LOCAL_WHISPER_DEVICE=cpu"
+        ) from exc
     except (OSError, ValueError) as exc:  # e.g. not in the cache while HF_HUB_OFFLINE=1
         raise RuntimeError(
             f"faster-whisper model {size!r} could not be loaded. If it is not downloaded yet, "
@@ -363,16 +525,52 @@ def _local_model(size: str) -> Any:
         ) from exc
 
 
+def _try_out(model: Any) -> None:
+    """One second of silence: a missing CUDA library only shows when the model runs, and using
+    PyTorch in the same process after that failure can hang."""
+    segments, _info = model.transcribe(np.zeros(16_000, dtype=np.float32), language=STT_LANGUAGE)
+    list(segments)
+
+
 def _transcribe_local(chunks: list[AudioChunk], settings: Settings) -> list[RawSegment]:
-    model = _local_model(settings.local_whisper_model)
+    model = _local_model(settings.local_whisper_model, settings.local_whisper_device)
     segments: list[RawSegment] = []
     for chunk in chunks:
-        # vad_filter skips long silences, where Whisper tends to invent text.
         items, _info = model.transcribe(
-            str(chunk.path), language=STT_LANGUAGE, beam_size=LOCAL_BEAM_SIZE, vad_filter=True
+            str(chunk.path), language=STT_LANGUAGE, beam_size=LOCAL_BEAM_SIZE, **LOCAL_OPTIONS
         )
         for item in items:
             segment = _segment(chunk.offset_ms, item.start, item.end, item.text)
             if segment is not None:
-                segments.append(segment)
+                segments.append(_with_words(segment, _word_times(chunk.offset_ms, item, segment)))
     return segments
+
+
+def _with_words(segment: RawSegment, words: list[WordTime]) -> RawSegment:
+    return TimedSegment(**segment.model_dump(), words=words) if words else segment
+
+
+def _word_times(offset_ms: int, item: Any, segment: RawSegment) -> list[WordTime]:
+    """faster-whisper's word times; none if its words do not add up to the segment's text.
+
+    A piece without a space before it ("-friendly", ".4") belongs to the word before: a segment is
+    never split inside a word, a number or a key, which masking could then not recognise.
+    """
+    words = getattr(item, "words", None) or []
+    joined = "".join(w.word for w in words)
+    if joined.strip() != segment.text:
+        return []
+    times: list[WordTime] = []
+    end = len(joined.lstrip()) - len(joined)  # leading spaces are not part of the text
+    for word in words:
+        end += len(word.word)
+        start_ms = offset_ms + round(float(word.start) * 1000)
+        end_ms = max(start_ms, offset_ms + round(float(word.end) * 1000))
+        end_char = min(end, len(segment.text))
+        if times and not word.word[:1].isspace():
+            times[-1] = WordTime(
+                start_ms=times[-1].start_ms, end_ms=max(times[-1].end_ms, end_ms), end_char=end_char
+            )
+        elif end_char > (times[-1].end_char if times else 0):
+            times.append(WordTime(start_ms=start_ms, end_ms=end_ms, end_char=end_char))
+    return times
