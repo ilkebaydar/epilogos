@@ -4,6 +4,7 @@
 """
 
 from collections.abc import Iterator
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -27,7 +28,8 @@ class Kicks:
 
 
 @pytest.fixture(autouse=True)
-def kicks(monkeypatch: pytest.MonkeyPatch) -> Iterator[Kicks]:
+def kicks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Kicks]:
+    monkeypatch.setenv("MEDIA_DIR", str(tmp_path))
     use_test_secret(monkeypatch)
     state = Kicks()
 
@@ -48,8 +50,10 @@ async def _job(
     *,
     shared_with: list[User] = (),
     recording: bool = True,
+    file_on_disk: bool = True,
     checkpoints: tuple[str, ...] = ("preprocessing",),
 ) -> tuple[Meeting, Job]:
+    """`recording`: the `media_files` row exists; `file_on_disk`: so does the file it names."""
     meeting = await make_meeting(db, owner, shared_with=shared_with)
     failed = status == "failed"
     job = Job(
@@ -62,11 +66,15 @@ async def _job(
     db.add(job)
     await db.flush()
     if recording:
+        path = Path(get_settings().media_dir) / str(meeting.id) / "original.mp4"
+        if file_on_disk:
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"recording")
         db.add(
             MediaFile(
                 meeting_id=meeting.id,
                 kind="original",
-                storage_path=f"/media/{meeting.id}/original.mp4",
+                storage_path=str(path),
                 format="mp4",
                 size_bytes=1000,
                 duration_s=60.0,
@@ -184,6 +192,38 @@ async def test_without_the_recording_a_job_with_a_masked_transcript_continues(
     response = await _resubmit(db_client, meeting, owner)
     assert response.status_code == 202
     assert response.json()["checkpoints"] == ["preprocessing", "masking"]
+
+
+@pytest.mark.parametrize("checkpoints", [(), ("preprocessing",)])
+async def test_a_job_whose_recording_is_gone_from_the_disk_asks_for_a_new_upload(
+    db: AsyncSession, db_client: AsyncClient, kicks: Kicks, checkpoints: tuple[str, ...]
+) -> None:
+    """A temporary disk (Render) loses the files at a restart; the `media_files` row stays."""
+    owner = await make_user(db)
+    meeting, job = await _job(db, owner, file_on_disk=False, checkpoints=checkpoints)
+    seq = job.queue_seq
+
+    response = await _resubmit(db_client, meeting, owner)
+
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert "no longer on the server" in detail
+    assert "Upload it as a new meeting" in detail
+    assert str(meeting.id) not in detail  # no server path in the answer
+    await db.refresh(job)
+    assert (job.status, job.queue_seq, job.stage_attempts) == ("failed", seq, FAILED_ATTEMPTS)
+    assert kicks.count == 0
+
+
+async def test_a_job_with_a_masked_transcript_continues_when_the_file_is_gone(
+    db: AsyncSession, db_client: AsyncClient, kicks: Kicks
+) -> None:
+    owner = await make_user(db)
+    meeting, _ = await _job(
+        db, owner, file_on_disk=False, checkpoints=("preprocessing", "masking")
+    )
+    assert (await _resubmit(db_client, meeting, owner)).status_code == 202
+    assert kicks.count == 1
 
 
 async def test_stages_that_saved_no_output_are_not_listed_as_checkpoints(
