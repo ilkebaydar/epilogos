@@ -2,12 +2,13 @@
 
 import json
 import logging
+import random
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from app.pipeline.masking import MaskResult, mask_text
+from app.pipeline.masking import MaskResult, _resolve_overlaps, _Span, mask_text, mask_texts
 
 KINDS = ("email", "api_key", "token", "password")
 PLACEHOLDER = {
@@ -137,6 +138,135 @@ def test_cue_followed_by_an_ordinary_word_is_not_a_token_or_key() -> None:
         assert mask_text(text).text == text
 
 
+# --- secrets as speech-to-text writes them (issue #58) ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "kind"),
+    [
+        # The rows of issue #58.
+        ("send it to team-lead@example.com", "send it to [e-mail masked]", "email"),
+        ("send it to team-lead at example.com", "send it to [e-mail masked]", "email"),
+        ("send it to team lead at example dot com", "send it to [e-mail masked]", "email"),
+        ("the password is hunter2", "the password is [password masked]", "password"),
+        ("the password is: hunter2", "the password is: [password masked]", "password"),
+        (
+            "the temporary password is, hunter2",
+            "the temporary password is, [password masked]",
+            "password",
+        ),
+        ("password, hunter2", "password, [password masked]", "password"),
+        ("the token is, abc123def456ghi", "the token is, [token masked]", "token"),
+        ("the API key is sk-demo1234567890abcdef", "the API key is [API key masked]", "api_key"),
+        (
+            "the API key is s k dash demo1234567890abcdef",
+            "the API key is [API key masked]",
+            "api_key",
+        ),
+        # Other light punctuation between the cue and the value.
+        ("the password is... hunter2", "the password is... [password masked]", "password"),
+        ("the password is… hunter2", "the password is… [password masked]", "password"),
+        ("the password — hunter2", "the password — [password masked]", "password"),
+        (
+            "The password for the staging db, hunter2, is new.",
+            "The password for the staging db, [password masked], is new.",
+            "password",
+        ),
+        ("API key, Zx81Lq0pT7mWv3Ny", "API key, [API key masked]", "api_key"),
+    ],
+)
+def test_secret_in_spoken_form_is_masked(text: str, expected: str, kind: str) -> None:
+    result = mask_text(text)
+    assert result.text == expected
+    assert result.counts == _only(kind)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Ask alice at example dot com today.", "Ask [e-mail masked] today."),
+        ("Mail Alice At Example Dot Com.", "Mail [e-mail masked]."),
+        ("it is ayşe dot kaya at example dot com dot tr", "it is [e-mail masked]"),
+        ("cc qa underscore team at my-site.co.uk please", "cc [e-mail masked] please"),
+        ("My email is john smith at example dot com.", "My email is [e-mail masked]."),
+        ("write to alice@example dot com", "write to [e-mail masked]"),
+        ("write to alice @ example.com", "write to [e-mail masked]"),
+        (
+            "send it to alice at example.com and bob at example.org.",
+            "send it to [e-mail masked] and [e-mail masked].",
+        ),
+    ],
+)
+def test_spoken_email_is_masked_without_the_words_around_it(text: str, expected: str) -> None:
+    assert mask_text(text).text == expected
+
+
+def test_written_email_with_turkish_letters_is_masked_whole() -> None:
+    assert mask_text("mail ayşe.çelik@example.com now").text == "mail [e-mail masked] now"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Let's meet at noon.",
+        "We start at 10.30 at the office.",
+        "Have a look at the dot files.",
+        "Take a look at example.com before the call.",
+        "The dashboard is hosted at status.example.com for now.",
+        "You can find it at example dot com.",
+        "Sign up at www.example.com today.",
+        "The bug is at models.py line 40.",
+        "He works at Example. Come on Friday.",
+        "The API at api.example.com is down.",
+        "We looked at the docs and at example.ai too.",
+    ],
+)
+def test_ordinary_at_is_not_an_email(text: str) -> None:
+    assert mask_text(text).text == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "What was the password, Furkan?",  # a name after a comma is someone being spoken to
+        "The password, however, still works.",
+        "The form has login, password, 2 buttons and a link.",
+        "The token, I think, is expired.",
+        "We need a password-protected page.",
+    ],
+)
+def test_comma_after_the_cue_keeps_ordinary_words(text: str) -> None:
+    assert mask_text(text).text == text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "kind"),
+    [
+        ("use S.K. dash demo1234567890abcdef", "use [API key masked]", "api_key"),
+        ("use g s k underscore demo1234567890abcdef", "use [API key masked]", "api_key"),
+        ("use g h p underscore demo1234567890abcdef", "use [token masked]", "token"),
+    ],
+)
+def test_key_with_a_spelled_out_prefix_is_masked(text: str, expected: str, kind: str) -> None:
+    result = mask_text(text)
+    assert result.text == expected
+    assert result.counts == _only(kind)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "the API key is s k dash d e m o 1 2 3 4 5 6 7 8",
+        "the API key is s k dash demo one two three four",
+        "the password is h u n t e r 2",
+    ],
+)
+def test_known_limit_a_value_spelled_letter_by_letter_is_not_masked(text: str) -> None:
+    # Documents what is NOT covered (issue #58, Design Spec). If this fails because such a value
+    # is masked now, move the case to the tests above.
+    assert mask_text(text).text == text
+
+
 # --- several secrets, counting, idempotence (FR-21 re-masks text that is already masked) -----
 
 
@@ -160,9 +290,17 @@ def test_masking_twice_changes_nothing_more() -> None:
     assert twice.counts == {k: 0 for k in KINDS}
 
 
+def test_masking_the_seeded_set_twice_changes_nothing_more() -> None:
+    for text in [c["text"] for c in DATA["secret_cases"]] + DATA["clean_cases"]:
+        once = mask_text(text).text
+        assert mask_text(once).text == once
+
+
 @pytest.mark.parametrize("placeholder", list(PLACEHOLDER.values()))
 def test_placeholders_after_a_cue_are_left_alone(placeholder: str) -> None:
-    for cue in ["password is", "token:", "api key =", "Bearer"]:
+    cues = ["password is", "password is,", "password,", "password is -", "password is...",
+            "token:", "token is,", "api key =", "Bearer", "send it to"]
+    for cue in cues:
         text = f"the {cue} {placeholder}."
         assert mask_text(text).text == text
 
@@ -203,6 +341,187 @@ def test_a_long_transcript_is_masked_quickly() -> None:
     start = time.perf_counter()
     mask_text(text)
     assert time.perf_counter() - start < 2.0  # ~90 min meeting is far smaller than this
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a dot " * 20_000,
+        "to alice " * 20_000,
+        "x at " + "a." * 30_000,
+        "password" + " " * 20_000 + "x",
+        "password , " * 10_000,
+        "s . " * 20_000,
+    ],
+    ids=["dots", "names", "domain", "spaces", "commas", "letters"],
+)
+def test_repetitive_text_does_not_slow_masking_down(text: str) -> None:
+    import time
+
+    start = time.perf_counter()
+    mask_text(text)
+    assert time.perf_counter() - start < 2.0  # a backtracking regex needs up to a minute here
+
+
+def test_many_secrets_do_not_slow_the_overlap_check_down() -> None:
+    import time
+
+    spans = [_Span(i * 10, i * 10 + 5, "token", 0) for i in range(20_000)]
+    start = time.perf_counter()
+    kept = _resolve_overlaps(spans)
+    assert time.perf_counter() - start < 2.0  # comparing every pair takes far longer
+    assert kept == spans
+
+
+def test_overlaps_are_resolved_as_if_every_pair_was_compared() -> None:
+    def compare_all(spans: list[_Span]) -> list[_Span]:
+        kept: list[_Span] = []
+        for span in sorted(spans, key=lambda s: (s.priority, s.start, s.start - s.end)):
+            if all(span.end <= k.start or span.start >= k.end for k in kept):
+                kept.append(span)
+        return sorted(kept, key=lambda s: s.start)
+
+    rng = random.Random(71)
+    for _ in range(3_000):
+        spans = []
+        for _ in range(rng.randint(0, 12)):
+            start = rng.randint(0, 40)
+            end = start + rng.randint(1, 12)
+            spans.append(_Span(start, end, rng.choice(KINDS), rng.randint(0, 2)))
+        assert _resolve_overlaps(spans) == compare_all(spans), spans
+
+
+# --- secrets split over two transcript segments: mask_texts -------------------------------------
+
+
+def _alone(texts: list[str]) -> list[str]:
+    return [mask_text(t).text for t in texts]
+
+
+@pytest.mark.parametrize(
+    ("texts", "expected", "kind"),
+    [
+        (["The password is", "hunter2"], ["The password is", "[password masked]"], "password"),
+        (["The password", "is hunter2."], ["The password", "is [password masked]."], "password"),
+        (["The password is,", "Hunter2, ok?"], ["The password is,", "[password masked], ok?"],
+         "password"),
+        # Speech-to-text may end the first segment with a full stop only because it ends there.
+        (["The password is.", "hunter2"], ["The password is.", "[password masked]"], "password"),
+        (["the password was. ", " hunter2"], ["the password was. ", " [password masked]"],
+         "password"),
+        (["The password is...", "hunter2"], ["The password is...", "[password masked]"],
+         "password"),
+        (["The password is", "", "hunter2"], ["The password is", "", "[password masked]"],
+         "password"),
+        (["The password", "for staging", "is hunter2"],
+         ["The password", "for staging", "is [password masked]"], "password"),
+        (["The token is", "abc123def456ghi"], ["The token is", "[token masked]"], "token"),
+        (["The API key is", "s k dash demo1234567890abcdef"],
+         ["The API key is", "[API key masked]"], "api_key"),
+        (["The API key is s k dash", "demo1234567890abcdef"],
+         ["The API key is [API key masked]", "[API key masked]"], "api_key"),
+        # A secret that covers both segments: a placeholder in each, counted once.
+        (["Send it to team lead at example", "dot com please"],
+         ["Send it to [e-mail masked]", "[e-mail masked] please"], "email"),
+    ],
+)
+def test_secret_split_over_segments_is_masked(
+    texts: list[str], expected: list[str], kind: str
+) -> None:
+    masked, counts = mask_texts(texts)
+    assert masked == expected
+    assert counts == {k: int(k == kind) for k in KINDS}
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        ["The password is", "Okay, let's move on"],
+        ["The password is", " Okay, let's move on"],
+        ["The password is", "Friday's build is broken"],
+        ["The password was", "Yunus, can you check?"],
+        ["I forgot what the password is.", "Winter is coming"],
+        ["I know what the password is.", "Then we can start"],
+        ["The token is", "stored in the vault"],
+        ["See you at", "noon dot"],
+        ["Nothing to hide", "", "here"],
+    ],
+)
+def test_ordinary_words_in_the_next_segment_stay_readable(texts: list[str]) -> None:
+    assert mask_texts(texts) == (texts, dict.fromkeys(KINDS, 0))
+
+
+def test_mask_texts_of_nothing() -> None:
+    assert mask_texts([]) == ([], dict.fromkeys(KINDS, 0))
+    assert mask_texts([""]) == ([""], dict.fromkeys(KINDS, 0))
+
+
+def test_secrets_inside_one_segment_are_masked_and_counted_as_by_mask_text() -> None:
+    texts = [c["text"] for c in DATA["secret_cases"]]
+    masked, counts = mask_texts(texts)
+    assert masked == _alone(texts)
+    assert counts == {k: sum(mask_text(t).counts[k] for t in texts) for k in KINDS}
+
+
+def test_clean_sentences_next_to_each_other_get_no_new_mask() -> None:
+    clean = DATA["clean_cases"]
+    for first in clean:
+        for second in clean:
+            assert mask_texts([first, second])[0] == _alone([first, second])
+
+
+def _splits(text: str) -> list[list[str]]:
+    words = text.split(" ")
+    return [[" ".join(words[:i]), " ".join(words[i:])] for i in range(1, len(words))]
+
+
+def test_no_seeded_secret_is_left_wherever_its_sentence_is_split() -> None:
+    before = after = 0
+    for case in DATA["secret_cases"]:
+        for texts in _splits(case["text"]):
+            masked = " ".join(mask_texts(texts)[0])
+            for secret in case["secrets"]:
+                before += secret["value"] in " ".join(_alone(texts))
+                after += secret["value"] in masked
+    assert before > 0  # the splits do hide secrets from mask_text
+    assert after == 0
+
+
+def test_masking_split_texts_twice_changes_nothing_more() -> None:
+    for text in [c["text"] for c in DATA["secret_cases"]] + DATA["clean_cases"]:
+        for texts in _splits(text):
+            once = mask_texts(texts)[0]
+            assert mask_texts(once) == (once, dict.fromkeys(KINDS, 0))
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        ["The password is", "uh", "hunter2"],  # a filler between the cue and the value
+        ["What's the password?", "hunter2"],  # question and answer
+        ["The password is", "Winter"],  # an ordinary word as the password
+    ],
+)
+def test_known_limit_of_split_secrets(texts: list[str]) -> None:
+    # Documents what is NOT covered. If this fails because the value is masked now, move the case
+    # to the tests above.
+    assert mask_texts(texts)[0] == texts
+
+
+def test_mask_texts_logs_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.DEBUG):
+        mask_texts(["the password is", "hunter22"])
+    assert caplog.records == []
+
+
+def test_a_long_meeting_in_segments_is_masked_quickly() -> None:
+    import time
+
+    texts = (DATA["clean_cases"] + [c["text"] for c in DATA["secret_cases"]]) * 20
+    assert len(texts) > 2_000  # more than a 90 min meeting, and half of them with a secret
+    start = time.perf_counter()
+    mask_texts(texts)
+    assert time.perf_counter() - start < 4.0
 
 
 # --- NFR-03: recall >= 90 % on the seeded set, precision reported -----------------------------

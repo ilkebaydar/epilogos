@@ -9,12 +9,21 @@ long-random-string rule), then all spans are replaced in one pass. So each secre
 once, and a placeholder is never matched again: ``mask_text`` is idempotent, which FR-21 needs
 (LLM output and user edits are masked again although they may already contain placeholders).
 
-Known limits (Design Spec): values that speech-to-text splits or spells out ("alice at example dot
-com", "s k dash ...") are not detected; a spoken password is only found after a cue such as
-"the password is".
+Speech-to-text writes secrets as they are spoken (issue #58), so these forms are covered too:
+"alice at example dot com", "the password is, hunter2", "s k dash <rest of the key>".
+
+A transcript comes in segments, often cut at a pause: "The password is" / "hunter2". ``mask_texts``
+masks a list of texts together, so a cue and its value may be in different ones.
+
+Known limits (Design Spec): a value that is itself spelled out or split into words ("h u n t e r 2",
+"s k dash demo one two three") is not detected; a spoken password is only found after a cue such
+as "the password is", not after a question ("What's the password?" / "hunter2") or a filler ("the
+password is" / "uh" / "hunter2"); "<word> at <domain>" is read as an e-mail address unless the word
+is in ``_NOT_A_MAILBOX``.
 """
 
 import re
+from bisect import bisect_left, bisect_right
 from typing import NamedTuple
 
 from pydantic import BaseModel
@@ -48,11 +57,14 @@ class _Span(NamedTuple):
 _L = r"(?<![A-Za-z0-9_-])"  # left edge: not inside a longer word/token
 _R = r"(?![A-Za-z0-9_-])"  # right edge
 
+_SPOKEN_DASH = r"[\s.]+(?:dash|hyphen|minus|underscore)\s+"
+_SPOKEN_REST = r"(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{12,}"
+
 _FORMATS: list[tuple[str, re.Pattern[str]]] = [
     (
         "email",
         re.compile(
-            r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*"
+            r"(?<![\w.%+-])[\w.%+-]+@[\w-]+(?:\.[\w-]+)*"  # \w: Turkish letters too
             r"\.[A-Za-z]{2,}(?![A-Za-z0-9-])"
         ),
     ),
@@ -68,14 +80,70 @@ _FORMATS: list[tuple[str, re.Pattern[str]]] = [
     ("token", re.compile(_L + r"github_pat_[A-Za-z0-9_]{20,}" + _R)),
     ("token", re.compile(_L + r"xox[abeprs]-[A-Za-z0-9-]{10,}" + _R)),  # Slack
     ("token", re.compile(_L + r"whsec_[A-Za-z0-9+/=]{20,}" + _R)),  # webhook signing secrets
+    # The prefix spelled out by speech-to-text: "s k dash <rest>", "g h p underscore <rest>".
+    (
+        "api_key",
+        re.compile(
+            _L + r"(?:(?:g[\s.]*)?s[\s.]*k|h[\s.]*f)" + _SPOKEN_DASH + _SPOKEN_REST + _R,
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "token",
+        re.compile(
+            _L + r"g[\s.]*h[\s.]*[pousr]" + _SPOKEN_DASH + _SPOKEN_REST + _R, re.IGNORECASE
+        ),
+    ),
 ]
+
+# E-mail addresses as they are spoken: "team lead at example dot com", "alice at example.com".
+# The top-level domain must be a known one, so "at 10.30" and "at models.py" are not addresses.
+# Country codes that are also common file extensions (py, sh, rs, md, pl) are left out on purpose.
+_TLD = (
+    r"(?:com|org|net|edu|gov|mil|int|info|biz|io|dev|app|ai|co|me|tech|cloud|online|site|xyz|eu|"
+    r"tr|az|uk|us|ca|au|nz|de|at|ch|fr|it|es|pt|nl|be|lu|ie|dk|se|no|fi|is|ee|lv|lt|cz|sk|hu|ro|"
+    r"bg|gr|cy|ua|ru|ge|kz|uz|il|ae|sa|qa|eg|za|in|cn|jp|kr|sg|hk|br|ar|mx|cl)"
+)
+_DOT = r"(?:\.|\s+dot\s+)"
+# Repetition is bounded: an unbounded one takes quadratic time on "a dot a dot a dot ...".
+_MAILBOX = r"[\w.%+-]+(?:\s+(?:dot|dash|hyphen|minus|underscore|plus)\s+[\w.%+-]+){0,6}"
+# A mailbox of several words ("team lead") has no visible start. Only after one of these words is
+# it known where it starts; elsewhere just the last word before "at" is taken.
+_BEFORE_MAILBOX = r"\b(?:to|is|cc|e-?mail|mail|address|contact|from|with)\b[:,]?\s+"
+_NOT_IN_MAILBOX = (
+    r"(?!(?:the|an?|and|or|my|our|your|his|her|their|it|me|us|you|him|them|for|of|in|on|at|by|"
+    r"to|not|now|also|please|is|was|cc|e-?mail|mail|address|contact|from|with)\b)"
+)
+_SPOKEN_EMAIL = re.compile(
+    r"(?<![\w.%+-])"
+    r"(?:" + _BEFORE_MAILBOX + r"(?P<words>(?:" + _NOT_IN_MAILBOX + r"[\w-]+\s+){1,2}))?"
+    r"(?P<last>" + _MAILBOX + r")"
+    r"(?:\s+at\s+|\s*@\s*)"
+    r"(?!www\b)[\w-]+(?:" + _DOT + r"[\w-]+)*" + _DOT + _TLD + r"(?![\w-])",
+    re.IGNORECASE,
+)
+# "<word> at example.com" is about a web site, not a mailbox. Any other word is masked: a missed
+# address leaks, an extra mask only costs readability.
+_NOT_A_MAILBOX = {
+    "look", "looks", "looking", "looked", "find", "found", "see", "seen", "check", "visit", "it",
+    "is", "are", "was", "were", "be", "up", "me", "us", "you", "them", "him", "here", "there",
+    "live", "hosted", "running", "available", "deployed", "located", "published", "page", "site",
+    "website", "dashboard", "documentation", "work", "works", "working", "worked", "meet",
+    "start", "starts", "server", "api", "app", "service", "endpoint", "instance", "and", "or",
+    "but", "so", "then", "now", "also", "again", "this", "that", "not",
+}
 
 # --- 2. Spoken cues: "<cue> [for the x] is|was|:|= <value>" --------------------------------------
 
 _QUALIFIER = r"(?:\s+(?:for|of|on|to)(?:\s+[\w.-]+){1,4}?)?"  # "password for the staging db"
-# "is", "was", ":" or "=" - and "is"/"was" may be followed by ":", "=" or a dash ("is: x",
-# "was = x", "is - x"), which speech-to-text and chat often produce.
-_LINK = r"\s*(?:(?:\bis\b|\bwas\b)\s*[:=\-–—]?|[:=])\s*[\"']?"
+# Strong link: "is", "was", ":" or "=" - and "is"/"was" may be followed by light punctuation
+# ("is: x", "was = x", "is, x", "is... x"), which speech-to-text and chat often produce.
+# Weak link: only a comma, semicolon or dash ("password, x"). What follows is often an ordinary
+# word ("the password, Furkan?"), so the value has to look more like a secret.
+_LINK = (
+    r"(?:(?:\s*,)?\s*(?:(?:\bis\b|\bwas\b)\s*(?:[,;:=…\-–—]|\.{2,})?|[:=])"
+    r"|(?P<weak>\s*[,;–—]|\s+-(?=\s)))\s*[\"']?"
+)
 _VALUE = r"(?P<value>[^\s\"'\[\]]+)"  # never starts at "[": placeholders stay untouched
 
 _CUES: list[tuple[str, re.Pattern[str]]] = [
@@ -154,6 +222,28 @@ def _looks_like_password(value: str) -> bool:
     return has_digit or has_symbol or mixed_case or len(value) >= 12
 
 
+_ORDINARY_WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")  # "Furkan", "e-mail", "don’t"
+
+
+def _looks_like_password_strict(value: str) -> bool:
+    """``_looks_like_password`` with more conditions, for places where an ordinary word is likely:
+
+    - after the weak cue "password, <value>": often a name ("What was the password, Furkan?") or
+      the next entry of a list ("login, password, 2 buttons");
+    - at the start of a transcript segment ("The password is" / "Okay, let's move on").
+
+    So a capital first letter or a hyphen is not enough, and a value has at least 4 characters.
+    Passphrases and inner capitals ("blueOcean") still count.
+    """
+    word = value.rstrip("!")
+    if len(word) < 4:
+        return False
+    if _ORDINARY_WORD.fullmatch(word):
+        parts = re.split(r"[-'’]", word)
+        return any(len(p) >= 12 or (p[1:] != p[1:].lower() and p != p.upper()) for p in parts)
+    return _looks_like_password(value)
+
+
 _VALUE_CHECKS = {"api_key": _looks_like_secret, "token": _looks_like_secret,
                  "password": _looks_like_password}
 
@@ -164,21 +254,34 @@ def _find_spans(text: str) -> list[_Span]:
         spans += [_Span(m.start(), m.end(), kind, _P_FORMAT) for m in pattern.finditer(text)]
     for kind, pattern in _GENERIC_PATTERNS:
         spans += [_Span(m.start(), m.end(), kind, _P_GENERIC) for m in pattern.finditer(text)]
+    for m in _SPOKEN_EMAIL.finditer(text):
+        if m.group("last").lower() not in _NOT_A_MAILBOX:
+            start = m.start("words") if m.group("words") else m.start("last")
+            spans.append(_Span(start, m.end(), "email", _P_CUE))
     for kind, pattern in _CUES:
         for m in pattern.finditer(text):
             value = _TRAILING_PUNCTUATION.sub("", m.group("value"))
-            if value and _VALUE_CHECKS[kind](value):
+            if not any(c.isalnum() for c in value):
+                continue  # punctuation only, e.g. the dash in "password is - [password masked]"
+            check = _VALUE_CHECKS[kind]
+            if kind == "password" and m.groupdict().get("weak"):
+                check = _looks_like_password_strict
+            if check(value):
                 start = m.start("value")
                 spans.append(_Span(start, start + len(value), kind, _P_CUE))
     return spans
 
 
 def _resolve_overlaps(spans: list[_Span]) -> list[_Span]:
+    # Kept in text order, so a new span only has to be checked against its two neighbours.
     kept: list[_Span] = []
     for span in sorted(spans, key=lambda s: (s.priority, s.start, s.start - s.end)):
-        if all(span.end <= k.start or span.start >= k.end for k in kept):
-            kept.append(span)
-    return sorted(kept, key=lambda s: s.start)
+        i = bisect_left(kept, span.start, key=lambda k: k.start)
+        fits_before = i == 0 or kept[i - 1].end <= span.start
+        fits_after = i == len(kept) or span.end <= kept[i].start
+        if fits_before and fits_after:
+            kept.insert(i, span)
+    return kept
 
 
 def mask_text(text: str) -> MaskResult:
@@ -191,3 +294,64 @@ def mask_text(text: str) -> MaskResult:
         cursor = span.end
     parts.append(text[cursor:])
     return MaskResult(text="".join(parts), counts=counts)
+
+
+# "The password is." / "hunter2": speech-to-text may write a full stop only because the segment ends.
+_STOP_AFTER_LINK = re.compile(r"(?:(?<=\bis)|(?<=\bwas))\.(?=\s*$)", re.IGNORECASE)
+
+
+def _starts_its_text(text: str, position: int) -> bool:
+    return not any(c.isalnum() for c in text[:position])
+
+
+def mask_texts(texts: list[str]) -> tuple[list[str], dict[str, int]]:
+    """``mask_text`` for consecutive texts (transcript segments) that may share a secret.
+
+    Returns the masked texts, one for each input text and in the same order, and the counts.
+    Every text is searched alone, as ``mask_text`` does, and then all of them joined, for secrets
+    that only show together. A secret that covers two texts leaves a placeholder in both and is
+    counted once. The joined text is only searched, never returned.
+    """
+    starts: list[int] = []  # where each text begins in the joined text
+    spans: list[_Span] = []
+    length = 0
+    for text in texts:
+        starts.append(length)
+        spans += [s._replace(start=s.start + length, end=s.end + length) for s in _find_spans(text)]
+        length += len(text) + 1  # the space between two texts
+
+    found_alone = {(s.start, s.end) for s in spans}
+    # Same length as the texts themselves, so that the positions stay valid.
+    joined = " ".join(_STOP_AFTER_LINK.sub(" ", text) for text in texts)
+    for span in _find_spans(joined):
+        if (span.start, span.end) in found_alone:
+            continue
+        if span.kind == "password":
+            index = bisect_right(starts, span.start) - 1
+            # A segment often starts with a capital letter, which alone does not make a password:
+            # "The password is" / "Okay, let's move on".
+            if _starts_its_text(texts[index], span.start - starts[index]) and (
+                not _looks_like_password_strict(joined[span.start : span.end])
+            ):
+                continue
+        spans.append(span)
+
+    spans = _resolve_overlaps(spans)
+    counts = dict.fromkeys(KINDS, 0)
+    parts: list[list[str]] = [[] for _ in texts]
+    cursors = [0] * len(texts)
+    for span in spans:
+        counts[span.kind] += 1
+        index = bisect_right(starts, span.start) - 1
+        while index < len(texts) and starts[index] < span.end:
+            start = max(span.start - starts[index], 0)
+            end = min(span.end - starts[index], len(texts[index]))
+            if start < end:
+                parts[index] += [texts[index][cursors[index] : start], PLACEHOLDERS[span.kind]]
+                cursors[index] = end
+            index += 1
+    masked = [
+        "".join(done) + text[cursor:]
+        for done, text, cursor in zip(parts, texts, cursors, strict=True)
+    ]
+    return masked, counts
