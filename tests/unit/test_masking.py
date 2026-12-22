@@ -2,12 +2,13 @@
 
 import json
 import logging
+import random
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from app.pipeline.masking import MaskResult, mask_text, mask_texts
+from app.pipeline.masking import MaskResult, _resolve_overlaps, _Span, mask_text, mask_texts
 
 KINDS = ("email", "api_key", "token", "password")
 PLACEHOLDER = {
@@ -360,6 +361,34 @@ def test_repetitive_text_does_not_slow_masking_down(text: str) -> None:
     start = time.perf_counter()
     mask_text(text)
     assert time.perf_counter() - start < 2.0  # a backtracking regex needs up to a minute here
+
+
+def test_many_secrets_do_not_slow_the_overlap_check_down() -> None:
+    import time
+
+    spans = [_Span(i * 10, i * 10 + 5, "token", 0) for i in range(20_000)]
+    start = time.perf_counter()
+    kept = _resolve_overlaps(spans)
+    assert time.perf_counter() - start < 2.0  # comparing every pair takes far longer
+    assert kept == spans
+
+
+def test_overlaps_are_resolved_as_if_every_pair_was_compared() -> None:
+    def compare_all(spans: list[_Span]) -> list[_Span]:
+        kept: list[_Span] = []
+        for span in sorted(spans, key=lambda s: (s.priority, s.start, s.start - s.end)):
+            if all(span.end <= k.start or span.start >= k.end for k in kept):
+                kept.append(span)
+        return sorted(kept, key=lambda s: s.start)
+
+    rng = random.Random(71)
+    for _ in range(3_000):
+        spans = []
+        for _ in range(rng.randint(0, 12)):
+            start = rng.randint(0, 40)
+            end = start + rng.randint(1, 12)
+            spans.append(_Span(start, end, rng.choice(KINDS), rng.randint(0, 2)))
+        assert _resolve_overlaps(spans) == compare_all(spans), spans
 
 
 # --- secrets split over two transcript segments: mask_texts -------------------------------------
