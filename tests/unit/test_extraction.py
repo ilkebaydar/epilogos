@@ -150,10 +150,36 @@ def test_system_prompt_covers_extraction_rules_and_injection_defense() -> None:
         "estimate",  # an estimate given in the meeting is a decision, not a task
         "already done",  # work reported as finished is not a task
         "commits to",  # someone has to take the work on or be given it
+        "in the meeting itself",  # e.g. taking notes or presenting during the meeting
     ],
 )
 def test_system_prompt_defines_what_is_and_is_not_an_action_item(required_phrase: str) -> None:
     assert required_phrase in EXTRACTION_SYSTEM_PROMPT.lower()
+
+
+@pytest.mark.parametrize(
+    "required_phrase",
+    [
+        "a decision is",  # decisions get a definition, not only "explicitly agreed"
+        "status update",  # reports and opinions nobody agreed to are not decisions
+        "starts with a verb",  # titles read as work in Jira
+        "nothing it does not say",  # the description adds no invented details
+        "rather than guessing",  # an unclear assignee stays null
+    ],
+)
+def test_system_prompt_defines_decisions_and_item_wording(required_phrase: str) -> None:
+    assert required_phrase in EXTRACTION_SYSTEM_PROMPT.lower()
+
+
+_TITLE_VERBS = {"update", "document", "send", "build", "share"}
+
+
+def test_few_shot_titles_start_with_a_verb() -> None:
+    # The examples must follow the title rule, or the model gets two different signals.
+    for example in FEW_SHOT_EXAMPLES:
+        parsed = ExtractionResult.model_validate(json.loads(example.output_json))
+        for item in parsed.action_items:
+            assert item.title.split()[0].lower() in _TITLE_VERBS, item.title
 
 
 def test_system_prompt_says_how_to_name_an_assignee_without_a_name() -> None:
