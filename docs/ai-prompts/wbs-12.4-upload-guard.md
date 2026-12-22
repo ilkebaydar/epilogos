@@ -1,5 +1,5 @@
 # AI log — wbs-12.4-upload-guard
-Member: Abdul Akhundzada · WBS: 12.4 · PR: (added when opened)
+Member: Abdul Akhundzada · WBS: 12.4 · PR: https://github.com/ilkebaydar/epilogos/pull/84
 
 **Roles in this work**
 - Abdul: found the problem in the review of PR #26 (18 Dec) and took it on; approved the plan;
@@ -39,4 +39,4 @@ size. An 8 MB upload without a login was written to a temporary file in full bef
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-22 | Abdul Akhundzada | 12.4 | Claude Code / claude-opus-5-6 | (to fill in) | (to fill in) | (to fill in) | (to fill in) | `/usage` | (added when opened) |
+| 2026-12-22 | Abdul Akhundzada | 12.4 | Claude Code / claude-opus-5-6 | (to fill in) | (to fill in) | (to fill in) | (to fill in) | `/usage` | #84 |
