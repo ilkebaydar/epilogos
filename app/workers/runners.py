@@ -9,7 +9,7 @@ checkpoint (stored, never unmasked text, FR-45) and what it hands to the next st
 | preprocessing | ``preprocess.extract_audio``            | audio and chunk paths        | ``media_files`` extracted_audio |
 | transcribing  | ``transcribe.transcribe``               | nothing (raw text)           | —                               |
 | diarizing     | ``diarize.diarize`` + ``assign_speakers`` | speaker turns (times, labels) | —                             |
-| masking       | ``masking.mask_text`` per segment       | masked segments, mask counts | ``speakers``, ``transcript_segments`` |
+| masking       | ``masking.mask_texts`` (all segments)   | masked segments, mask counts | ``speakers``, ``transcript_segments`` |
 | extracting    | ``extract.extract`` (masked input)      | the extraction result        | ``action_items``, ``decisions`` |
 
 Resume (AC-53, AC-54): a stage reads what an earlier stage of the same run handed on, or else
@@ -38,7 +38,7 @@ from app.db.models.transcript import Speaker, TranscriptSegment
 from app.pipeline.align import assign_speakers
 from app.pipeline.diarize import diarize
 from app.pipeline.extract import extract
-from app.pipeline.masking import mask_text
+from app.pipeline.masking import mask_text, mask_texts
 from app.pipeline.preprocess import AUDIO_FILENAME, extract_audio
 from app.pipeline.transcribe import transcribe
 from app.pipeline.types import AudioChunk, RawSegment, SpeakerTurn
@@ -46,7 +46,6 @@ from app.schemas.extraction import ExtractionResult
 from app.workers.tasks import Runner, StageContext, StageResult
 
 AUDIO_DIR = "audio"  # beside the recording: <MEDIA_DIR>/<meeting id>/audio/
-MASK_KEYS = ("email", "api_key", "token", "password")
 ASSIGNEE_MAX = 255  # action_items.assignee_name is VARCHAR(255)
 
 
@@ -90,15 +89,14 @@ def turns_checkpoint(turns: list[SpeakerTurn]) -> dict[str, Any]:
 
 
 def mask_segments(segments: list[RawSegment]) -> tuple[list[RawSegment], dict[str, int]]:
-    """FR-19–FR-21: every segment's text through ``mask_text``; returns the masked segments and
-    the number of masked values per kind."""
-    counts = dict.fromkeys(MASK_KEYS, 0)
-    masked: list[RawSegment] = []
-    for segment in segments:
-        result = mask_text(segment.text)
-        for key, n in result.counts.items():
-            counts[key] = counts.get(key, 0) + n
-        masked.append(segment.model_copy(update={"text": result.text}))
+    """FR-19–FR-21: all segments' texts through ``mask_texts``, together, because a secret and the
+    words that announce it can be in two segments ("The password is" / "hunter2"). Returns the
+    masked segments, with unchanged times and speakers, and the number of masked values per kind."""
+    texts, counts = mask_texts([segment.text for segment in segments])
+    masked = [
+        segment.model_copy(update={"text": text})
+        for segment, text in zip(segments, texts, strict=True)
+    ]
     return masked, counts
 
 
