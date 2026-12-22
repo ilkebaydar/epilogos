@@ -4,7 +4,7 @@ Exports ``approved`` action items of a meeting to Jira Cloud, persisting ``jira_
 setting ``state = "exported"`` per item. Uses ``mask_text`` before sending text to Jira (FR-21).
 
 No row lock is held while Jira is called (a call can take several seconds with retries), so the
-review page may edit an item meanwhile; an edit sets an approved item back to pending (FR-28).
+review page may edit an item meanwhile; an edit sets an approved item back to pending (FR-27).
 After the call the row is read again with ``SELECT … FOR UPDATE``, the lock the review endpoints
 take too, and it is marked exported only if it is still the approved text that was sent (WBS-12.4).
 """
