@@ -39,6 +39,9 @@ SAID = [
     ("The API key is s k dash demo1234567890abcdef.", "demo1234567890abcdef"),
     ("And the other key is sk-FAKEz9y8x7w6v5u4t3s2r1q0.", "sk-FAKEz9y8x7w6v5u4t3s2r1q0"),
     ("Furkan fixes the login bug by Friday.", None),
+    # One sentence that speech-to-text cut at a pause: cue and value in two segments.
+    ("The database password is", None),
+    ("Harbor42, write it down.", "Harbor42"),
 ]
 SPOKEN_SECRETS = [secret for _, secret in SAID if secret]
 EDIT_SECRET = "Edit3dSecret77"  # typed by a reviewer

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from app.pipeline.masking import MaskResult, mask_text
+from app.pipeline.masking import MaskResult, mask_text, mask_texts
 
 KINDS = ("email", "api_key", "token", "password")
 PLACEHOLDER = {
@@ -360,6 +360,139 @@ def test_repetitive_text_does_not_slow_masking_down(text: str) -> None:
     start = time.perf_counter()
     mask_text(text)
     assert time.perf_counter() - start < 2.0  # a backtracking regex needs up to a minute here
+
+
+# --- secrets split over two transcript segments: mask_texts -------------------------------------
+
+
+def _alone(texts: list[str]) -> list[str]:
+    return [mask_text(t).text for t in texts]
+
+
+@pytest.mark.parametrize(
+    ("texts", "expected", "kind"),
+    [
+        (["The password is", "hunter2"], ["The password is", "[password masked]"], "password"),
+        (["The password", "is hunter2."], ["The password", "is [password masked]."], "password"),
+        (["The password is,", "Hunter2, ok?"], ["The password is,", "[password masked], ok?"],
+         "password"),
+        # Speech-to-text may end the first segment with a full stop only because it ends there.
+        (["The password is.", "hunter2"], ["The password is.", "[password masked]"], "password"),
+        (["the password was. ", " hunter2"], ["the password was. ", " [password masked]"],
+         "password"),
+        (["The password is...", "hunter2"], ["The password is...", "[password masked]"],
+         "password"),
+        (["The password is", "", "hunter2"], ["The password is", "", "[password masked]"],
+         "password"),
+        (["The password", "for staging", "is hunter2"],
+         ["The password", "for staging", "is [password masked]"], "password"),
+        (["The token is", "abc123def456ghi"], ["The token is", "[token masked]"], "token"),
+        (["The API key is", "s k dash demo1234567890abcdef"],
+         ["The API key is", "[API key masked]"], "api_key"),
+        (["The API key is s k dash", "demo1234567890abcdef"],
+         ["The API key is [API key masked]", "[API key masked]"], "api_key"),
+        # A secret that covers both segments: a placeholder in each, counted once.
+        (["Send it to team lead at example", "dot com please"],
+         ["Send it to [e-mail masked]", "[e-mail masked] please"], "email"),
+    ],
+)
+def test_secret_split_over_segments_is_masked(
+    texts: list[str], expected: list[str], kind: str
+) -> None:
+    masked, counts = mask_texts(texts)
+    assert masked == expected
+    assert counts == {k: int(k == kind) for k in KINDS}
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        ["The password is", "Okay, let's move on"],
+        ["The password is", " Okay, let's move on"],
+        ["The password is", "Friday's build is broken"],
+        ["The password was", "Yunus, can you check?"],
+        ["I forgot what the password is.", "Winter is coming"],
+        ["I know what the password is.", "Then we can start"],
+        ["The token is", "stored in the vault"],
+        ["See you at", "noon dot"],
+        ["Nothing to hide", "", "here"],
+    ],
+)
+def test_ordinary_words_in_the_next_segment_stay_readable(texts: list[str]) -> None:
+    assert mask_texts(texts) == (texts, dict.fromkeys(KINDS, 0))
+
+
+def test_mask_texts_of_nothing() -> None:
+    assert mask_texts([]) == ([], dict.fromkeys(KINDS, 0))
+    assert mask_texts([""]) == ([""], dict.fromkeys(KINDS, 0))
+
+
+def test_secrets_inside_one_segment_are_masked_and_counted_as_by_mask_text() -> None:
+    texts = [c["text"] for c in DATA["secret_cases"]]
+    masked, counts = mask_texts(texts)
+    assert masked == _alone(texts)
+    assert counts == {k: sum(mask_text(t).counts[k] for t in texts) for k in KINDS}
+
+
+def test_clean_sentences_next_to_each_other_get_no_new_mask() -> None:
+    clean = DATA["clean_cases"]
+    for first in clean:
+        for second in clean:
+            assert mask_texts([first, second])[0] == _alone([first, second])
+
+
+def _splits(text: str) -> list[list[str]]:
+    words = text.split(" ")
+    return [[" ".join(words[:i]), " ".join(words[i:])] for i in range(1, len(words))]
+
+
+def test_no_seeded_secret_is_left_wherever_its_sentence_is_split() -> None:
+    before = after = 0
+    for case in DATA["secret_cases"]:
+        for texts in _splits(case["text"]):
+            masked = " ".join(mask_texts(texts)[0])
+            for secret in case["secrets"]:
+                before += secret["value"] in " ".join(_alone(texts))
+                after += secret["value"] in masked
+    assert before > 0  # the splits do hide secrets from mask_text
+    assert after == 0
+
+
+def test_masking_split_texts_twice_changes_nothing_more() -> None:
+    for text in [c["text"] for c in DATA["secret_cases"]] + DATA["clean_cases"]:
+        for texts in _splits(text):
+            once = mask_texts(texts)[0]
+            assert mask_texts(once) == (once, dict.fromkeys(KINDS, 0))
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        ["The password is", "uh", "hunter2"],  # a filler between the cue and the value
+        ["What's the password?", "hunter2"],  # question and answer
+        ["The password is", "Winter"],  # an ordinary word as the password
+    ],
+)
+def test_known_limit_of_split_secrets(texts: list[str]) -> None:
+    # Documents what is NOT covered. If this fails because the value is masked now, move the case
+    # to the tests above.
+    assert mask_texts(texts)[0] == texts
+
+
+def test_mask_texts_logs_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.DEBUG):
+        mask_texts(["the password is", "hunter22"])
+    assert caplog.records == []
+
+
+def test_a_long_meeting_in_segments_is_masked_quickly() -> None:
+    import time
+
+    texts = (DATA["clean_cases"] + [c["text"] for c in DATA["secret_cases"]]) * 20
+    assert len(texts) > 2_000  # more than a 90 min meeting, and half of them with a secret
+    start = time.perf_counter()
+    mask_texts(texts)
+    assert time.perf_counter() - start < 4.0
 
 
 # --- NFR-03: recall >= 90 % on the seeded set, precision reported -----------------------------

@@ -109,6 +109,25 @@ def test_masking_masks_every_segment_and_keeps_times_and_speakers() -> None:
     assert counts == {"email": 1, "api_key": 0, "token": 0, "password": 1}
 
 
+def test_a_secret_split_over_two_segments_is_masked_in_its_own_segment() -> None:
+    raw = [
+        _segment("The password is", 0, 1_000, "Speaker 1"),
+        _segment("hunter2", 1_800, 2_400, "Speaker 2"),
+        _segment("Okay, next topic.", 2_500, 4_000, "Speaker 1"),
+    ]
+
+    masked, counts = runners.mask_segments(raw)
+
+    assert [s.text for s in masked] == [
+        "The password is", "[password masked]", "Okay, next topic.",
+    ]
+    assert [(s.start_ms, s.end_ms, s.speaker) for s in masked] == [
+        (s.start_ms, s.end_ms, s.speaker) for s in raw
+    ]
+    assert counts == {"email": 0, "api_key": 0, "token": 0, "password": 1}
+    assert raw[1].text == "hunter2"  # the input is not changed
+
+
 def test_masking_nothing_gives_zero_counts() -> None:
     assert runners.mask_segments([]) == ([], {"email": 0, "api_key": 0, "token": 0, "password": 0})
 
