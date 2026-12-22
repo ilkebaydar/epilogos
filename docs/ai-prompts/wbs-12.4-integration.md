@@ -1,5 +1,5 @@
 # AI log — wbs-12.4-integration
-Member: Muhammed Yunus Doğru · WBS: 12.4 · PR: <link when opened>
+Member: Muhammed Yunus Doğru · WBS: 12.4 · PR: #89
 
 **Roles in this work**
 - Yunus: directed the work; reviewed every result; approved every commit, push, PR, review and merge.
@@ -68,6 +68,6 @@ The PR had no comments from İlke. After Yunus's "yes", the approval was posted 
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-19 | Muhammed Yunus Doğru | 12.4 | Claude Code / claude-opus-5-5 | 64 | 23425 | 8433397 / 34693 | $2.43 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-19 17:41 (UTC+3) minus the 17:28 reading (total 157095307 − 148603728 = 8491579). P1; same window also covered pushing PR #60 and its PR-number commit and merging PR #57 | — |
-| 2026-12-19 | Muhammed Yunus Doğru | 12.4 | Groq / whisper-large-v3 + openai/gpt-oss-120b (the app under test) | n/a | n/a | n/a | Groq account of Yunus | worker log: 1 `audio/transcriptions` request (54.6 s of audio) and 1 `chat/completions` request, both HTTP 200; the app does not log token counts, so they are only on the Groq console | — |
-| 2026-12-19 | Muhammed Yunus Doğru | 12.4 | Claude Code / claude-opus-5-5 | 44 | 18150 | 6042287 / 31027 | $1.82 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-19 17:54 (UTC+3) minus the 17:41 reading (total 163186815 − 157095307 = 6091508). P2 and the start of P3; the rest of P3 goes into the next reading | — |
+| 2026-12-19 | Muhammed Yunus Doğru | 12.4 | Claude Code / claude-opus-5-5 | 64 | 23425 | 8433397 / 34693 | $2.43 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-19 17:41 (UTC+3) minus the 17:28 reading (total 157095307 − 148603728 = 8491579). P1; same window also covered pushing PR #60 and its PR-number commit and merging PR #57 | #89 |
+| 2026-12-19 | Muhammed Yunus Doğru | 12.4 | Groq / whisper-large-v3 + openai/gpt-oss-120b (the app under test) | n/a | n/a | n/a | Groq account of Yunus | worker log: 1 `audio/transcriptions` request (54.6 s of audio) and 1 `chat/completions` request, both HTTP 200; the app does not log token counts, so they are only on the Groq console | #89 |
+| 2026-12-19 | Muhammed Yunus Doğru | 12.4 | Claude Code / claude-opus-5-5 | 44 | 18150 | 6042287 / 31027 | $1.82 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-19 17:54 (UTC+3) minus the 17:41 reading (total 163186815 − 157095307 = 6091508). P2 and the start of P3; the rest of P3 is counted in the 2026-12-23 row of `wbs-3.4-cloud-speakers.md` | #89 |
