@@ -464,7 +464,30 @@ def test_issue_types_are_loaded_after_save_and_when_the_page_opens() -> None:
     js_text = _ADMIN_JIRA_JS.read_text(encoding="utf-8")
 
     assert "async function runConnectionTest(" in js_text
-    assert js_text.count("runConnectionTest()") >= 3
+    assert "await runConnectionTest(true)" in js_text  # after Save
+    assert js_text.count("runConnectionTest()") >= 2  # button and page open
+
+
+def test_test_banner_after_save_still_says_the_connection_was_saved() -> None:
+    # The automatic test after Save replaces the "Connection saved" banner, so its own banner has
+    # to say it; otherwise a failed test hides that the settings were stored.
+    missing_type = {
+        "ok": False,
+        "message": "Issue type 'Task' was not found in project 'EPI'. Available: Epic, Story.",
+        "issue_types": ["Epic", "Story"],
+    }
+    passed = {"ok": True, "message": "Connected to EPI (Story).", "issue_types": ["Story"]}
+
+    after_save = _admin_jira_js("testBanner(a[0], a[1], a[2])", missing_type, False, True)
+    passed_after_save = _admin_jira_js("testBanner(a[0], a[1], a[2])", passed, True, True)
+    from_button = _admin_jira_js("testBanner(a[0], a[1], a[2])", missing_type, False, False)
+
+    assert after_save[0] == "error"
+    assert after_save[1].startswith("Connection saved.")
+    assert "Pick one" in after_save[2]
+    assert passed_after_save[0] == "success"
+    assert passed_after_save[1].startswith("Connection saved.")
+    assert from_button[1] == "Connection test failed."
 
 
 def test_export_endpoint_enforces_auth_and_meeting_access_and_exports_approved(
