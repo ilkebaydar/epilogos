@@ -5,9 +5,13 @@ Page behaviour lives in static/js; these tests check the server-rendered markup 
 plus the rule names in upload.js that AC-06 quotes (the clicking itself is not run in CI).
 """
 
+import json
 import re
+import shutil
+import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -29,7 +33,9 @@ PAGES = [
 
 client = TestClient(app)
 
-UPLOAD_JS = Path(__file__).resolve().parents[2] / "app" / "static" / "js" / "upload.js"
+JS_DIR = Path(__file__).resolve().parents[2] / "app" / "static" / "js"
+UPLOAD_JS = JS_DIR / "upload.js"
+NODE = shutil.which("node")
 
 
 @pytest.mark.parametrize("path", PAGES)
@@ -173,20 +179,61 @@ def test_upload_js_413_shows_server_detail_else_names_file_size() -> None:
     assert "Rejected — size:" not in code
 
 
-@pytest.mark.parametrize(("mode", "shown"), [("local", True), ("cloud", False), ("stub", False)])
-def test_speaker_count_only_in_local_mode(
-    monkeypatch: pytest.MonkeyPatch, mode: str, shown: bool
-) -> None:
+def _page_with(monkeypatch: pytest.MonkeyPatch, path: str, mode: str, diarization_url: str) -> str:
     monkeypatch.setenv("INFERENCE_MODE", mode)
+    monkeypatch.setenv("DIARIZATION_URL", diarization_url)
+    monkeypatch.setenv("DIARIZATION_TOKEN", "test-token" if diarization_url else "")
     get_settings.cache_clear()
     try:
-        p = parse("/upload")
+        return client.get(path).text
     finally:
         get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(
+    ("mode", "diarization_url", "shown"),
+    [
+        ("local", "", True),
+        ("cloud", "", False),  # FR-18: no speakers in cloud mode
+        ("cloud", "https://gpu.example.org", True),  # remote speakers (WBS-12.4, #85, #88)
+        ("stub", "", False),
+    ],
+)
+def test_speaker_count_where_speakers_are_separated(
+    monkeypatch: pytest.MonkeyPatch, mode: str, diarization_url: str, shown: bool
+) -> None:
+    html = _page_with(monkeypatch, "/upload", mode, diarization_url)
+    p = _Elements()
+    p.feed(html)
     assert ("speaker-count" in p.by_id) is shown
     if shown:
         field = p.by_id["speaker-count"]
         assert field["name"] == "speaker_count_hint" and field["type"] == "number"
+    # The label no longer says the field is for local mode only.
+    assert "local mode only" not in html
+
+
+@pytest.mark.parametrize(
+    ("mode", "diarization_url", "separated"),
+    [
+        ("local", "", True),
+        ("stub", "", True),
+        ("cloud", "", False),
+        ("cloud", "https://gpu.example.org", True),
+    ],
+)
+def test_upload_steps_say_whether_speakers_are_separated(
+    monkeypatch: pytest.MonkeyPatch, mode: str, diarization_url: str, separated: bool
+) -> None:
+    html = _page_with(monkeypatch, "/upload", mode, diarization_url)
+    step = re.search(r'<li data-step="diarizing">(.*?)</li>', html, re.DOTALL)
+    assert step, "no diarizing step on the upload page"
+    text = re.sub(r"<[^>]+>", "", step.group(1))
+    assert "(local mode)" not in text
+    if separated:
+        assert "speakers are separated" in text
+    else:
+        assert "skipped" in text and "speakers are separated" not in text
 
 
 def test_progress_page_ui04() -> None:
@@ -197,8 +244,10 @@ def test_progress_page_ui04() -> None:
         "queued", "preprocessing", "transcribing", "diarizing", "masking", "extracting",
         "completed",
     ]
+    # Which stages run comes from JobStatusOut.stages, not from the mode (cloud may diarize).
     diarizing = next(a for _, a in p.all if a.get("data-stage") == "diarizing")
-    assert diarizing.get("data-local-only") == "true"
+    assert "data-local-only" not in diarizing
+    assert "local mode only" not in client.get(f"/meetings/{MEETING}/progress").text
     for el in ("overall-progress", "attempt-info", "queued-panel", "failed-panel", "resubmit"):
         assert el in p.by_id
     assert p.by_id["resubmit"]["data-hide-for"] == "Viewer"  # FR-14: Admin or Member
@@ -230,3 +279,65 @@ def test_share_dialog_ui09_on_meeting_page() -> None:
     for el in ("delete-recording", "delete-meeting"):
         assert el in p.by_id
     assert "/static/js/share_dialog.js" in p.scripts
+
+
+# --- progress: the stages the job runs come from JobStatusOut.stages (ui.js, run in Node) -------
+
+FIVE = ["preprocessing", "transcribing", "diarizing", "masking", "extracting"]
+FOUR = ["preprocessing", "transcribing", "masking", "extracting"]
+
+
+def ui_js(expression: str, *args: Any) -> Any:
+    """Evaluate ``expression`` with ui.js loaded and ``args`` available as ``a``."""
+    if NODE is None:
+        pytest.skip("node is not installed")
+    script = (
+        "const vm = require('vm'), fs = require('fs');"
+        f"vm.runInThisContext(fs.readFileSync({json.dumps(str(JS_DIR / 'ui.js'))}, 'utf8'));"
+        f"const a = {json.dumps(args)};"
+        f"const out = vm.runInThisContext('(a) => (' + {json.dumps(expression)} + ')')(a);"
+        "process.stdout.write(JSON.stringify(out === undefined ? null : out));"
+    )
+    done = subprocess.run(
+        [NODE, "-e", script], capture_output=True, check=False, encoding="utf-8", timeout=30
+    )
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+@pytest.mark.parametrize(
+    ("status", "stages", "percent"),
+    [
+        ("transcribing", FOUR, 38),  # cloud without speakers: 4 stages
+        ("transcribing", FIVE, 30),  # cloud with remote speakers, local, stub: 5 stages
+        ("diarizing", FIVE, 50),
+        ("masking", FOUR, 63),
+        ("masking", FIVE, 70),
+        ("completed", FOUR, 100),
+        ("queued", FIVE, 0),
+    ],
+)
+def test_progress_percent_counts_the_stages_the_job_runs(
+    status: str, stages: list[str], percent: int
+) -> None:
+    assert ui_js("progressPercent(a[0], a[1])", status, stages) == percent
+
+
+def test_progress_percent_without_stages_counts_all_five() -> None:
+    # Only a bare status is known (the list before the job was fetched): a rough guess is enough.
+    assert ui_js("progressPercent(a[0], undefined)", "masking") == 70
+
+
+@pytest.mark.parametrize("script", ["progress.js", "meetings.js"])
+def test_pages_pass_the_jobs_stages_not_the_mode(script: str) -> None:
+    calls = re.findall(r"progressPercent\(([^)]*)\)", (JS_DIR / script).read_text(encoding="utf-8"))
+    assert calls, f"{script} does not call progressPercent"
+    for args in calls:
+        assert args.split(",")[-1].strip().endswith(".stages"), args
+        assert "inference_mode" not in args and "mode" not in args.split(",")[-1]
+
+
+def test_progress_stepper_hides_only_the_stages_the_job_skips() -> None:
+    src = (JS_DIR / "progress.js").read_text(encoding="utf-8")
+    assert "localOnly" not in src and "local-only" not in src
+    assert "job.stages" in src
