@@ -22,12 +22,11 @@
     </div>
     <ol id="stepper" class="mt-6 grid grid-cols-2 gap-y-6 sm:grid-cols-4 lg:grid-cols-7">
       {% for key, label in stages %}
-      <li data-stage="{{ key }}" {% if key == "diarizing" %}data-local-only="true"{% endif %} class="flex flex-col items-center text-center">
+      <li data-stage="{{ key }}" class="flex flex-col items-center text-center">
         <span data-dot class="flex h-10 w-10 items-center justify-center rounded-full border-2 border-slate-300 font-semibold text-slate-400">{{ loop.index }}</span>
         <span data-label class="mt-2 font-medium">{{ label }}</span>
         <span data-note class="text-sm text-slate-500"></span>
         {% if key not in ("queued", "completed") %}<span data-checkpoint="{{ key }}" class="text-sm"></span>{% endif %}
-        {% if key == "diarizing" %}<span class="text-xs text-slate-400">local mode only</span>{% endif %}
       </li>
       {% endfor %}
     </ol>

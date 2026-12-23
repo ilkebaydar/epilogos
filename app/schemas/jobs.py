@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Self
 
-from pydantic import BaseModel, PositiveInt, field_validator
+from pydantic import BaseModel, PositiveInt, ValidationInfo, field_validator
 
 from app.db.models import STAGES, Job, JobStatus
 
@@ -33,6 +33,9 @@ class JobStatusOut(BaseModel):
     error_message: str | None
     updated_at: datetime
     checkpoints: list[str]  # stages whose checkpoint is saved, in stage order
+    # The stages this job runs, in order: cloud mode skips diarizing unless the speakers come from
+    # the remote service (stages_for_mode, WBS-12.4). The progress bar counts these.
+    stages: list[str]
 
     @field_validator("status")
     @classmethod
@@ -44,19 +47,25 @@ class JobStatusOut(BaseModel):
     def _utc(cls, value: datetime) -> datetime:
         return to_utc(value)
 
-    @field_validator("checkpoints")
+    @field_validator("checkpoints", "stages")
     @classmethod
-    def _pipeline_order(cls, stages: list[str]) -> list[str]:
+    def _pipeline_order(cls, stages: list[str], info: ValidationInfo) -> list[str]:
         unknown = sorted(set(stages) - set(STAGES))
         if unknown:
-            raise ValueError(f"unknown stage in checkpoints: {', '.join(unknown)}")
+            raise ValueError(f"unknown stage in {info.field_name}: {', '.join(unknown)}")
         return [s for s in STAGES if s in stages]
 
     @classmethod
     def from_job(
-        cls, job: Job, *, queue_position: int | None, checkpoint_stages: Iterable[str]
+        cls,
+        job: Job,
+        *,
+        queue_position: int | None,
+        checkpoint_stages: Iterable[str],
+        stages: Iterable[str],
     ) -> Self:
-        """Build the response from a job row, Enes's ``queue_position`` and its checkpoints."""
+        """Build the response from a job row, Enes's ``queue_position``, its checkpoints and the
+        stages it runs."""
         return cls(
             status=job.status,
             failed_stage=job.failed_stage,
@@ -65,4 +74,5 @@ class JobStatusOut(BaseModel):
             error_message=job.error_message,
             updated_at=job.updated_at,
             checkpoints=list(checkpoint_stages),
+            stages=list(stages),
         )

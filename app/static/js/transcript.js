@@ -1,8 +1,8 @@
 // UI-05 transcript and playback tab (Yunus, WBS-11.2). FR-19, FR-38–FR-40, NFR-09.
 // GET /api/meetings/{id}/transcript → [SegmentOut], PATCH /api/meetings/{id}/speakers/{speaker_id}
 // {display_name} → SpeakerOut, GET /api/meetings/{id}/media (HTTP 206; the player sends the
-// login cookie). The meeting header (GET /api/meetings/{id}) tells the mode and whether the
-// recording still exists. The API decides about roles; this is only the UI.
+// login cookie). The meeting header (GET /api/meetings/{id}) tells the job status and whether
+// the recording still exists. The API decides about roles; this is only the UI.
 'use strict';
 
 // --- Rules without DOM access (tests/unit/test_transcript_page.py runs them in Node) ---------
@@ -69,9 +69,10 @@ function speakerList(segments) {
   return [...seen.values()];
 }
 
-// FR-19, UI-05 note 2: Admins and Members rename; cloud mode has no speakers (FR-18).
-function canRename(role, inferenceMode) {
-  return (role === 'Admin' || role === 'Member') && inferenceMode !== 'cloud';
+// FR-19, UI-05 note 2: Admins and Members rename (a Viewer never does, FR-05), and only when the
+// transcript has speakers: local mode, or cloud mode with remote speakers (otherwise none, FR-18).
+function canRename(role, segments) {
+  return (role === 'Admin' || role === 'Member') && speakerList(segments || []).length > 0;
 }
 
 // FR-38, AC-34: after the recording is deleted the transcript stays, the player does not.
@@ -94,7 +95,7 @@ function transcriptState(jobStatus, segmentCount) {
 
 // What the tab sets up from the meeting header (null when it could not be loaded) and the user.
 // Without the header the player is still tried (its error notice covers a missing recording),
-// but nothing is claimed about the job and renaming is not offered without knowing the mode.
+// but nothing is claimed about the job. Renaming depends on the role and the transcript only.
 function pageSetup(meeting, user) {
   const notice = recordingNotice(meeting);
   return {
@@ -102,7 +103,7 @@ function pageSetup(meeting, user) {
     notice,
     warning: meeting ? null : 'The meeting details could not be loaded. Reload the page to try again.',
     jobStatus: meeting ? meeting.job_status : null,
-    editable: Boolean(meeting) && canRename(user && user.role, meeting.inference_mode),
+    role: user ? user.role : null,
   };
 }
 
@@ -147,6 +148,7 @@ function initTranscript() {
 
   let segments = [];
   let colors = new Map(); // speaker id → [text class, dot class]
+  let role = null; // the user's role: renaming needs Admin or Member (and speakers)
   let player = null;
   let current = -1;
   let jobStatus = null;
@@ -285,9 +287,10 @@ function initTranscript() {
   }
 
   // --- speaker rename (FR-19, AC-13) ---
-  function renderSpeakers(editable) {
+  function renderSpeakers() {
     const speakers = speakerList(segments);
-    $('speaker-panel').hidden = !editable || speakers.length === 0;
+    const editable = canRename(role, segments);
+    $('speaker-panel').hidden = !editable;
     $('speaker-list').replaceChildren(...speakers.map((speaker) => speakerRow(speaker, editable)));
   }
 
@@ -329,7 +332,7 @@ function initTranscript() {
           const name = out.display_name ?? out.generated_label;
           segments = segments.map((s) => (s.speaker_id === speaker.id ? { ...s, speaker_name: name } : s));
           renderTranscript();
-          renderSpeakers(editable);
+          renderSpeakers();
         } catch (err) {
           lock(false);
           error.textContent = err.message === 'Not logged in' ? '' : 'The name could not be saved: ' + err.message;
@@ -364,7 +367,8 @@ function initTranscript() {
     if (setup.notice || setup.warning) showNotice(setup.notice || setup.warning);
     if (setup.player) player = buildPlayer();
     renderTranscript();
-    renderSpeakers(setup.editable);
+    role = setup.role;
+    renderSpeakers();
   }
 
   start().catch((err) => {
