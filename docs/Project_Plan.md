@@ -11,7 +11,7 @@
 | **Group members** | Furkan Kural — 150210056, İlke Başak Baydar — 150140709, Muhammed Yunus Doğru — 150210092, Mehmet Enes Tekgöz — 150210089, Abdul Akhundzada — 150220926 |
 | **Instructor** | Ayşe Tosun Kühn, Tolga Ovatman |
 | **Submission date** | 2026-10-25 |
-| **Document version** | 1.2 |
+| **Document version** | 1.4 |
 
 ---
 
@@ -23,6 +23,7 @@
 | 1.1 | 2026-12-20 | İlke Başak Baydar | 1.1, 1.2, 1.3, 1.4, 2, 3, 4, 6 | Models in use: local mode runs Qwen 2.5 7B Instruct on an OpenAI-compatible local server (Ollama; vLLM optional on a CUDA GPU) instead of vLLM with Qwen 2.5 3B; cloud mode uses Groq `whisper-large-v3` and `openai/gpt-oss-120b`. Extraction quality is measured with an LLM judge on AMI samples instead of DeepEval, because DeepEval's per-metric judge calls do not fit Groq's free daily token limit. |
 | 1.2 | 2026-12-22 | İlke Başak Baydar | 1.1, 2, 5 | Dates from the course: code freeze and `v1.0.0` release on 2026-12-24, demo on 2026-12-25 (were 2026-12-25 and 2026-12-26); W9 has 4 working days. |
 | 1.3 | 2026-12-22 | İlke Başak Baydar | 1.1, 1.2, 2, 6 | Queues as built: the pipeline stages run on one Celery queue (`heavy`, `concurrency=1`); uploads and Jira export run in the API request, so there is no separate I/O queue. |
+| 1.4 | 2026-12-23 | İlke Başak Baydar | 1.1, 1.2, 1.4, 2, 3, 4, 5, 6 | Plan brought in line with the system as built: cloud-mode diarization moves from out of scope to optional scope (a remote service on a team GPU, also for transcription); in local mode the LLM runs on the GPU and the speech models on the CPU or the GPU; stage retries, rate-limit handling and the client polling timeout described as built; benchmarks on AMI only, plus manual tests on real sprint meetings; cloud database dates corrected. Dates from the course: Design Specification due 2026-12-20, Test Specification due 2026-12-28. Increment tags on `main` and the tracking of time saved by AI tools removed. |
 
 ## 1. Introduction
 
@@ -47,18 +48,18 @@ Engineering teams make many technical decisions and assign many follow-up tasks 
 - Export of a meeting summary (decisions and action items) as Markdown or PDF.
 - Full-text search across past meetings' transcripts and decisions.
 - In-app or e-mail notification when processing finishes.
+- Speaker diarization (and transcription) in cloud mode through a remote service on a team member's GPU, used only while that service is reachable.
 
 **Out of scope:**
 - Live call bots that join Zoom, Google Meet or MS Teams calls and real-time or streaming transcription.
 - Biometric speaker enrollment and cross-meeting speaker identity databases.
 - Two-way Jira synchronization (status changes in Jira are not mirrored back to Epilogos).
-- Speaker diarization in cloud mode (see the deployment architecture below).
 - Paid, always-on production hosting, native mobile applications and issue trackers other than Jira.
 
 **Architecture and technology decisions:**
 
 - **AI-assisted development tools:** Claude Code and Cursor / Antigravity. They generate boilerplate code, UI templates, test skeletons and first drafts of documentation and reports. They are not part of the product and all their output is reviewed by a team member through a pull request.
-  - **AI usage tracking & transparency:** To satisfy course reporting requirements on AI tool usage, the team follows a structured protocol for documenting core system prompts and AI-assisted architectural decisions. While raw iterative prompts are kept local and excluded from version control via .gitignore, summarized markdown logs and reports of major AI interactions are maintained within the docs/ai-prompts/ directory when needed for course submissions. Each team member tracks estimated time saved and reviews all AI-generated code/text via pull requests.
+  - **AI usage tracking & transparency:** To satisfy course reporting requirements on AI tool usage, the team follows a structured protocol for documenting core system prompts and AI-assisted architectural decisions. While raw iterative prompts are kept local and excluded from version control via .gitignore, summarized markdown logs and reports of major AI interactions are maintained within the docs/ai-prompts/ directory when needed for course submissions. Each team member records the token use of the AI tools in these logs and reviews all AI-generated code/text via pull requests.
   - **Key prompt log:** In addition, the prompts that led to fundamental changes in the code or documents (e.g., architecture, database schema or major refactoring) are kept in a separate log, apart from the general interaction logs, together with a link to the pull request they produced. This log is used as the source for the AI-usage sections of the course reports.
 - **Core product AI engine:** the AI that runs inside Epilogos. It has three parts:
   - **Speech:** faster-whisper for speech-to-text and pyannote.audio for diarization.
@@ -73,17 +74,17 @@ Engineering teams make many technical decisions and assign many follow-up tasks 
 
 *Dual-mode deployment (`INFERENCE_MODE`):*
 - **Local mode (`INFERENCE_MODE=local`) — primary, local-first, zero-trust.**
-  - The full stack runs with Docker Compose on a machine with a consumer GPU: FastAPI, PostgreSQL, Redis, Celery workers, faster-whisper and pyannote.audio, with a local LLM server (Ollama, Qwen 2.5 7B) on the same machine.
+  - The full stack runs with Docker Compose: FastAPI, PostgreSQL, Redis, Celery workers, faster-whisper and pyannote.audio, with a local LLM server (Ollama, Qwen 2.5 7B) on the same machine. The LLM runs on the GPU; faster-whisper (int8) and pyannote.audio run on the CPU or the GPU, as set in `.env`.
   - No meeting data leaves the machine. This mode is used for development and for privacy-sensitive use.
 - **Cloud mode (`INFERENCE_MODE=cloud`) — live demo with a public URL at $0 budget.**
   - **Hosting:** the platform is deployed on Render's free tier. Render offers no free background-worker instance type, so the cloud deployment runs the FastAPI application and an embedded Celery worker inside a single free web service (512 MB RAM).
   - **Inference:** heavy inference is delegated to free OpenAI-compatible cloud APIs, namely Groq (Whisper large-v3 for transcription and `openai/gpt-oss-120b` for extraction) or OpenRouter as an alternative.
   - **Model flexibility:** While local mode uses Qwen 2.5 7B Instruct to respect GPU memory limits, cloud mode calls a much larger hosted model (`openai/gpt-oss-120b` on Groq) without local VRAM constraints. The Instructor extraction schemas, Pydantic validation rules, and prompts remain identical across both modes.
-  - **No diarization:** pyannote.audio does not fit in the free cloud instance, so cloud-mode transcripts have no speaker labels. The demo therefore also shows meetings processed in local mode.
+  - **Diarization (optional):** pyannote.audio does not fit in the free cloud instance. When a remote service on a team member's GPU is reachable through an HTTPS tunnel, cloud mode sends it the audio and gets speaker labels back; the same service can also transcribe, with Groq as the fallback. Without the service, cloud-mode transcripts have no speaker labels.
   - **Queue broker:** Redis runs on Render's free Key Value instance (25 MB, no persistence). Queued jobs can be lost if the instance restarts, so cloud mode is used only for short demo recordings and the user can re-submit a failed job.
-  - **Free-tier limits:** free cloud instances sleep when idle, have ephemeral disks, and the free managed PostgreSQL expires after 30 days. Uploaded media is therefore stored only temporarily, and the cloud database is created during W6 so that it remains available through the demo and the final presentation.
+  - **Free-tier limits:** free cloud instances sleep when idle, have ephemeral disks, and the free managed PostgreSQL expires 30 days after it is created. Uploaded media is therefore stored only temporarily. The cloud database is created with the Render deployment (WBS-12.2) in December, so it remains available through the demo and the final presentation.
 - **PII privacy layer.** In both modes, transcripts pass through the PII masking engine (T-07) *before* they reach the LLM layer. In cloud mode the masking runs inside the Epilogos backend before any extraction request is sent. API keys, passwords, e-mail addresses and personal data therefore never reach an external LLM in unmasked form.
-- **Limit of the cloud-mode guarantee.** In cloud mode the audio itself is sent to the cloud speech-to-text provider. Full zero-leakage is therefore guaranteed only in local mode. Cloud mode is intended for the live demo with non-sensitive sample meetings.
+- **Limit of the cloud-mode guarantee.** In cloud mode the audio itself is sent to the cloud speech-to-text provider, or to the team's remote GPU service when it is reachable. Full zero-leakage is therefore guaranteed only in local mode. Cloud mode is intended for the live demo with non-sensitive sample meetings.
 
 *Backend & frontend architecture — monolith:*
 - The application is a **FastAPI monolith** with server-rendered **Jinja2/HTML templates**, styled with Tailwind CSS and using lightweight JavaScript for the synchronized player.
@@ -103,7 +104,7 @@ Engineering teams make many technical decisions and assign many follow-up tasks 
   - The pipeline stages (preprocessing, transcription, diarization, masking, LLM extraction) run on a single Celery queue, `heavy`, with `concurrency=1` and `prefetch_multiplier=1`, to prevent VRAM conflicts on a single consumer GPU.
   - Simultaneous uploads wait in the Redis queue and are processed sequentially. Users see their queue position and progress.
   - Uploads and Jira export run inside the API request, not on a queue.
-- **Cloud mode:** worker rate limits are set below the free-tier limits of the cloud APIs, and requests that hit a rate limit are retried with exponential backoff.
+- **Cloud mode:** requests to the cloud APIs that hit a rate limit (HTTP 429) or a server error are retried with exponential backoff in the speech-to-text, diarization and LLM clients. A stage that still fails is retried by the job chain (Reliability, Section 1.4).
 
 **Assumptions and constraints:**
 - **Team:** five students taking other courses in parallel. Each member is planned at **0.5 FTE (≈20 h/week)**, split into **0.4 FTE for development** and **0.1 FTE for course documentation**.
@@ -112,11 +113,12 @@ Engineering teams make many technical decisions and assign many follow-up tasks 
 - **Customer communication & meetings:** Formal customer meetings with the course teaching assistant are scheduled approximately every 2 weeks (as determined by TA). Day-to-day clarifications, scope questions, and feedback are handled asynchronously via GitHub issues/comments and the team's WhatsApp group.
 - **Budget:** zero monetary budget. The project uses open-source and open-weight models, free cloud tiers (Render, Groq/OpenRouter, Jira Cloud Free) and free datasets.
 - **Hardware:**
-  - Local mode assumes a consumer GPU with roughly 8–12 GB of VRAM.
-  - VRAM is managed by using a 4-bit quantized LLM and int8 faster-whisper, and processing jobs sequentially, so that the speech models and the LLM do not exhaust GPU memory together.
+  - Local mode uses a consumer GPU with roughly 8–12 GB of VRAM together with the CPU: the local LLM server runs on the GPU, and faster-whisper (int8) and pyannote.audio run on the CPU or the GPU, as set in `.env`.
+  - VRAM is managed by using a 4-bit quantized LLM and int8 faster-whisper, and by running jobs and their stages one after another, so that the speech models and the LLM do not exhaust GPU memory together.
 - **Input:** meetings are primarily in English and are uploaded after they end. A single recording is at most 90 minutes and 1 GB. In cloud mode, audio is compressed and/or split into chunks before transcription to stay within the provider's file-size limit.
 - **Benchmark datasets** (open meeting corpora, used for quality measurement):
-  - **AMI Meeting Corpus** and **ICSI Meeting Corpus:** transcription accuracy (WER) and diarization quality (DER) on multi-speaker meetings.
+  - **AMI Meeting Corpus:** transcription accuracy (WER) and diarization quality (DER) on multi-speaker meetings.
+  - **Real sprint meetings:** recordings of about 20 minutes found on YouTube with the search "sprint meeting with role", used for manual end-to-end tests.
   - **QMSum** and **MeetingBank:** optional further samples for extracted items. Not used so far: AMI's manual summaries cover the evaluation within the free-tier quota.
   - **AMI's manual summaries** of decisions and actions: reference for evaluating the action items and decisions produced by the LLM.
 - **Test-first approach (course practice):** acceptance tests are derived from the Gherkin acceptance criteria of the user stories while the requirements are written (WBS-13.1). For deterministic modules (API endpoints, auth/RBAC, masking rules, speaker alignment, Jira field mapping), tests are written from each activity's "Done when" condition before the implementation, and a PR is merged only with its tests. Model-based stages (transcription, diarization, LLM extraction) are verified against reference recordings and expected-output ranges, with the LLM and Jira mocked in unit tests. QA/DevOps leads the test infrastructure, CI integration and end-to-end tests.
@@ -126,7 +128,7 @@ Engineering teams make many technical decisions and assign many follow-up tasks 
 | Deliverable ID | Deliverable name | Description / contents | Acceptance criterion |
 |---|---|---|---|
 | D-01 | Backend Core & Async Processing Service | FastAPI monolith (REST API + server-rendered pages), SQLAlchemy/asyncpg data-access layer, Celery/Redis job orchestration on a single queue, media upload and job status endpoints, OpenAPI documentation. | Runs in Docker. A valid MP4/MKV/WAV upload creates a job that is queued and processed in the background. The status endpoint reports every stage and the queue position. Integration tests pass in CI. |
-| D-02 | Speech Processing Pipeline | FFmpeg preprocessing, faster-whisper transcription, pyannote.audio diarization, alignment of text segments with speaker labels, and a cloud-mode transcription adapter. | On at least 3 sample recordings it produces a persisted, timestamped, speaker-labelled transcript (local mode) without manual intervention. WER (jiwer) and DER are measured and reported on an AMI/ICSI subset. |
+| D-02 | Speech Processing Pipeline | FFmpeg preprocessing, faster-whisper transcription, pyannote.audio diarization, alignment of text segments with speaker labels, and a cloud-mode transcription adapter. | On at least 3 sample recordings it produces a persisted, timestamped, speaker-labelled transcript (local mode) without manual intervention. WER (jiwer) and DER are measured and reported on an AMI subset. |
 | D-03 | Core Inference Engine & Extraction Module | Local LLM server configuration with Qwen 2.5 7B Instruct (Ollama; vLLM optional), cloud adapter (Groq, `openai/gpt-oss-120b`), `.env`-based mode and model switching, Pydantic schemas, prompts, and an Instructor-based extraction service with retries and chunking of long transcripts. | The same extraction code runs in both modes by changing only `.env`. 100% of returned items pass schema validation. Extraction quality is evaluated with an LLM judge on AMI samples (faithfulness to the transcript, and recall/precision against AMI's manual summaries), and the results are reported. |
 | D-04 | Jira Integration Module | Jira Cloud connection configuration, mapping of item fields to Jira fields, task/sub-task creation, error handling and idempotent retries. | Approved items appear as correctly filled tasks/sub-tasks in a test Jira Cloud project. Retrying an export creates no duplicates. Mocked tests pass. |
 | D-05 | Web Dashboard | Server-rendered Jinja2/Tailwind interface: login, meeting list and upload, progress and queue display, synchronized player + transcript, item review/approval and Jira export. | A user can complete the upload → review → Jira export flow end to end on current Chrome and Firefox. Clicking a transcript line seeks the player to the correct timestamp. |
@@ -158,9 +160,9 @@ Engineering teams make many technical decisions and assign many follow-up tasks 
 |---|---|---|
 | Security & privacy | JWT access tokens with expiry. Passwords hashed with bcrypt. RBAC on every protected endpoint. Jira API tokens encrypted at rest and secrets kept in `.env`. **Zero-leakage PII masking:** transcripts are masked before any LLM call (local or cloud) and before Jira export. In local mode no meeting data leaves the host. | Security tests in `tests/security/` (expired or missing token → 401, wrong role → 403). A seeded-secret test set with a target of ≥ 90% masking recall. A test that inspects outgoing LLM payloads and fails on any unmasked seeded secret. PR review checklist item: no plain-text credentials. |
 | Performance | Non-processing API endpoints respond in < 500 ms (p95). Local GPU mode processes a 30-minute meeting in ≤ 30 minutes (≤ 1× real time). Concurrent uploads are queued without failures or VRAM overflow. | Timing measurements on sample recordings (in the Test Report). A queue test that submits several uploads at once and checks sequential completion without out-of-memory errors. |
-| AI quality | Transcription accuracy (WER) and diarization error (DER) are measured. Extracted items are 100% schema-valid and checked for hallucinated items. | **jiwer** (WER) and pyannote metrics (DER) on an AMI/ICSI subset. **LLM judge** on AMI samples, with a free hosted model on Groq from another model family than the extractor (`qwen/qwen3.8-27b` for `gpt-oss-120b` output, `openai/gpt-oss-20b` for Qwen 2.5 7B output): faithfulness (is every item supported by the transcript?) and recall/precision against AMI's manual summaries. Chosen instead of DeepEval, whose judge calls per metric and per test case do not fit the free tier's daily token limit (`scripts/eval_extraction.py`). Pydantic validation unit tests. |
+| AI quality | Transcription accuracy (WER) and diarization error (DER) are measured. Extracted items are 100% schema-valid and checked for hallucinated items. | **jiwer** (WER) and pyannote metrics (DER) on an AMI subset. **LLM judge** on AMI samples, with a free hosted model on Groq from another model family than the extractor (`qwen/qwen3.8-27b` for `gpt-oss-120b` output, `openai/gpt-oss-20b` for Qwen 2.5 7B output): faithfulness (is every item supported by the transcript?) and recall/precision against AMI's manual summaries. Chosen instead of DeepEval, whose judge calls per metric and per test case do not fit the free tier's daily token limit (`scripts/eval_extraction.py`). Pydantic validation unit tests. |
 | Usability | Upload → review → export completes in a few clear steps. Clicking a transcript line seeks the player in < 1 s. Progress, queue position and error states are always visible. The layout is responsive on desktop and tablet screens. | A task-based walkthrough with at least 3 users outside the team. Lighthouse accessibility score ≥ 85. |
-| Reliability | Failed pipeline stages are retried (up to 3 attempts, with exponential backoff for cloud rate limits). Job state survives worker restarts. Jira export is idempotent. The client stops polling a stalled job after a timeout and shows an error. | Fault-injection tests with mocked Jira 5xx responses, LLM timeouts, HTTP 429 rate-limit responses and worker restarts. |
+| Reliability | Failed pipeline stages are retried up to 3 times after the first attempt; cloud rate limits are retried with exponential backoff inside each request. Job state survives worker restarts. Jira export is idempotent. The client polls the job until it ends and shows the time since the last update; a timeout for stalled jobs is not implemented. | Fault-injection tests with mocked Jira 5xx responses, LLM timeouts, HTTP 429 rate-limit responses and worker restarts. |
 | Maintainability & testability | Test-first development: each module ships with its own unit and edge-case tests. Modular code (API, pipeline, inference, integration layers). CI must pass before merge. Typed Python. Every PR is reviewed by at least one teammate, and nobody (including the AI tools) commits directly to main. | Backend coverage ≥ 70% reported by pytest-cov in CI. CI blocks merges when tests fail. Branch protection on main. PR review records on GitHub. |
 
 ---
@@ -176,14 +178,14 @@ Size scale: **T = Tiny · S = Small · M = Medium · L = Large · XL = Extra-lar
 | WBS-1.3 | T-01 | Secure credential storage | Encryption at rest of Jira API tokens and `.env`-based secret management. *Done when* no credential appears in plain text in the database, logs or repository, and the related tests pass. | S |
 | WBS-2.1 | T-02 | Media upload API | Upload endpoint with format, size and duration validation, file storage and creation of the meeting record. *Done when* valid files are stored, invalid ones are rejected with clear errors, and the edge-case tests pass. | S |
 | WBS-3.1 | T-03 | Backend skeleton & data-access layer | FastAPI monolith structure, configuration (`.env`, `INFERENCE_MODE`), async SQLAlchemy/asyncpg session, repository/service layers, Jinja2 base layout and an OpenAPI contract draft. *Done when* the skeleton runs in Docker with a health endpoint. | S |
-| WBS-3.2 | T-03 | Celery/Redis job orchestration & queues | Celery worker with a single queue (`concurrency=1`, `prefetch=1`), job state machine, retries with backoff, cloud-mode rate limits. *Done when* simultaneous uploads are queued and processed sequentially with persisted state transitions, the Celery chain runs end to end with stub stages (increment v0.2), and the tests pass. | M |
-| WBS-3.3 | T-03 | Job progress & queue status API | Status endpoint with stage, progress, queue position and error details, plus client polling with a timeout. *Done when* the client can follow a job until completion or failure. | T |
+| WBS-3.2 | T-03 | Celery/Redis job orchestration & queues | Celery worker with a single queue (`concurrency=1`, `prefetch=1`), job state machine and stage retries. *Done when* simultaneous uploads are queued and processed sequentially with persisted state transitions, the Celery chain runs end to end with stub stages (increment v0.2), and the tests pass. | M |
+| WBS-3.3 | T-03 | Job progress & queue status API | Status endpoint with stage, progress, queue position and error details, plus client polling (a timeout for stalled jobs is not implemented). *Done when* the client can follow a job until completion or failure. | T |
 | WBS-3.4 | T-03 | End-to-end pipeline orchestration | Replaces the stub stages of WBS-3.2 with the real modules as they become ready. Chains preprocessing → transcription → diarization → masking → extraction as Celery tasks in both modes, with failure handling. *Done when* one upload produces a stored transcript and extracted items automatically in local and cloud mode. | M |
 | WBS-4.1 | T-04 | FFmpeg audio preprocessing | Extracts the audio track, normalizes it to 16 kHz mono, and compresses and/or chunks it for the cloud file-size limit. *Done when* all supported formats convert correctly and the format edge-case tests pass. | S |
 | WBS-5.1 | T-05 | Transcription (faster-whisper + cloud adapter) | faster-whisper integration (model size, CPU/GPU, int8) and the cloud Whisper adapter behind a common interface. *Done when* both modes produce timestamped transcripts of the sample recordings. | M |
 | WBS-6.1 | T-06 | pyannote.audio diarization | Integrates the pyannote diarization pipeline (Hugging Face model access, speaker-count hints) in local mode. *Done when* speaker turns are produced for the sample recordings. | M |
 | WBS-6.2 | T-06 | Segment–speaker alignment & persistence | Assigns speaker labels to transcript segments by time overlap and stores them. Cloud-mode transcripts are stored without speaker labels. *Done when* the transcript API returns speaker-attributed segments and the alignment tests pass. | S |
-| WBS-6.3 | T-06 | Pipeline benchmarking & tuning | Measures WER (jiwer) and DER on an AMI/ICSI subset and processing time per mode, then tunes model size and VRAM settings. *Done when* the results are documented and the default configuration is fixed. | M |
+| WBS-6.3 | T-06 | Pipeline benchmarking & tuning | Measures WER (jiwer) and DER on an AMI subset and processing time per mode, then tunes model size and VRAM settings. *Done when* the results are documented and the default configuration is fixed. | M |
 | WBS-7.1 | T-07 | PII masking engine | Regex/rule engine for tokens, API keys, passwords and e-mail addresses, applied before storage, every LLM call and export. *Done when* the seeded-secret test set reaches ≥ 90% recall and the outgoing-payload test passes. | S |
 | WBS-8.0 | T-08 | Core inference engine setup | OpenAI-compatible local LLM server with Qwen 2.5 7B Instruct (Ollama; vLLM with capped `gpu_memory_utilization` where a CUDA GPU is available) for co-existence with the speech models, cloud adapter (Groq `openai/gpt-oss-120b` / OpenRouter), `.env`-based mode and model switching. *Done when* the same OpenAI-compatible client works against both back-ends and the VRAM budget is verified on the target GPU. | M |
 | WBS-8.1 | T-08 | Extraction schemas & prompt design | Pydantic models for action items and decisions, plus prompt templates and few-shot examples. *Done when* the schemas are reviewed and the validation unit tests pass. | S |
@@ -200,8 +202,8 @@ Size scale: **T = Tiny · S = Small · M = Medium · L = Large · XL = Extra-lar
 | WBS-12.4 | T-12 | System integration, bug fixing & demo preparation | End-to-end testing in both modes, bug fixing, demo data and script, `v1.0.0` release on main. Includes the NFR assessments: a task-based walkthrough with at least 3 users outside the team, a Lighthouse accessibility check and a simple load test of the main endpoints. *Done when* the code freeze release is published on 2026-12-24 and the demo flow runs without errors. | XL |
 | WBS-13.1 | T-13 | Requirements Specification report | User stories and requirements for the WBS activities, each with Gherkin (Given/When/Then) acceptance criteria that become the first acceptance tests in `tests/`. *Done when* `requirements-spec-v1.0` is released by 2026-11-08. | S |
 | WBS-13.2 | T-13 | Requirements Analysis report | Analysis models (use cases, domain model, etc.). *Done when* `requirements-analysis-v1.0` is released by 2026-11-29. | S |
-| WBS-13.3 | T-13 | Software Design report | Architecture (dual-mode deployment), component, sequence and database design documentation. *Done when* `design-spec-v1.0` is released by 2026-12-13. | M |
-| WBS-13.4 | T-13 | Software Test report | Test plan, test cases and results, including WER/DER, LLM-judge (faithfulness) and NFR measurements. *Done when* `test-spec-v1.0` is released by 2026-12-21. | S |
+| WBS-13.3 | T-13 | Software Design report | Architecture (dual-mode deployment), component, sequence and database design documentation. *Done when* `design-spec-v1.0` is released by 2026-12-20. | M |
+| WBS-13.4 | T-13 | Software Test report | Test plan, test cases and results, including WER/DER, LLM-judge (faithfulness) and NFR measurements. *Done when* `test-spec-v1.0` is released by 2026-12-28. | S |
 | WBS-13.5 | T-13 | README, API docs, user guide & presentation | Final README (setup of both modes, roles), API documentation, user guide and presentation slides. *Done when* everything is merged by the code freeze and the slides are ready for 2026-12-28. | S |
 
 **WBS decomposition notes:**
@@ -241,7 +243,7 @@ Size scale: **T = Tiny · S = Small · M = Medium · L = Large · XL = Extra-lar
 | WBS-5.1 | M | 0.8 | Model setup, CPU/GPU configuration, plus a cloud adapter behind the same interface. |
 | WBS-6.1 | M | 0.8 | pyannote setup, Hugging Face gated-model access and parameter tuning. |
 | WBS-6.2 | S | 0.4 | An overlap-based alignment algorithm plus persistence. |
-| WBS-6.3 | M | 0.8 | Dataset preparation (AMI/ICSI subsets), WER/DER runs and VRAM/speed experiments in two modes. |
+| WBS-6.3 | M | 0.8 | Dataset preparation (AMI subsets), WER/DER runs and VRAM/speed experiments in two modes. |
 | WBS-7.1 | S | 0.4 | Regex rules plus a seeded test set and an outgoing-payload test. Edge cases take most of the time. |
 | WBS-8.0 | M | 0.8 | Local LLM server setup, quantized model, VRAM budgeting together with the speech models, and the cloud adapter. New technology for the team. |
 | WBS-8.1 | S | 0.4 | Schema design and iterating on prompts. |
@@ -292,7 +294,7 @@ All estimates include writing the module's own unit and edge-case tests (test-fi
 
 | Member | Student ID | Role(s) | Main responsibilities |
 |---|---|---|---|
-| Furkan Kural | 150210056 | Product Owner; Audio Pipeline Developer | Tracks customer requests and acceptance criteria, triages `customer-requests` issues. Builds FFmpeg preprocessing, faster-whisper (local + cloud adapter), pyannote.audio and speaker alignment. Runs the AMI/ICSI benchmarks. Writes the audio unit and format edge-case tests. |
+| Furkan Kural | 150210056 | Product Owner; Audio Pipeline Developer | Tracks customer requests and acceptance criteria, triages `customer-requests` issues. Builds FFmpeg preprocessing, faster-whisper (local + cloud adapter), pyannote.audio and speaker alignment. Runs the AMI benchmarks. Writes the audio unit and format edge-case tests. |
 | İlke Başak Baydar | 150140709 | Project Manager; AI / Integration Lead | Manages the backlog, GitHub Projects board and milestone schedule. Sets up the local and cloud inference engine (local LLM server with Qwen 2.5 7B / Groq adapter). Builds the LLM extraction service (Pydantic, prompts) and the Jira Cloud integration. Writes the extraction and Jira unit tests (mocked). |
 | Muhammed Yunus Doğru | 150210092 | Technical Lead / Architect; Backend & UI Developer | Owns the architecture decisions and the PR review rules for the backend. Designs the server architecture and API contract. Builds the FastAPI monolith, the Jinja2 page/template integration (AI-assisted), the synchronized playback player, the review and progress APIs, and end-to-end pipeline chaining. Writes the API tests. |
 | Abdul Akhundzada | 150220926 | Security & Database Administrator | Designs the PostgreSQL schema (Alembic). Builds JWT authentication and RBAC, credential encryption, the PII masking engine and the review UI. Writes the security and auth tests. Acts as the second reviewer and backup of the critical-path speech pipeline. |
@@ -315,7 +317,7 @@ All estimates include writing the module's own unit and edge-case tests (test-fi
 | WBS-5.1 | Furkan Kural | faster-whisper and cloud transcription adapter | 0.4 |
 | WBS-6.1 | Furkan Kural | pyannote integration | 0.4 |
 | WBS-6.2 | Furkan Kural | Segment–speaker alignment | 0.4 |
-| WBS-6.3 | Furkan Kural | AMI/ICSI benchmarking and tuning | 0.4 |
+| WBS-6.3 | Furkan Kural | AMI benchmarking and tuning | 0.4 |
 | WBS-7.1 | Abdul Akhundzada | PII masking engine and test set | 0.4 |
 | WBS-8.0 | İlke Başak Baydar | Local LLM server (Qwen) setup, VRAM budget, cloud adapter | 0.4 |
 | WBS-8.1 | İlke Başak Baydar | Schemas, prompts and validation tests | 0.4 |
@@ -569,15 +571,15 @@ gantt
     BLG411E midterm                    :milestone, mt, 2026-11-23, 0d
     Requirements Analysis due          :milestone, m2, 2026-11-29, 0d
     Increment v0.3                     :milestone, i3, 2026-12-06, 0d
-    Design Spec due                    :milestone, m3, 2026-12-13, 0d
+    Design Spec due                    :milestone, m3, 2026-12-20, 0d
     Increment v0.4 (feature complete)  :milestone, i4, 2026-12-20, 0d
-    Test Spec due                      :milestone, m4, 2026-12-21, 0d
+    Test Spec due                      :milestone, m4, 2026-12-28, 0d
     Code freeze v1.0.0                 :milestone, m5, 2026-12-24, 0d
     Demo                               :milestone, m6, 2026-12-25, 0d
     Final presentation                 :milestone, m7, 2026-12-28, 0d
 ```
 
-**Increment plan (working software at the end of each iteration):** each increment is tagged on main after its PRs are merged.
+**Increment plan (working software at the end of each iteration):**
 
 | Increment | End of week | Running feature set |
 |---|---|---|
@@ -593,7 +595,7 @@ gantt
 - **Dependencies:** every Gantt start is at or after the scheduled finish of all predecessors in the PERT network.
 - **Member load:** each member has exactly 0.4 FTE of development work in every week, 3.6 man-weeks each over W1–W9. Yunus works on 3.1 → 11.1 → 11.2 → 3.3 & 9.1 (0.2 FTE each) → 3.4 → 12.4, and Enes on 12.1 → 2.1 → 3.2 → 12.2 → 12.3 → 12.4.
 - **Totals:** the sum of all estimates (21.0 man-weeks) fits within the team capacity (22.5 man-weeks).
-- **Deadlines:** each documentation activity ends by its course deadline (Requirements Spec 11-08, Requirements Analysis 11-29, Design Spec 12-13, Test Spec 12-21). The critical path ends on the code freeze date (2026-12-24), one day before the demo.
+- **Deadlines:** each documentation activity ends by its course deadline (Requirements Spec 11-08, Requirements Analysis 11-29, Design Spec 12-20, Test Spec 12-28). The critical path ends on the code freeze date (2026-12-24), one day before the demo.
 
 ---
 
@@ -634,11 +636,11 @@ gantt
 | R-02 | WBS-10.1, WBS-10.2 | Create a free Jira Cloud sandbox project and API token in W1. Prepare mocks (unittest.mock) early and respect rate limits with backoff. | İlke Başak Baydar | Fall back to exporting approved items as a Jira-importable CSV file. |
 | R-03 | WBS-6.1 | Request Hugging Face access and accept the model licenses in W1, well before diarization work starts in W4. | Furkan Kural | Run a degraded mode with transcripts without speaker labels while access is pending. Evaluate an alternative open diarization model. |
 | R-04 | WBS-7.1, WBS-8.2, WBS-10.2 | Zero-leakage design: masking runs before storage, before every LLM call (in both modes) and before export. A seeded-secret test set (≥ 90% recall target) and an outgoing-payload test run in CI. The human review step (T-09) runs before every export. Cloud mode is used only with non-sensitive demo recordings. | Abdul Akhundzada | Block the export of items that contain suspicious patterns. Hot-fix the rules and re-run masking on affected transcripts. |
-| R-05 | WBS-5.1, WBS-8.0, WBS-12.2 | Keep the providers behind the OpenAI-compatible interface so they can be swapped via `.env` (Groq ↔ OpenRouter). Compress or chunk audio for the provider file-size limit. Create the free cloud database during W6 so it lasts through the presentation. Use only short demo recordings in cloud mode, so the embedded worker stays within 512 MB and a lost job can simply be re-submitted. Wake the instance before the demo. | Mehmet Enes Tekgöz | Run the demo in local mode, or switch to the alternative provider. |
+| R-05 | WBS-5.1, WBS-8.0, WBS-12.2 | Keep the providers behind the OpenAI-compatible interface so they can be swapped via `.env` (Groq ↔ OpenRouter). Compress or chunk audio for the provider file-size limit. Create the free cloud database with the Render deployment in December, so that its 30 days last through the presentation. Use only short demo recordings in cloud mode, so the embedded worker stays within 512 MB and a lost job can simply be re-submitted. Wake the instance before the demo. | Mehmet Enes Tekgöz | Run the demo in local mode, or switch to the alternative provider. |
 | R-06 | WBS-9.2, WBS-11.2, WBS-12.4 | Open a `customer-requests` issue for every request within 48 hours, with acceptance criteria. The PO evaluates each request against scope and remaining float before accepting it. | Furkan Kural | Defer the request to optional scope, or close it as "not planned" with written reasoning (scope/time), as the course guideline allows. |
 | R-07 | WBS-8.1, WBS-8.2 | Strict Pydantic validation via Instructor with automatic retries, low temperature, few-shot examples and chunking of long transcripts. LLM-judge faithfulness checks on AMI samples. Users review every item before export. | İlke Başak Baydar | Switch to a larger model via `.env` where the hardware allows, or let users add and correct items manually in the review UI. |
 | R-08 | WBS-3.4, WBS-12.3, WBS-12.4 | Define the API contract and `.env` configuration in W1 (WBS-3.1). The monolith removes the separate frontend integration. CI runs integration tests on every PR. The stub-based end-to-end chain (increment v0.2, W4) proves the integration path early, so WBS-3.4 only plugs the finished modules into an already working chain in W7–W8. Test-first development catches integration defects as they are introduced. | Muhammed Yunus Doğru | Use the integration week (WBS-12.4) as a buffer and cut optional features to stabilize the core flow. |
-| R-09 | WBS-6.1, WBS-6.2, WBS-6.3 | Test early with realistic recordings and the AMI/ICSI benchmark subsets. Pass speaker-count hints when they are known. Users can rename speaker labels in the UI (WBS-11.2). Measure DER in WBS-6.3. | Furkan Kural | Show the transcript with timestamps but without speaker attribution, and note the limitation in the Test Report. |
+| R-09 | WBS-6.1, WBS-6.2, WBS-6.3 | Test early with realistic recordings and the AMI benchmark subsets. Pass speaker-count hints when they are known. Users can rename speaker labels in the UI (WBS-11.2). Measure DER in WBS-6.3. | Furkan Kural | Show the transcript with timestamps but without speaker attribution, and note the limitation in the Test Report. |
 | R-10 | WBS-13.x, W3–W5 activities | The 0.1 FTE documentation lane is reserved, and its unused weeks (W1, W3, W4 = 1.5 man-weeks) are kept as an exam-period buffer: members work ahead in W1, and development hours lost in W3–W4 are recovered with the documentation capacity of those weeks. Because every development lane is fully loaded, float is not used to reorder work within a member's lane. W5 (BLG411E midterm and the Requirements Analysis deadline) has no such buffer, so work that slips there is recovered by cutting optional scope first. Report drafts are started early with AI-assisted first drafts and human review. The plan is re-checked at the weekly board meeting. | İlke Başak Baydar | Move optional-scope items to "not planned", then reduce the benchmark subsets of WBS-6.3. Reprioritize the board. |
 | R-11 | WBS-5.1, WBS-6.1, WBS-6.3, WBS-8.0, WBS-3.4 | Identify at least one team machine with a suitable consumer GPU in W1 and check free GPU options (university resources, Colab). Support CPU execution with int8 and smaller Whisper models. Develop most non-GPU work against cloud mode. | Mehmet Enes Tekgöz | Use cloud mode for development and the live demo. Run local mode only on the GPU machine and only for benchmarks and privacy demonstrations. |
-| R-12 | WBS-3.2, WBS-3.3, WBS-3.4, WBS-8.0 | **Celery worker concurrency throttling:** the single `heavy` queue with `concurrency=1` and `prefetch=1`, so jobs run sequentially. **VRAM optimization:** 4-bit quantized Qwen, int8 faster-whisper. **Cloud rate-limit retry policy:** worker rate limits below the provider limits, and exponential backoff on HTTP 429. **Client progress polling timeout:** queue position is shown to the user, and stalled jobs are marked failed after a timeout. | Mehmet Enes Tekgöz | Limit the number of queued jobs per user and reject new uploads with a clear message when the queue is full. Route excess load to cloud mode when the content is not sensitive. |
+| R-12 | WBS-3.2, WBS-3.3, WBS-3.4, WBS-8.0 | **Celery worker concurrency throttling:** the single `heavy` queue with `concurrency=1` and `prefetch=1`, so jobs run sequentially. **VRAM optimization:** 4-bit quantized Qwen, int8 faster-whisper. **Cloud rate-limit retry policy:** exponential backoff on HTTP 429 in the speech-to-text, diarization and LLM clients. **Client progress polling:** queue position and the time since the last update are shown to the user; a timeout that marks stalled jobs failed is not implemented. | Mehmet Enes Tekgöz | Limit the number of queued jobs per user and reject new uploads with a clear message when the queue is full. Route excess load to cloud mode when the content is not sensitive. |
