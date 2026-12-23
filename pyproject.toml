@@ -60,3 +60,8 @@ target-version = "py311"
 
 [tool.ruff.lint.isort]
 known-first-party = ["app"]
+
+[tool.coverage.run]
+# SQLAlchemy runs async database calls in greenlets. Without this, coverage stops tracing an API
+# handler after its first `await db...` on Python 3.11.
+concurrency = ["greenlet", "thread"]
