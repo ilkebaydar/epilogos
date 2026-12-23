@@ -3,7 +3,8 @@
 import json
 import logging
 from collections.abc import Iterator
-from typing import Literal
+from enum import Enum
+from typing import Annotated, Any, Literal
 
 import httpx
 import openai
@@ -13,7 +14,11 @@ from instructor.core.exceptions import InstructorRetryException
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
-from app.services.llm_client import MAX_RATE_LIMIT_RETRIES, structured_completion
+from app.services.llm_client import (
+    MAX_RATE_LIMIT_RETRIES,
+    _compute_backoff_seconds,
+    structured_completion,
+)
 
 
 class _NestedItem(BaseModel):
@@ -682,3 +687,71 @@ def test_stub_mode_logs_no_token_usage(
         structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
 
     assert _usage_records(caplog) == []
+
+
+# --- Stub values for every field type, and Retry-After parsing (WBS-12.4: coverage) ---
+
+
+class _Colour(Enum):
+    RED = "red"
+    BLUE = "blue"
+
+
+class _TreeNode(BaseModel):
+    name: str
+    children: list["_TreeNode"]
+
+
+class _AllFieldTypes(BaseModel):
+    either: int | str
+    maybe: int | None
+    colour: _Colour
+    stage: Literal["todo", "done"]
+    mapping: dict[str, int]
+    tags: set[str]
+    frozen: frozenset[str]
+    notes: list[Annotated[str, "note"]]
+    created: list[str] = Field(default_factory=lambda: ["from-factory"])
+    count_gt: int = Field(gt=5)
+    ratio_ge: float = Field(ge=0.7)
+    ratio_gt: float = Field(gt=1.0)
+    plain_ratio: float
+    anything: Any
+    tree: _TreeNode
+
+
+def test_stub_mode_builds_a_valid_value_for_every_field_type(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", "stub")
+    get_settings.cache_clear()
+
+    result = structured_completion([{"role": "user", "content": "x"}], _AllFieldTypes)
+
+    assert result.either == 1
+    assert result.maybe is None
+    assert result.colour is _Colour.RED
+    assert result.stage == "todo"
+    assert result.mapping == {}
+    assert result.tags == set()
+    assert result.frozen == frozenset()
+    assert result.notes == ["stub-notes"]
+    assert result.created == ["from-factory"]
+    assert result.count_gt == 6
+    assert result.ratio_ge == 0.7
+    assert result.ratio_gt == pytest.approx(1.1)
+    assert result.plain_ratio == 0.5
+    assert result.anything is None
+    assert result.tree.name == "stub-name"
+    assert result.tree.children == []  # a recursive model stops instead of looping
+
+
+def test_llm_backoff_ignores_a_retry_after_header_that_is_not_a_number() -> None:
+    def _error(headers: dict[str, str]) -> openai.RateLimitError:
+        request = httpx.Request("POST", "https://llm.example.test/v1/chat/completions")
+        response = httpx.Response(429, headers=headers, request=request)
+        return openai.RateLimitError("rate limited", response=response, body=None)
+
+    not_a_number = _error({"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"})
+    no_header = _error({})
+    assert _compute_backoff_seconds(0, not_a_number) == _compute_backoff_seconds(0, no_header)
