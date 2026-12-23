@@ -595,3 +595,90 @@ def test_client_errors_other_than_429_are_not_retried(monkeypatch: pytest.Monkey
 
     assert route.call_count == 1
     assert sleeps == []
+
+
+# --- Token usage in the log (D4 in docs/test-runs/2026-12-19-e2e-cloud.md) -----------------
+
+
+def _usage_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.name == "app.services.llm_client" and "tokens" in r.msg]
+
+
+def test_each_call_logs_its_token_usage_and_nothing_else(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _cloud_env(monkeypatch)
+
+    with caplog.at_level(logging.INFO), respx.mock() as mock:
+        mock.post("https://api.example.com/v1/chat/completions").mock(
+            return_value=httpx.Response(200, json=_json_answer("llama-3.3-70b-versatile", _VALID_ARGS))
+        )
+        structured_completion(
+            [{"role": "user", "content": "TOP_SECRET_TRANSCRIPT_TEXT"}],
+            _SampleResult,
+        )
+
+    (record,) = _usage_records(caplog)
+    assert record.levelno == logging.INFO
+    message = record.getMessage()
+    assert "llama-3.3-70b-versatile" in message
+    assert "prompt_tokens=10" in message
+    assert "completion_tokens=8" in message
+    assert "total_tokens=18" in message
+    assert "TOP_SECRET_TRANSCRIPT_TEXT" not in caplog.text
+    assert "Recovered" not in caplog.text  # nor the model's answer
+    assert "gsk-secret" not in caplog.text
+
+
+def test_token_usage_counts_the_validation_retries_too(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _cloud_env(monkeypatch)
+    invalid_args = {**_VALID_ARGS, "count": 0}  # violates Field(ge=1)
+
+    with caplog.at_level(logging.INFO), respx.mock() as mock:
+        mock.post("https://api.example.com/v1/chat/completions").mock(
+            side_effect=[
+                httpx.Response(200, json=_json_answer("llama-3.3-70b-versatile", invalid_args)),
+                httpx.Response(200, json=_json_answer("llama-3.3-70b-versatile", _VALID_ARGS)),
+            ]
+        )
+        structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
+
+    (record,) = _usage_records(caplog)  # one line per call, not per request
+    assert "prompt_tokens=20" in record.getMessage()  # both requests were paid for
+    assert "completion_tokens=16" in record.getMessage()
+
+
+def test_a_provider_without_usage_does_not_break_the_call(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _cloud_env(monkeypatch)
+    answer = _json_answer("llama-3.3-70b-versatile", _VALID_ARGS)
+    del answer["usage"]
+
+    with caplog.at_level(logging.INFO), respx.mock() as mock:
+        mock.post("https://api.example.com/v1/chat/completions").mock(
+            return_value=httpx.Response(200, json=answer)
+        )
+        result = structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
+
+    assert result.summary == "Recovered"
+    (record,) = _usage_records(caplog)
+    assert "unknown" in record.getMessage()
+
+
+def test_stub_mode_logs_no_token_usage(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("INFERENCE_MODE", "stub")
+    get_settings.cache_clear()
+
+    with caplog.at_level(logging.INFO):
+        structured_completion([{"role": "user", "content": "hi"}], _SampleResult)
+
+    assert _usage_records(caplog) == []
