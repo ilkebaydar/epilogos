@@ -157,13 +157,12 @@ def _normalize_key(text: str) -> str:
 
 
 # Words that only glue a title together: "Work with Max on transition" and "Work with Max to make
-# transition" share every word but these.
+# transition" share every word but these. "a" is not one: it can name something ("team A").
 _TITLE_FILLER_WORDS = frozenset(
-    {"a", "an", "the", "to", "on", "in", "of", "for", "with", "at", "by", "and", "into", "about"}
+    {"an", "the", "to", "on", "in", "of", "for", "with", "at", "by", "and", "into", "about"}
 )
 # Share of content words two titles must have in common (Jaccard) to count as the same task.
-# 0.75 merges a reworded title but keeps "Review frontend PR" / "Review backend PR" (0.5) and
-# "Fix bug" / "Fix login bug" (0.67) apart.
+# 0.75 merges a reworded title but keeps "Fix bug" / "Fix login bug" (0.67) apart.
 TITLE_SIMILARITY_THRESHOLD = 0.75
 
 
@@ -171,10 +170,17 @@ def _title_words(title: str) -> frozenset[str]:
     return frozenset(w for w in _WORD_RE.findall(title.lower()) if w not in _TITLE_FILLER_WORDS)
 
 
-def _same_task_title(a: frozenset[str], b: frozenset[str]) -> bool:
+def _same_task_title(a: frozenset[str], b: frozenset[str], key_a: str, key_b: str) -> bool:
+    """Same task: one title's content words contain all of the other's, and they share 75%.
+
+    Containment keeps a swapped word apart ("finance team" / "marketing team"), which the share
+    alone would merge. A title without Latin words has nothing to compare: only the same
+    normalised title (``key_a`` / ``key_b``) is the same task.
+    """
     if not a or not b:
-        return a == b
-    return len(a & b) / len(a | b) >= TITLE_SIMILARITY_THRESHOLD
+        return key_a == key_b
+    contained = a <= b or b <= a
+    return contained and len(a & b) / len(a | b) >= TITLE_SIMILARITY_THRESHOLD
 
 
 def _assignees_compatible(a: str | None, b: str | None) -> bool:
@@ -216,8 +222,10 @@ def _merge_decisions(existing: DecisionDraft, incoming: DecisionDraft) -> Decisi
 
 def _merge_results(results: list[ExtractionResult]) -> ExtractionResult:
     merged_items: list[ActionItemDraft] = []
-    # Content words of each merged item's first title; the kept title never changes on a merge.
+    # Content words and normalised key of each merged item's first title; the kept title never
+    # changes on a merge.
     title_words: list[frozenset[str]] = []
+    title_keys: list[str] = []
 
     merged_decisions: list[DecisionDraft] = []
     decision_index_by_statement: dict[str, int] = {}
@@ -225,11 +233,12 @@ def _merge_results(results: list[ExtractionResult]) -> ExtractionResult:
     for result in results:
         for item in result.action_items:
             words = _title_words(item.title)
+            key = _normalize_key(item.title)
             matched_idx = next(
                 (
                     idx
                     for idx, existing in enumerate(merged_items)
-                    if _same_task_title(words, title_words[idx])
+                    if _same_task_title(words, title_words[idx], key, title_keys[idx])
                     and _assignees_compatible(item.assignee_name, existing.assignee_name)
                 ),
                 None,
@@ -239,6 +248,7 @@ def _merge_results(results: list[ExtractionResult]) -> ExtractionResult:
                 merged_items[matched_idx] = _merge_action_items(merged_items[matched_idx], item)
             else:
                 title_words.append(words)
+                title_keys.append(key)
                 merged_items.append(item)
 
         for decision in result.decisions:
