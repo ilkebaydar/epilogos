@@ -103,13 +103,15 @@ def _call_with_rate_limit_backoff(
 ) -> T:
     for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
         try:
-            return client.chat.completions.create(
+            result, completion = client.chat.completions.create_with_completion(
                 model=model,
                 messages=messages,
                 response_model=response_model,
                 temperature=DEFAULT_TEMPERATURE,
                 max_retries=MAX_VALIDATION_RETRIES,
             )
+            _log_usage(model, completion)
+            return result
         except Exception as exc:
             api_err = _extract_api_error(exc)
             if api_err is None:
@@ -129,6 +131,22 @@ def _call_with_rate_limit_backoff(
             time.sleep(delay)
 
     raise AssertionError("Unreachable rate-limit retry loop termination")
+
+
+def _log_usage(model: str, completion: Any) -> None:
+    """Token counts of one structured call, validation retries included (Instructor adds them
+    up). Numbers only: never the messages or the answer (AGENTS.md §3)."""
+    usage = getattr(completion, "usage", None)
+    if usage is None:
+        logger.info("LLM call: model=%s, tokens unknown (the provider sent no usage)", model)
+        return
+    logger.info(
+        "LLM call: model=%s, prompt_tokens=%s, completion_tokens=%s, total_tokens=%s",
+        model,
+        getattr(usage, "prompt_tokens", None),
+        getattr(usage, "completion_tokens", None),
+        getattr(usage, "total_tokens", None),
+    )
 
 
 def _extract_api_error(exc: BaseException) -> openai.APIError | None:
