@@ -610,3 +610,111 @@ def test_extract_logs_how_many_copied_items_were_dropped_without_their_text(
     assert "2 item(s) copied from the prompt examples" in caplog.text
     assert "e-mail template" not in caplog.text
     assert "PostgreSQL" not in caplog.text
+
+
+def _item(title: str, assignee: str | None, priority: str = "Medium") -> ActionItemDraft:
+    return ActionItemDraft(
+        title=title, description=f"{title}.", priority=priority, assignee_name=assignee
+    )
+
+
+def _extract_two_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+    first: list[ActionItemDraft],
+    second: list[ActionItemDraft],
+) -> ExtractionResult:
+    """Run extract() over two one-segment chunks whose LLM answers are ``first`` and ``second``."""
+    import app.pipeline.extract as extract_mod
+
+    monkeypatch.setattr(extract_mod, "MAX_CHUNK_CHARS", 40)
+    monkeypatch.setattr(extract_mod, "CHUNK_OVERLAP_SEGMENTS", 0)
+    answers = iter(
+        [
+            ExtractionResult(action_items=first, decisions=[]),
+            ExtractionResult(action_items=second, decisions=[]),
+        ]
+    )
+    monkeypatch.setattr(extract_mod, "structured_completion", lambda *_a, **_k: next(answers))
+    segments = [
+        RawSegment(start_ms=0, end_ms=1000, text="First part of the meeting talk."),
+        RawSegment(start_ms=1000, end_ms=2000, text="Second part of the meeting talk."),
+    ]
+    return extract_mod.extract(segments)
+
+
+def test_extract_merges_reworded_duplicates_from_overlapping_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Cloud-mode meeting (2026-12-23): one commitment came back twice, worded differently.
+    result = _extract_two_chunks(
+        monkeypatch,
+        [_item("Work with Max to make transition", "Lily")],
+        [_item("Work with Max on transition", "Lily")],
+    )
+
+    assert [item.title for item in result.action_items] == ["Work with Max to make transition"]
+
+
+def test_extract_merging_a_duplicate_does_not_raise_its_priority(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Being said twice (or seen by two chunks) is not urgency: the priority stays as extracted.
+    result = _extract_two_chunks(
+        monkeypatch,
+        [_item("Work with Max to make transition", "Lily")],
+        [_item("Work with Max on transition", None)],
+    )
+
+    assert len(result.action_items) == 1
+    assert result.action_items[0].priority == "Medium"
+    assert result.action_items[0].assignee_name == "Lily"
+
+
+def test_extract_keeps_similar_titles_with_different_assignees_apart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = _extract_two_chunks(
+        monkeypatch,
+        [_item("Work with Max to make transition", "Lily")],
+        [_item("Work with Max on transition", "Speaker 5")],
+    )
+
+    assert len(result.action_items) == 2
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("Review frontend PR", "Review backend PR"),
+        ("Fix bug", "Fix login bug"),
+        ("Add replication lag update to M4K review", "Own replication lag escalations"),
+        # PR #96 review: same assignee, one word swapped, Jaccard 0.75 or more.
+        (
+            "Send the weekly sales report to the finance team by Monday",
+            "Send the weekly sales report to the marketing team by Monday",
+        ),
+        (
+            "Write integration tests for the user login API endpoint",
+            "Write integration tests for the user signup API endpoint",
+        ),
+        ("Schedule customer demo meeting for team A", "Schedule customer demo meeting for team B"),
+        # No Latin letters or digits: no words to compare.
+        ("Проверить отчёт", "Написать тесты"),
+    ],
+)
+def test_extract_keeps_different_tasks_that_share_some_words_apart(
+    monkeypatch: pytest.MonkeyPatch, first: str, second: str
+) -> None:
+    result = _extract_two_chunks(monkeypatch, [_item(first, "Ali")], [_item(second, "Ali")])
+
+    assert [item.title for item in result.action_items] == [first, second]
+
+
+def test_extract_merges_the_same_title_without_latin_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = _extract_two_chunks(
+        monkeypatch, [_item("Проверить отчёт", "Ali")], [_item("проверить  отчёт.", "Ali")]
+    )
+
+    assert [item.title for item in result.action_items] == ["Проверить отчёт"]
