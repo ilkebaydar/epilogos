@@ -24,6 +24,7 @@ from app.core.config import Settings
 SUPPORTED_FORMATS = ("mp4", "mkv", "wav")
 MAX_TITLE_LENGTH = 255  # meetings.title is String(255)
 CHUNK_SIZE = 1024 * 1024  # 1 MiB per read while streaming to disk
+FORM_OVERHEAD_BYTES = 1024 * 1024  # room for the form around the file: title, date, boundaries
 
 Rule = Literal["format", "file size", "duration", "audio", "title"]
 
@@ -75,6 +76,18 @@ def _format_rejected() -> UploadRejected:
     )
 
 
+def size_rejected(max_bytes: int) -> UploadRejected:
+    limit = UploadLimits(max_bytes=max_bytes, max_duration_s=0).size_text
+    return UploadRejected(
+        "file size", f"Rejected by the file size rule: at most {limit} is accepted.", 413
+    )
+
+
+def upload_body_limit(limits: UploadLimits) -> int:
+    """The largest request body of an upload. `save_upload` applies the exact limit of the file."""
+    return limits.max_bytes + FORM_OVERHEAD_BYTES
+
+
 def check_title(title: str | None) -> str:
     """FR-09: the title is required; surrounding spaces are removed. It must fit the column
     (255 characters) and hold no NUL character, which PostgreSQL cannot store."""
@@ -108,11 +121,7 @@ def check_media(info: MediaInfoLike, limits: UploadLimits) -> None:
     if info.format.lower() not in SUPPORTED_FORMATS:
         raise _format_rejected()
     if info.size_bytes > limits.max_bytes:
-        raise UploadRejected(
-            "file size",
-            f"Rejected by the file size rule: at most {limits.size_text} is accepted.",
-            413,
-        )
+        raise size_rejected(limits.max_bytes)
     if info.duration_s > limits.max_duration_s:
         minutes = int(limits.max_duration_s // 60)
         raise UploadRejected(
@@ -160,12 +169,7 @@ async def save_upload(
             while chunk := await upload.read(chunk_size):
                 size += len(chunk)
                 if size > max_bytes:
-                    limit = UploadLimits(max_bytes=max_bytes, max_duration_s=0).size_text
-                    raise UploadRejected(
-                        "file size",
-                        f"Rejected by the file size rule: at most {limit} is accepted.",
-                        413,
-                    )
+                    raise size_rejected(max_bytes)
                 out.write(chunk)
     except BaseException:
         dest.unlink(missing_ok=True)

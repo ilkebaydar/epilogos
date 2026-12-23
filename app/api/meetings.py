@@ -70,6 +70,7 @@ from app.services.uploads import (
     remove_media_files,
     resolve_meeting_date,
     save_upload,
+    upload_body_limit,
 )
 from app.workers.celery_app import kick_worker
 
@@ -81,6 +82,8 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 Uploader = Annotated[User, Depends(require_role(RoleName.ADMIN, RoleName.MEMBER))]
 
 FINISHED_JOB = ("completed", "failed")
+# Reading stops here, also when Content-Length is missing or false. Set when the app starts.
+UPLOAD_BODY_LIMIT = upload_body_limit(UploadLimits.from_settings(get_settings()))
 
 
 def _meeting_folder(meeting_id: UUID) -> Path:
@@ -107,7 +110,12 @@ async def _ensure_job_finished(db: AsyncSession, meeting_id: UUID, message: str)
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=message)
 
 
-@router.post("/meetings", status_code=status.HTTP_201_CREATED, response_model=MeetingOut)
+@router.post(
+    "/meetings",
+    status_code=status.HTTP_201_CREATED,
+    response_model=MeetingOut,
+    max_body_size=UPLOAD_BODY_LIMIT,
+)
 async def upload_meeting(
     user: Uploader,
     db: Db,

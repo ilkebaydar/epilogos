@@ -8,9 +8,13 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from app.api import auth, items, jira, jobs, meetings, pages, shares, transcript, users
+from app.api.upload_guard import UploadGuard
 from app.db.session import dispose_engine
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+# The API takes small JSON bodies; only the upload route sets a higher limit of its own.
+MAX_JSON_BODY_BYTES = 1024 * 1024
 
 # Mounted under /api. Each module only fills its own `router`.
 API_ROUTER_MODULES = {
@@ -33,13 +37,14 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Epilogos API", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(UploadGuard)
 
     @app.get("/health", tags=["system"])
     async def health_check() -> dict[str, str]:
         return {"status": "ok"}
 
     for module in API_ROUTER_MODULES.values():
-        app.include_router(module.router, prefix="/api")
+        app.include_router(module.router, prefix="/api", max_body_size=MAX_JSON_BODY_BYTES)
     app.include_router(pages.router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
