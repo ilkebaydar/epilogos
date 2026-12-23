@@ -156,6 +156,31 @@ def _normalize_key(text: str) -> str:
     return collapsed.rstrip(".!?,;:").strip()
 
 
+# Words that only glue a title together: "Work with Max on transition" and "Work with Max to make
+# transition" share every word but these.
+_TITLE_FILLER_WORDS = frozenset(
+    {"a", "an", "the", "to", "on", "in", "of", "for", "with", "at", "by", "and", "into", "about"}
+)
+# Share of content words two titles must have in common (Jaccard) to count as the same task.
+# 0.75 merges a reworded title but keeps "Review frontend PR" / "Review backend PR" (0.5) and
+# "Fix bug" / "Fix login bug" (0.67) apart.
+TITLE_SIMILARITY_THRESHOLD = 0.75
+
+
+def _title_words(title: str) -> frozenset[str]:
+    return frozenset(w for w in _WORD_RE.findall(title.lower()) if w not in _TITLE_FILLER_WORDS)
+
+
+def _same_task_title(a: frozenset[str], b: frozenset[str]) -> bool:
+    if not a or not b:
+        return a == b
+    return len(a & b) / len(a | b) >= TITLE_SIMILARITY_THRESHOLD
+
+
+def _assignees_compatible(a: str | None, b: str | None) -> bool:
+    return a is None or b is None or _normalize_key(a) == _normalize_key(b)
+
+
 def _merge_priority(existing: Priority, incoming: Priority) -> Priority:
     if existing == incoming:
         return existing
@@ -191,28 +216,29 @@ def _merge_decisions(existing: DecisionDraft, incoming: DecisionDraft) -> Decisi
 
 def _merge_results(results: list[ExtractionResult]) -> ExtractionResult:
     merged_items: list[ActionItemDraft] = []
-    indices_by_title: dict[str, list[int]] = {}
+    # Content words of each merged item's first title; the kept title never changes on a merge.
+    title_words: list[frozenset[str]] = []
 
     merged_decisions: list[DecisionDraft] = []
     decision_index_by_statement: dict[str, int] = {}
 
     for result in results:
         for item in result.action_items:
-            t_key = _normalize_key(item.title)
-            a_key = _normalize_key(item.assignee_name) if item.assignee_name else None
-
-            matched_idx: int | None = None
-            for idx in indices_by_title.get(t_key, ()):
-                existing_assignee = merged_items[idx].assignee_name
-                existing_a_key = _normalize_key(existing_assignee) if existing_assignee else None
-                if a_key is None or existing_a_key is None or a_key == existing_a_key:
-                    matched_idx = idx
-                    break
+            words = _title_words(item.title)
+            matched_idx = next(
+                (
+                    idx
+                    for idx, existing in enumerate(merged_items)
+                    if _same_task_title(words, title_words[idx])
+                    and _assignees_compatible(item.assignee_name, existing.assignee_name)
+                ),
+                None,
+            )
 
             if matched_idx is not None:
                 merged_items[matched_idx] = _merge_action_items(merged_items[matched_idx], item)
             else:
-                indices_by_title.setdefault(t_key, []).append(len(merged_items))
+                title_words.append(words)
                 merged_items.append(item)
 
         for decision in result.decisions:

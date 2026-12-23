@@ -112,7 +112,8 @@ FEW_SHOT_EXAMPLES: tuple[FewShotExample, ...] = (
             }
         ),
     ),
-    # Planning talk: the Q&A, the agreed estimate and the finished bug fix are not tasks.
+    # Planning talk: the Q&A, the question answered on the spot ("Should I check...?"), the agreed
+    # estimate and the finished bug fix are not tasks.
     FewShotExample(
         transcript=(
             "Speaker 1: Next story is the password reset e-mail. Sarah, why did you estimate "
@@ -120,6 +121,8 @@ FEW_SHOT_EXAMPLES: tuple[FewShotExample, ...] = (
             "Speaker 2: Because we also need the e-mail template and the expiry check.\n"
             "Speaker 1: Okay, that makes sense. Tom, do you agree with five?\n"
             "Speaker 3: I had three, but I will align with five. I can build it by Wednesday.\n"
+            "Speaker 3: Should I check how long the reset link stays valid?\n"
+            "Speaker 2: No need, the spec already says one hour.\n"
             "Speaker 2: By the way, I already fixed the login timeout bug yesterday.\n"
             "Speaker 1: Great. Sarah, please share the e-mail template with Tom after this call."
         ),
