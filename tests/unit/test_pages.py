@@ -341,3 +341,12 @@ def test_progress_stepper_hides_only_the_stages_the_job_skips() -> None:
     src = (JS_DIR / "progress.js").read_text(encoding="utf-8")
     assert "localOnly" not in src and "local-only" not in src
     assert "job.stages" in src
+
+
+def test_meeting_list_loads_the_job_of_every_running_meeting() -> None:
+    # The list's progress bar needs JobStatusOut.stages; without the job it would count five
+    # stages for a cloud job that skips diarizing (found in the browser check).
+    src = (JS_DIR / "meetings.js").read_text(encoding="utf-8")
+    which = re.search(r"\.filter\(\(m\) => ([^\n]*)\)\s*\.map\(\(m\) => fetchJob", src)
+    assert which, "meetings.js does not pick the meetings whose job it loads"
+    assert "isActive(m.job_status)" in which.group(1)
