@@ -1,5 +1,5 @@
 # AI log — wbs-12.4-abdul
-Member: Abdul Akhundzada · WBS: 12.4 · PR: (added when opened)
+Member: Abdul Akhundzada · WBS: 12.4 · PR: https://github.com/ilkebaydar/epilogos/pull/74
 
 **Roles in this work**
 - Abdul: directed the work; reviews the result; approves every commit, push and PR.
