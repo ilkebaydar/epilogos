@@ -18,7 +18,7 @@ prompt: before #67, after #67, and after #87, in cloud mode and in local mode.
 | Prompts | **old**: `app/pipeline/prompts/extraction.py` on `project-template` (`611f6d9`); **new**: #67 (`a03b084`); **#87**: `a6298a3` (in-meeting work, a definition of a decision, item wording, unclear assignees) |
 | Cloud extraction | Groq `openai/gpt-oss-120b`, JSON-schema output (#68) |
 | Local extraction | Ollama `qwen2.5:7b`, tool calls |
-| Judge | a model from another family matches extracted items to expected items, one to one, list against list; it never sees the transcript. Cloud: `qwen/qwen3.8-27b`. Local: `qwen/qwen3.8-27b` and `openai/gpt-oss-20b` |
+| Judge | a hosted model matches extracted items to expected items, one to one, list against list; it never sees the transcript. Main judge, from another family than the extractor: cloud `qwen/qwen3.8-27b`, local `openai/gpt-oss-20b`. Second judge: the other model, from the same family as the extractor (see Limits) |
 | Script | `scripts/eval_extraction.py` (steps `extract`, `judge`, `faithfulness`, `report`) |
 
 **Recall** = expected items that were found. **Precision** = extracted items that match an expected
@@ -105,14 +105,21 @@ new prompt (53% / 35% with `gpt-oss-20b`), so those numbers were not luck of the
 - #87 was judged with `qwen3.8-27b` only: when it was measured, the daily limit of `gpt-oss-20b`
   was still used up by the previous day's runs. Each comparison above uses the same judge for both
   prompts.
+- In local mode the main judge is `gpt-oss-20b`, from another family than `qwen2.5:7b`.
+  `qwen3.8-27b` was added as a second judge for the old/new comparison; it is from the same family
+  as the local extractor, so it is not an independent judge there. Every local #87 result
+  (including faithfulness 0.98) has only this judge, so the independent local number is the
+  `gpt-oss-20b` one (faithfulness 0.91 over 12 meetings). In cloud mode the main judge is
+  `qwen3.8-27b`; the `gpt-oss-20b` cross-check is from the same family as `gpt-oss-120b` and agrees
+  with it item by item.
 - The judge's matches were spot-checked by hand (IS1009a, cloud), not checked one by one.
 - The input is AMI's manual transcript, so STT and diarization errors are not part of this
   measurement (WER/DER: WBS-6.3).
 - **Plan deviation:** the plan names DeepEval with a free hosted judge. DeepEval sends judge calls
   per metric and per test case, often with the transcript as context, which the Groq free tier
   (200k tokens a day per model) does not allow for more than a few meetings. The script instead
-  asks the judge once per meeting and list, with a judge from another model family than the
-  extractor.
+  asks the judge once per meeting and list. The main judge of each mode is from another model
+  family than the extractor; the second judges are not (see above).
 
 ## Faithfulness (NFR-15)
 
@@ -153,7 +160,8 @@ a lenient judge.
 
 #87 was measured with `qwen3.8-27b` only (see Limits), so its local 0.98 and the new prompt's 0.81
 on the same 6 meetings come from different judges and are not a like-for-like comparison; both
-are above the target.
+are above the target. `qwen3.8-27b` is from the same family as the local extractor, so the local
+0.98 is not an independent result; the independent local number is 0.91 (`gpt-oss-20b`).
 
 ## Per meeting
 
