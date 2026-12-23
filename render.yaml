@@ -56,6 +56,10 @@ services:
         sync: false
       - key: DIARIZATION_TOKEN
         sync: false
+      # true = that computer also transcribes, and INFERENCE_API_BASE takes over if it is off. Needs
+      # DIARIZATION_URL. Enter true or false: the app does not start with an empty value.
+      - key: REMOTE_TRANSCRIPTION
+        sync: false
 
   - type: keyvalue
     name: epilogos-broker
