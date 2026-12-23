@@ -40,7 +40,7 @@ from app.pipeline.diarize import diarize
 from app.pipeline.extract import extract
 from app.pipeline.masking import mask_text, mask_texts
 from app.pipeline.preprocess import AUDIO_FILENAME, extract_audio
-from app.pipeline.transcribe import transcribe
+from app.pipeline.transcribe import merge_short_segments, transcribe
 from app.pipeline.types import AudioChunk, RawSegment, SpeakerTurn
 from app.schemas.extraction import ExtractionResult
 from app.workers.tasks import Runner, StageContext, StageResult
@@ -256,21 +256,32 @@ def _raw_segments(ctx: StageContext) -> list[RawSegment]:
 
 
 async def run_diarizing(ctx: StageContext) -> StageResult:
-    """FR-17, AC-12 (local and stub mode): speaker labels on the segments of this run."""
+    """FR-17, AC-12: speaker labels on the segments of this run.
+
+    Runs in local and stub mode, and in cloud mode when the speakers come from the remote service
+    (``DIARIZATION_URL``, ``stages.stages_for_mode``). In cloud mode the provider's short segments
+    are merged here, after the speakers are known, so two people's words are never joined
+    (``transcribe.merge_short_segments``). Local and stub segments are not merged.
+    """
     audio = audio_from_checkpoint(_from_this_run_or_checkpoint(ctx, "preprocessing"))
     _require_files([audio])
     segments = _raw_segments(ctx)
-    hint = (await _meeting(ctx)).speaker_count_hint
+    meeting = await _meeting(ctx)
+    hint, cloud = meeting.speaker_count_hint, meeting.inference_mode == "cloud"
     await _end_read_transaction(ctx)
     turns = await asyncio.to_thread(diarize, audio, hint)
-    return StageResult(checkpoint=turns_checkpoint(turns), carry=assign_speakers(segments, turns))
+    labelled = assign_speakers(segments, turns)
+    if cloud:
+        labelled = merge_short_segments(labelled)
+    return StageResult(checkpoint=turns_checkpoint(turns), carry=labelled)
 
 
 async def run_masking(ctx: StageContext) -> StageResult:
     """FR-19–FR-21: mask every segment, then store the transcript (masked only, FR-20)."""
     meeting = await _meeting(ctx)
-    if meeting.inference_mode == "cloud":  # no diarizing in cloud mode (FR-18)
-        segments = _raw_segments(ctx)
+    if meeting.inference_mode == "cloud":
+        # Speakers only if the remote service gave them in this run; else none (FR-18).
+        segments = ctx.carried["diarizing"] if "diarizing" in ctx.carried else _raw_segments(ctx)
     elif "diarizing" in ctx.carried:
         segments = ctx.carried["diarizing"]
     else:  # cannot happen: diarizing runs right before masking in local and stub mode

@@ -16,6 +16,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,9 +37,10 @@ from app.pipeline import transcribe as tr
 from app.pipeline.types import AudioChunk, RawSegment, SpeakerTurn
 from app.schemas.extraction import ActionItemDraft, DecisionDraft, ExtractionResult
 from app.services import llm_client
-from app.workers import runners
+from app.workers import runners, tasks
 from app.workers.runners import PIPELINE_RUNNERS
 from app.workers.tasks import StageContext, run_job
+from tests.auth_helpers import bearer, use_test_secret
 
 EMAIL = "alice@example.com"  # in the stub transcript (transcribe.STUB_SCRIPT)
 HAS_FFMPEG = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
@@ -755,3 +757,195 @@ async def test_the_extraction_checkpoint_holds_no_unmasked_text(
     await run_job(db, job.id, runners=PIPELINE_RUNNERS)
 
     assert EMAIL not in json.dumps((await _checkpoints(db, job))["extracting"])
+
+
+# --- cloud mode with speakers from the remote service (WBS-12.4, DIARIZATION_URL) -------------
+
+# What the cloud provider gives when the speakers come from the remote service: not merged yet
+# (transcribe.py leaves that to the diarizing stage, so two people's words are never joined).
+CLOUD_SEGMENTS = [
+    RawSegment(start_ms=0, end_ms=800, text="Good morning"),
+    RawSegment(start_ms=900, end_ms=1_500, text="everyone here"),
+    RawSegment(start_ms=1_600, end_ms=2_400, text=f"Mail {EMAIL}."),
+]
+REMOTE_TURNS = [
+    SpeakerTurn(start_ms=0, end_ms=1_550, label="SPEAKER_07"),
+    SpeakerTurn(start_ms=1_550, end_ms=3_000, label="SPEAKER_02"),
+]
+
+
+@pytest.fixture
+def remote_speakers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The chain runs diarizing in cloud mode, as with DIARIZATION_URL set."""
+    settings = Settings(
+        _env_file=None,
+        inference_mode="cloud",
+        diarization_url="https://gpu.example.org",
+        diarization_token="test-token",
+    )
+    assert settings.remote_diarization
+    monkeypatch.setattr(tasks, "get_settings", lambda: settings)
+
+
+def _cloud_transcript(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+    calls = {"transcribe": 0, "diarize": 0}
+
+    def fake_transcribe(chunks: list[AudioChunk]) -> list[RawSegment]:
+        calls["transcribe"] += 1
+        return [s.model_copy() for s in CLOUD_SEGMENTS]
+
+    def fake_diarize(audio: Path, hint: int | None) -> list[SpeakerTurn]:
+        calls["diarize"] += 1
+        return list(REMOTE_TURNS)
+
+    monkeypatch.setattr(runners, "transcribe", fake_transcribe)
+    monkeypatch.setattr(runners, "diarize", fake_diarize)
+    return calls
+
+
+async def _owner(db: AsyncSession, job: Job) -> User:
+    meeting = await db.get(Meeting, job.meeting_id)
+    owner = await db.get(User, meeting.owner_id)
+    assert owner is not None
+    return owner
+
+
+async def test_cloud_with_remote_speakers_stores_them_and_shows_them_in_the_transcript(
+    db: AsyncSession,
+    db_client: AsyncClient,
+    tmp_path: Path,
+    ffmpeg: FakeFFmpeg,
+    monkeypatch: pytest.MonkeyPatch,
+    remote_speakers: None,
+) -> None:
+    use_test_secret(monkeypatch)
+    calls = _cloud_transcript(monkeypatch)
+    job = await _job(db, tmp_path, mode="cloud")
+
+    assert await run_job(db, job.id, runners=PIPELINE_RUNNERS) == "completed"
+
+    assert calls == {"transcribe": 1, "diarize": 1}
+    assert job.stage_attempts["diarizing"] == 1
+    assert await _count(db, Speaker, job) == 2
+    owner = await _owner(db, job)
+    response = await db_client.get(
+        f"/api/meetings/{job.meeting_id}/transcript", headers=bearer(owner)
+    )
+    assert response.status_code == 200
+    # the two short segments of one speaker are merged after the speakers are known
+    assert [(s["speaker_name"], s["masked_text"]) for s in response.json()] == [
+        ("Speaker 1", "Good morning everyone here"),
+        ("Speaker 2", "Mail [e-mail masked]."),
+    ]
+
+
+async def test_cloud_without_remote_speakers_stays_as_it_was_fr18(
+    db: AsyncSession, tmp_path: Path, ffmpeg: FakeFFmpeg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _cloud_transcript(monkeypatch)
+    job = await _job(db, tmp_path, mode="cloud")
+
+    assert await run_job(db, job.id, runners=PIPELINE_RUNNERS) == "completed"
+
+    assert calls == {"transcribe": 1, "diarize": 0}
+    assert "diarizing" not in job.stage_attempts
+    assert await _count(db, Speaker, job) == 0
+    segments = await _segments(db, job)
+    # transcribe.py merges in this case; the chain hands its segments on unchanged
+    assert [s.masked_text for s in segments] == [
+        "Good morning",
+        "everyone here",
+        "Mail [e-mail masked].",
+    ]
+    assert all(s.speaker_id is None for s in segments)
+
+
+async def test_cloud_masking_uses_the_transcript_of_this_run_without_diarizing(
+    db: AsyncSession, tmp_path: Path
+) -> None:
+    job = await _job(db, tmp_path, mode="cloud")
+    meeting = await db.get(Meeting, job.meeting_id)
+    raw = [RawSegment(start_ms=0, end_ms=1_000, text="Hello.")]
+    ctx = StageContext(db=db, job=job, meeting=meeting, carried={"transcribing": raw})
+
+    result = await PIPELINE_RUNNERS["masking"](ctx)
+
+    assert [(s.text, s.speaker) for s in result.carry] == [("Hello.", None)]
+
+
+async def test_cloud_with_remote_speakers_resumes_after_a_stop_during_masking_ac54(
+    db: AsyncSession,
+    tmp_path: Path,
+    ffmpeg: FakeFFmpeg,
+    monkeypatch: pytest.MonkeyPatch,
+    remote_speakers: None,
+) -> None:
+    calls = _cloud_transcript(monkeypatch)
+    audio = tmp_path / "work" / "audio.wav"
+    _write_wav(audio)
+    old_turns = runners.turns_checkpoint([SpeakerTurn(start_ms=0, end_ms=1, label="Speaker 9")])
+    job = await _job(
+        db,
+        tmp_path,
+        mode="cloud",
+        status="masking",
+        stage_attempts={"preprocessing": 1, "transcribing": 1, "diarizing": 1, "masking": 1},
+        checkpoints={
+            "preprocessing": runners.audio_checkpoint(audio, [AudioChunk(path=audio, offset_ms=0)]),
+            "transcribing": None,
+            "diarizing": old_turns,
+        },
+    )
+
+    assert await run_job(db, job.id, runners=PIPELINE_RUNNERS) == "completed"
+
+    assert calls == {"transcribe": 1, "diarize": 1}
+    assert ffmpeg.calls == []  # preprocessing is not repeated
+    assert job.stage_attempts["transcribing"] == 2
+    assert job.stage_attempts["diarizing"] == 2
+    assert (await _checkpoints(db, job))["diarizing"] != old_turns
+    segments = await _segments(db, job)
+    assert [s.masked_text for s in segments] == ["Good morning everyone here", "Mail [e-mail masked]."]
+    assert all(s.speaker_id is not None for s in segments)
+
+
+async def test_cloud_with_remote_speakers_resumes_at_extracting_without_new_calls_ac53(
+    db: AsyncSession,
+    tmp_path: Path,
+    ffmpeg: FakeFFmpeg,
+    monkeypatch: pytest.MonkeyPatch,
+    remote_speakers: None,
+) -> None:
+    calls = _cloud_transcript(monkeypatch)
+    seen: list[list[RawSegment]] = []
+
+    def fake_extract(segments: list[RawSegment]) -> ExtractionResult:
+        seen.append(segments)
+        return ExtractionResult(action_items=[], decisions=[])
+
+    monkeypatch.setattr(runners, "extract", fake_extract)
+    job = await _job(
+        db,
+        tmp_path,
+        mode="cloud",
+        with_recording=False,
+        status="extracting",
+        stage_attempts={
+            "preprocessing": 1,
+            "transcribing": 1,
+            "diarizing": 1,
+            "masking": 1,
+            "extracting": 1,
+        },
+        checkpoints={
+            "preprocessing": {"audio": "gone.wav", "chunks": []},
+            "transcribing": None,
+            "masking": _masked_checkpoint(),
+        },
+    )
+
+    assert await run_job(db, job.id, runners=PIPELINE_RUNNERS) == "completed"
+
+    assert calls == {"transcribe": 0, "diarize": 0}
+    assert ffmpeg.calls == []
+    assert [(s.text, s.speaker) for s in seen[0]] == [("Ali fixes the bug.", "Speaker 1")]
