@@ -43,8 +43,23 @@ answered "Should I check...?" question with no item in the expected output. No n
 **Kept / changed / rejected:** kept. The 0.75 threshold was chosen so that "Review frontend PR" /
 "Review backend PR" (0.5) and "Fix bug" / "Fix login bug" (0.67) stay apart (tests cover both).
 
+### P3 — 2026-12-24 · Claude Code (claude-opus-5-5)
+**Prompt:**
+> pr 96 için change request istemiş bi bakalım
+
+**Result:** the review's two points were checked against the code and both hold. Different
+tasks of one assignee merged at 0.75 or more ("finance team" / "marketing team", "login" /
+"signup", "team A" / "team B" with "a" dropped as filler), and two titles without Latin letters or
+digits merged because both word sets were empty. Tests first (the review's three pairs and a
+Cyrillic pair failed), then: one title's content words must contain all of the other's as well as
+reach 0.75, "a" is no longer a filler word, and titles without words merge only when their
+normalised text is equal. "Work with Max to make transition" / "Work with Max on transition" still
+merges.
+**Kept / changed / rejected:** kept, as the reviewer suggested.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
 | 2026-12-23 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 68 | 20,361 | 1,994,932 / 60,644 | n/a | Claude Code session file (session `57934e8c`, opened for this branch): `usage` of all 30 responses from 2026-12-23T20:27:27Z (P1) to 20:42:46Z (token count); this table row itself is not counted | #96 |
+| 2026-12-24 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 26 | 7,538 | 725,103 / 17,159 | n/a | Claude Code session file (session `bac4d8c3`): `usage` of the 12 responses from 2026-12-23T22:17:54Z (P3) to 22:20:35Z (token count); this table row itself is not counted | #96 |
