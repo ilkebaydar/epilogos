@@ -10,7 +10,7 @@
 | **Group members** | Furkan Kural — 150210056, İlke Başak Baydar — 150140709, Muhammed Yunus Doğru — 150210092, Mehmet Enes Tekgöz — 150210089, Abdul Akhundzada — 150220926 |
 | **Instructor** | Ayşe Tosun Kühn, Tolga Ovatman |
 | **Submission date** | 2026-11-29 |
-| **Document version** | 2.1 |
+| **Document version** | 2.2 |
 
 ---
 
@@ -21,16 +21,17 @@
 | 1.0 | 2026-11-08 | 4 Bytes | All | Added | Initial Requirements Specification baseline. |
 | 2.0 | 2026-11-29 | 4 Bytes | Sections 1–3, 4, 5 | Updated / Added | Shortened SRS to meet word count limit; added User Interface Model and Flow Diagrams. |
 | 2.1 | 2026-12-20 | İlke Başak Baydar | Section 2 (NFR-15), Section 5 | Updated | NFR-15 is measured with an LLM judge on AMI samples instead of DeepEval (Plan v1.1, §1.4); the 0.80 target is unchanged. Models named in Section 5: Groq `whisper-large-v3` (cloud STT), Groq `openai/gpt-oss-120b` (cloud extraction), Qwen 2.5 7B on a local LLM server instead of vLLM (local extraction). |
+| 2.2 | 2026-12-23 | İlke Başak Baydar | Sections 1–5 | Updated | Aligned with Plan v1.4: optional cloud-mode speaker labels and transcription through a remote service on a team member's GPU, with Groq as the fallback (FR-18, UT-05, UC-01 A2, UI-03, UI-05, ER, Section 5.2, DFD tables); code freeze 2026-12-24 and demo 2026-12-25 (CON-04); dual inference modes no longer pending (CON-05); no client timeout for job polling; US-06 states the masking guarantee instead of "never leaves the system"; CR labels removed. The DFD and use case images show the v2.0 flows; the tables are authoritative. |
 
 ---
 
 ## 1. Introduction
 
-**Purpose & Scope:** Epilogos is a browser-based post-meeting workflow platform for agile software teams and engineering managers (Charter §3). Users upload ended recordings (MP4, MKV, WAV); the system transcribes them with speaker labels, masks secrets, extracts decisions and action items for review, and exports approved items to Jira Cloud in one click (Plan §1.1, Charter §1). Acceptance criteria (`AC-01`–`AC-56`) are specified as Gherkin scenarios (WBS-13.1, to be maintained in `tests/acceptance/`); v2.0 adds the UI and flow models (WBS-13.2). **Out of scope:** live call bots/real-time transcription, cross-meeting/biometric speaker ID, two-way Jira sync, native mobile apps, non-Jira trackers, and paid always-on hosting.
+**Purpose & Scope:** Epilogos is a browser-based post-meeting workflow platform for agile software teams and engineering managers (Charter §3). Users upload ended recordings (MP4, MKV, WAV); the system transcribes them with speaker labels (local mode, or cloud mode with the optional remote service), masks secrets, extracts decisions and action items for review, and exports approved items to Jira Cloud in one click (Plan §1.1, Charter §1). Acceptance criteria (`AC-01`–`AC-56`) are specified as Gherkin scenarios (WBS-13.1, to be maintained in `tests/acceptance/`); v2.0 adds the UI and flow models (WBS-13.2). **Out of scope:** live call bots/real-time transcription, cross-meeting/biometric speaker ID, two-way Jira sync, native mobile apps, non-Jira trackers, and paid always-on hosting.
 
 **Key Terms:** *Job status*: `queued`, `preprocessing`, `transcribing`, `diarizing`, `masking`, `extracting`, `completed`, `failed`. *Checkpoint*: saved stage output (extracted audio, speaker turns, masked transcript, or items) for resume; never stores unmasked text. *Sensitive data / Masking*: API keys, tokens, passwords, and e-mails (including spoken cues) irreversibly replaced before storage, LLM calls, or Jira export. *Item state*: `pending`, `approved`, `rejected`, `exported`. *Inference mode*: `local` (host GPU) or `cloud` (free OpenAI-compatible STT/LLM APIs), pending instructor feedback. *CR-##*: an accepted customer change request, recorded as a GitHub `customer-requests` issue.
 
-**Assumptions & Constraints:** (A-01) English post-meeting recordings; (A-02) team Jira Cloud site/account; (A-03) local GPU ~8–12 GB VRAM; (A-04) cloud mode for short non-sensitive demos only. (CON-01) Zero monetary budget (free tiers/open models); (CON-02) files ≤ 90 min and ≤ 1 GB; (CON-03) one-way Jira Cloud export; (CON-04) code freeze 2026-12-25, demo 2026-12-26; (CON-05) dual inference modes assumed pending instructor feedback.
+**Assumptions & Constraints:** (A-01) English post-meeting recordings; (A-02) team Jira Cloud site/account; (A-03) local GPU ~8–12 GB VRAM; (A-04) cloud mode for short non-sensitive demos only. (CON-01) Zero monetary budget (free tiers/open models); (CON-02) files ≤ 90 min and ≤ 1 GB; (CON-03) one-way Jira Cloud export; (CON-04) code freeze 2026-12-24, demo 2026-12-25; (CON-05) dual inference modes (local and cloud).
 
 **Document Structure:** Section 2 defines `FR-##` and `NFR-##`; Section 3 covers user types, personas, scenarios, WBS-linked user stories, diagrams, and `UC-##`; Section 4 presents UI mock-ups (`UI-01`–`UI-09`); Section 5 covers the ER model, data interfaces, and DFDs (Levels 0–2). Acceptance criteria (`AC-01`–`AC-56`) are in `tests/acceptance/`.
 
@@ -61,7 +62,7 @@ Each requirement links to its Project Plan task(s) and deliverable(s).
 | FR-15 | T-04 | D-02 | For video files, the system **shall** extract the audio track for transcription. | Must | AC-11 |
 | FR-16 | T-05 | D-02 | The system **shall** produce time-ordered segments with start time, end time, and text. | Must | AC-11 |
 | FR-17 | T-06 | D-02 | Local mode **shall** assign meeting-unique speaker labels never linked across meetings. | Must | AC-12 |
-| FR-18 | T-06 | D-02 | Cloud mode **shall** store transcript segments without speaker labels. | Must | AC-43 |
+| FR-18 | T-06 | D-02 | Cloud mode **shall** store transcript segments without speaker labels, unless the optional remote service on a team member's GPU is reachable; then it **may** add speaker labels. | Must | AC-43 |
 | FR-19 | T-11 | D-05 | Admins or Members **shall** rename a speaker label across all its segments in that meeting only. | Must | AC-13 |
 | FR-20 | T-07 | D-06, D-02 | Sensitive data **shall** be irreversibly masked before storage (standard formats required; spoken cues **should** be covered). | Must | AC-14 |
 | FR-21 | T-07 | D-06, D-02 | Unmasked text **shall not** reach LLMs or Jira; LLM outputs and user edits **shall** pass masking before storage/export. | Must | AC-15, AC-39 |
@@ -92,7 +93,7 @@ Each requirement links to its Project Plan task(s) and deliverable(s).
 | FR-46 | T-03 | D-01 | Interrupted jobs **shall** resume ahead of `queued` jobs while keeping queue order. | Must | AC-55 |
 
 **Functional requirement notes:**  
-- **Wording & Priority:** **shall** = mandatory, **should** = desirable, **may** = optional. Core workflow, RBAC, and click-to-seek (FR-38, FR-39; CR-02) are *Must*; highlighting (FR-40) and deletion (FR-42, FR-43) are *Should*.
+- **Wording & Priority:** **shall** = mandatory, **should** = desirable, **may** = optional. Core workflow, RBAC, and click-to-seek (FR-38, FR-39) are *Must*; highlighting (FR-40) and deletion (FR-42, FR-43) are *Should*.
 - **Traceability & Rules:** Verification lists the Gherkin scenarios (`AC-##`) in `tests/acceptance/`. Export is one-way. Job state and checkpoints live in PostgreSQL, not Redis; cloud jobs whose temporary media is gone fail and ask for re-upload.
 
 ### 2.2 Non-functional Requirements
@@ -101,7 +102,7 @@ Each requirement links to its Project Plan task(s) and deliverable(s).
 |---|---|---|---|---|
 | NFR-01 | Security | Passwords **shall** be stored only as salted one-way hashes. | Accounts (FR-01) | DB inspection. |
 | NFR-02 | Security | Credentials/secrets **shall not** appear in plain text in DB, logs, or repo. | Whole system | Automated scan. |
-| NFR-03 | Privacy | Masking **shall** achieve ≥ 90% recall on seeded secrets; precision **shall** be reported. | FR-20 | CI test; precision reported (CR-01). |
+| NFR-03 | Privacy | Masking **shall** achieve ≥ 90% recall on seeded secrets; precision **shall** be reported. | FR-20 | CI test; precision reported. |
 | NFR-04 | Privacy | No LLM request **shall** precede masking or contain detected secrets. | FR-21, FR-22 | Payload test. |
 | NFR-05 | Privacy | Local mode **shall** send zero meeting data off-host. | Whole system (local) | Network-isolation test. |
 | NFR-06 | Performance | Non-processing endpoints **shall** respond in < 500 ms (95th percentile). | Non-job endpoints | API load test. |
@@ -122,7 +123,7 @@ Each requirement links to its Project Plan task(s) and deliverable(s).
 
 **Non-functional requirement notes / assumptions:**  
 - **Environments & Constraints:** Chrome/Firefox on desktop/tablet; A-01–A-04 and CON-01–CON-05 (Section 1) apply.
-- **Terms & Sources:** *Recall* (NFR-03) = detected share of seeded secrets; *precision* = true-positive share. *Faithfulness* (NFR-15) = share of extracted items that the transcript supports, judged by a hosted model from another family than the extractor (`qwen/qwen3.8-27b` for cloud `openai/gpt-oss-120b` output, `openai/gpt-oss-20b` for local Qwen 2.5 7B output). Sources: Plan §1.4, WBS-1.3/6.3/7.1/8.2 and CR-01.
+- **Terms & Sources:** *Recall* (NFR-03) = detected share of seeded secrets; *precision* = true-positive share. *Faithfulness* (NFR-15) = share of extracted items that the transcript supports, judged by a hosted model from another family than the extractor (`qwen/qwen3.8-27b` for cloud `openai/gpt-oss-120b` output, `openai/gpt-oss-20b` for local Qwen 2.5 7B output). Sources: Plan §1.4, WBS-1.3/6.3/7.1/8.2.
 
 ---
 
@@ -136,7 +137,7 @@ Each requirement links to its Project Plan task(s) and deliverable(s).
 | UT-02 | Member | Default role of team members. | Upload, review, export, share and delete own meetings. | FR-01, FR-02, FR-07–FR-14, FR-19, FR-25–FR-28, FR-31–FR-43 |
 | UT-03 | Viewer | Read-only stakeholder. | Read and play shared meetings. | FR-01, FR-02, FR-05, FR-37–FR-41, FR-44 |
 | UT-04 | Jira Cloud (external) | Team's Jira Cloud API. | Users, issues, issue keys. | FR-29, FR-31–FR-36 |
-| UT-05 | Cloud STT & LLM (external) | Free APIs, cloud mode only. | Transcription, item extraction. | FR-16, FR-18, FR-21–FR-24 |
+| UT-05 | Cloud STT & LLM, remote GPU service (external) | Free APIs, and an optional service on a team member's GPU reached through an HTTPS tunnel; cloud mode only. | Transcription, speaker labels (remote service only), item extraction. | FR-16–FR-18, FR-21–FR-24 |
 
 **Access or role distinctions:**  
 New accounts are Members; only the setup Admin changes roles. Viewers cannot upload, edit, approve, reject, export or rename. Members and Viewers see only owned or shared meetings (others: *404*), Admins see all; missing tokens get *401*, forbidden actions *403*. Cloud LLMs receive only masked text.
@@ -210,7 +211,7 @@ User stories (`US-##`) map the user-facing WBS activities of the Project Plan (S
 | SC-03 | WBS-5.1 | **US-19:** As a Member, I want timestamped segments, so that I can find what was said when. | FR-16 |
 | SC-02 | WBS-6.1 | **US-20:** As a Member, I want a speaker-count hint, so that diarization is more accurate. | FR-09, FR-17 |
 | SC-03 | WBS-6.2 | **US-05:** As a **Member**, I want a timestamped transcript with renamable speaker labels, so that I know who said what. | FR-15–FR-19 |
-| SC-03 | WBS-7.1 | **US-06:** As a **Member**, I want secrets and e-mails masked in transcripts, so that sensitive data never leaves the system. | FR-20, FR-21 |
+| SC-03 | WBS-7.1 | **US-06:** As a **Member**, I want secrets and e-mails masked in transcripts, so that sensitive data never reaches an LLM or Jira unmasked. | FR-20, FR-21 |
 | SC-04 | WBS-8.1 | **US-21:** As a Member, I want structured item fields, so that they are ready for Jira. | FR-22, FR-23, FR-24 |
 | SC-04 | WBS-8.2 | **US-07:** As a **Member**, I want action items and decisions extracted automatically, so that agreed outcomes are not lost. | FR-22, FR-23, FR-24 |
 | SC-04 | WBS-9.1 | **US-22:** As a Member, I want review states saved, so that progress survives reloads. | FR-26, FR-27 |
@@ -307,7 +308,7 @@ Each planned feature (T-01–T-11) has at least one use case; T-12 and T-13 are 
 
 **Alternative flows:**
 - **A1 — Another job running (step 3):** Job stays `queued` until free.
-- **A2 — Cloud mode (step 4):** Cloud STT, no speaker labels.
+- **A2 — Cloud mode (step 4):** The remote service on a team member's GPU transcribes and labels speakers; if it is unreachable, Groq STT without speaker labels.
 
 **Exception / error flows:**
 - **E1 — Rule violation (step 2):** Upload rejected naming the rule.
@@ -501,7 +502,7 @@ Nine static mock-ups (WBS-11.1, sample data) cover the main workflows: `UI-01` �
 
 ![UI-03 Upload recording](images/ui-03-upload.png)
 
-**Users:** Admins, Members. **1. Drop zone:** MP4/MKV/WAV, ≤ 1 GB, ≤ 90 min. **2. Validation:** Names the violated rule. **3. Title:** Required. **4. Date:** Optional. **5. Speakers:** Optional local hint. **6. Submit:** Uploads, then UI-04.
+**Users:** Admins, Members. **1. Drop zone:** MP4/MKV/WAV, ≤ 1 GB, ≤ 90 min. **2. Validation:** Names the violated rule. **3. Title:** Required. **4. Date:** Optional. **5. Speakers:** Optional hint (local mode, or cloud mode with the remote service). **6. Submit:** Uploads, then UI-04.
 
 ### 4.4 UI-04 — Job Progress
 
@@ -513,7 +514,7 @@ Nine static mock-ups (WBS-11.1, sample data) cover the main workflows: `UI-01` �
 
 ![UI-05 Playback and transcript](images/ui-05-meeting.png)
 
-**Users:** Users with access. **1. Player:** Beside the transcript. **2. Speakers:** *Rename*; hidden for Viewers and cloud mode. **3. Transcript:** Click seeks ≤ 1 s. **4. Current line:** Highlighted. **5. Masked values:** Placeholders. Header opens UI-09 and UI-06; deleted media shows a notice.
+**Users:** Users with access. **1. Player:** Beside the transcript. **2. Speakers:** *Rename*; hidden for Viewers and when the transcript has no speaker labels. **3. Transcript:** Click seeks ≤ 1 s. **4. Current line:** Highlighted. **5. Masked values:** Placeholders. Header opens UI-09 and UI-06; deleted media shows a notice.
 
 ### 4.6 UI-06 — Review and Export
 
@@ -572,7 +573,7 @@ Crow's foot notation; PostgreSQL target, refining WBS-1.1 (physical details belo
 | MEETING – MEDIA_FILE | 1 : 0..N | Unique `(meeting_id, kind)`; 0 after FR-42 deletion. |
 | MEETING – JOB | 1 : 1 | Created together (FR-10); re-submit reuses row (FR-14). |
 | JOB – CHECKPOINT | 1 : 0..N | ≤ 1 per stage; never unmasked text (FR-45). |
-| MEETING – SPEAKER | 1 : 0..N | Local only (FR-17, FR-18); rename updates once (FR-19). |
+| MEETING – SPEAKER | 1 : 0..N | Local mode, or cloud mode with the remote service (FR-17, FR-18); rename updates once (FR-19). |
 | MEETING – TRANSCRIPT_SEGMENT | 1 : 0..N | Ordered by `seq`; `start_ms < end_ms` (FR-16). |
 | SPEAKER – TRANSCRIPT_SEGMENT | 0..1 : 1..N | Both belong to same meeting. |
 | MEETING – ACTION_ITEM / DECISION | 1 : 0..N | Schema-validated items only (FR-24). |
@@ -586,13 +587,14 @@ Crow's foot notation; PostgreSQL target, refining WBS-1.1 (physical details belo
 |---|---|---|---|
 | Browser ↔ API | HTTPS JSON; Bearer JWT | One OpenAPI for all clients | Pydantic 422; UTC ISO 8601; 401/403/404 (FR-06, FR-44). |
 | Upload | Streamed `multipart/form-data` | ≤ 1 GB without base64 | FFmpeg probe, size, duration, title (FR-08, FR-09). |
-| Job polling | Periodic JSON polling | No sockets on free tier | Status enum; client timeout. |
+| Job polling | Periodic JSON polling | No sockets on free tier | Status enum; the client shows the time since the last update; no timeout for stalled jobs. |
 | Playback | HTTP `206 Partial Content` | Fast seek (FR-39) | Access check (NFR-18); 404 after deletion. |
 | API → worker | Celery/Redis JSON, `job_id` only | Free Redis is not persistent | No text or secrets; queue rebuilt from `JOB` (FR-46). |
 | Pipeline audio | 16 kHz mono WAV, chunked in cloud | STT/diarization input | Offsets shifted; checkpointed (FR-45). |
 | Segments/turns | JSON `{start_ms, end_ms, text, speaker}` | One schema, no document DB | Unmasked text only in worker memory (FR-20). |
 | LLM extraction | OpenAI Chat Completions + Instructor | Same API in both modes: Groq `openai/gpt-oss-120b` (cloud), Qwen 2.5 7B on a local server (local) | Masked input (NFR-04); schema check (FR-24); re-masked output (FR-21); NFR-19. |
-| Cloud STT | OpenAI multipart transcription | Groq `whisper-large-v3` (free tier) | Demos only (A-04); no speakers (FR-18). |
+| Cloud STT | OpenAI multipart transcription | Groq `whisper-large-v3` (free tier) | Demos only (A-04); fallback when the remote service is unreachable; no speakers (FR-18). |
+| Remote GPU service | HTTPS jobs API over a tunnel; audio in, segments and speaker turns out | pyannote.audio does not fit the free cloud instance | Optional, cloud mode only; Groq fallback when unreachable (FR-18); demos only (A-04). |
 | Jira Cloud | REST v3 JSON, Basic auth | Official API | Priority, account ID, parent (FR-32, FR-33); `export_ref` idempotency (FR-35); backoff (FR-36). |
 
 **Effect on components:** Pydantic validates every boundary; job state in PostgreSQL survives Redis restarts (FR-45, FR-46); no unmasked text is stored or sent (FR-20, NFR-04).
@@ -613,7 +615,7 @@ Process 0 is Epilogos with five external entities (Admin also has Member flows; 
 | Viewer | Credentials; list & shared-meeting requests | Shared transcript, items, decisions, media stream |
 | Admin | Jira settings; role updates | Connection test result; user list |
 | Jira Cloud | Issue keys; project users; errors/rate limits | Issue requests; user searches; connection tests |
-| Cloud STT/LLM | Timestamped segments; JSON items | Audio chunks; masked transcript only (FR-21) |
+| Cloud STT/LLM | Timestamped segments; speaker turns (remote service only); JSON items | Audio chunks; masked transcript only (FR-21) |
 
 #### 5.3.2 Level 1
 
@@ -643,12 +645,12 @@ Decomposes Process 3.0 into seven pipeline subprocesses.
 |---|---|---|---|
 | 3.1 Schedule | Prioritize interrupted over queued jobs, resolve checkpoint, track 3 retries | Jobs/checkpoints (D4) | Status/attempts/error (D4); resume point → 3.2 |
 | 3.2 Audio | Extract 16 kHz mono WAV via FFmpeg (chunked in cloud) | Job; media (D3) | Audio (D3); checkpoint (D4); audio → 3.3/3.4 |
-| 3.3 Transcribe | faster-whisper (local) or cloud STT segments | Audio; cloud segments | Raw segments → 3.4 (local) or 3.5 (cloud); chunks → cloud |
-| 3.4 Diarize (local) | pyannote.audio speaker alignment | Audio; segments; hint (D2) | Turns (D4); labelled raw segments → 3.5 |
+| 3.3 Transcribe | faster-whisper (local); remote service or Groq STT (cloud) | Audio; cloud segments | Raw segments → 3.4, or → 3.5 without speaker labels; chunks → cloud |
+| 3.4 Diarize | pyannote.audio speaker alignment, locally or on the remote service (cloud) | Audio; segments; hint (D2) | Turns (D4); labelled raw segments → 3.5 |
 | 3.5 Mask text | Irreversibly mask sensitive data | Raw segments | Masked segments/speakers (D5); checkpoint (D4) |
 | 3.6 Extract | Chunked masked transcript → local LLM server or cloud LLM (Groq) | Masked text (D5); cloud items | Masked chunks → cloud; raw JSON → 3.7 |
 | 3.7 Validate | Re-mask LLM text, schema check, default Medium | Raw JSON | `pending` items/decisions (D6); checkpoint (D4) |
 
-**Balancing & guarantees:** Inputs and outputs match Process 3.0 (`D4*` repeats D4). Unmasked text stays in memory from 3.3 to 3.5 and 3.7 re-masks outputs (FR-20, FR-21); crashes before masking repeat transcription, later ones resume from checkpoints (FR-45, FR-46); cloud mode skips 3.4 (FR-18).
+**Balancing & guarantees:** Inputs and outputs match Process 3.0 (`D4*` repeats D4). Unmasked text stays in memory from 3.3 to 3.5 and 3.7 re-masks outputs (FR-20, FR-21); crashes before masking repeat transcription, later ones resume from checkpoints (FR-45, FR-46); cloud mode skips 3.4 when the remote service is unreachable (FR-18).
 
 ---
