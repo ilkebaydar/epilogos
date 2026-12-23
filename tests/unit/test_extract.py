@@ -688,6 +688,18 @@ def test_extract_keeps_similar_titles_with_different_assignees_apart(
         ("Review frontend PR", "Review backend PR"),
         ("Fix bug", "Fix login bug"),
         ("Add replication lag update to M4K review", "Own replication lag escalations"),
+        # PR #96 review: same assignee, one word swapped, Jaccard 0.75 or more.
+        (
+            "Send the weekly sales report to the finance team by Monday",
+            "Send the weekly sales report to the marketing team by Monday",
+        ),
+        (
+            "Write integration tests for the user login API endpoint",
+            "Write integration tests for the user signup API endpoint",
+        ),
+        ("Schedule customer demo meeting for team A", "Schedule customer demo meeting for team B"),
+        # No Latin letters or digits: no words to compare.
+        ("Проверить отчёт", "Написать тесты"),
     ],
 )
 def test_extract_keeps_different_tasks_that_share_some_words_apart(
@@ -696,3 +708,13 @@ def test_extract_keeps_different_tasks_that_share_some_words_apart(
     result = _extract_two_chunks(monkeypatch, [_item(first, "Ali")], [_item(second, "Ali")])
 
     assert [item.title for item in result.action_items] == [first, second]
+
+
+def test_extract_merges_the_same_title_without_latin_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = _extract_two_chunks(
+        monkeypatch, [_item("Проверить отчёт", "Ali")], [_item("проверить  отчёт.", "Ali")]
+    )
+
+    assert [item.title for item in result.action_items] == ["Проверить отчёт"]
