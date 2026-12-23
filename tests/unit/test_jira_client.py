@@ -703,3 +703,284 @@ def test_auth_failure_on_duplicate_check_hints_at_the_token_and_permissions(
     assert "secret-token" not in message
     assert not create_route.called
     assert _cloud_mode == []  # not a transient error: no retry
+
+
+# --- Error paths of the Jira client (WBS-12.4: coverage of the missed branches) ---
+
+
+def _connection_result(
+    myself: httpx.Response, project: httpx.Response | None = None
+) -> JiraTestResult:
+    cfg = _sample_config()
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{_SITE}/rest/api/3/myself").mock(return_value=myself)
+        if project is not None:
+            mock.get(f"{_SITE}/rest/api/3/project/EPI").mock(return_value=project)
+        return jira_client.test_connection(cfg)
+
+
+def test_test_connection_reports_forbidden_credentials() -> None:
+    result = _connection_result(httpx.Response(403))
+    assert result.ok is False
+    assert "403" in result.message
+
+
+def test_test_connection_reports_other_credential_check_errors() -> None:
+    result = _connection_result(httpx.Response(500))
+    assert result.ok is False
+    assert "HTTP 500" in result.message
+    assert "verifying credentials" in result.message
+
+
+@pytest.mark.parametrize("status_code", [403, 500])
+def test_test_connection_reports_project_check_errors_other_than_404(status_code: int) -> None:
+    result = _connection_result(
+        httpx.Response(200, json={"accountId": "acc-1"}), httpx.Response(status_code)
+    )
+    assert result.ok is False
+    assert f"HTTP {status_code}" in result.message
+    assert "'EPI'" in result.message
+
+
+def test_test_connection_reports_a_non_json_project_answer() -> None:
+    result = _connection_result(
+        httpx.Response(200, json={"accountId": "acc-1"}), httpx.Response(200, text="<html>")
+    )
+    assert result.ok is False
+    assert "non-JSON" in result.message
+
+
+def test_test_connection_accepts_a_project_without_an_issue_type_list() -> None:
+    result = _test_against({"key": "EPI", "issueTypes": "not-a-list"}, _sample_config())
+    assert result.ok is True
+    assert result.issue_types == []
+
+
+def test_search_users_reports_a_network_error() -> None:
+    with respx.mock() as mock:
+        mock.get(f"{_SITE}/rest/api/3/user/assignable/search").mock(
+            side_effect=httpx.ConnectError("DNS lookup failed")
+        )
+        with pytest.raises(JiraClientError, match="ConnectError"):
+            jira_client.search_users(_sample_config(), "alice")
+
+
+@pytest.mark.parametrize(
+    ("response", "message"),
+    [
+        (httpx.Response(200, text="<html>"), "non-JSON"),
+        (httpx.Response(200, json={"users": []}), "unexpected user search payload"),
+    ],
+)
+def test_search_users_rejects_unexpected_answers(response: httpx.Response, message: str) -> None:
+    with respx.mock() as mock:
+        mock.get(f"{_SITE}/rest/api/3/user/assignable/search").mock(return_value=response)
+        with pytest.raises(JiraClientError, match=message):
+            jira_client.search_users(_sample_config(), "alice")
+
+
+def test_search_users_skips_malformed_entries() -> None:
+    with respx.mock() as mock:
+        mock.get(f"{_SITE}/rest/api/3/user/assignable/search").mock(
+            return_value=httpx.Response(
+                200,
+                json=["not-a-dict", {"displayName": "No Id"}, {"accountId": "acc-1"}],
+            )
+        )
+        users = jira_client.search_users(_sample_config(), "a")
+    assert users == [JiraUser(account_id="acc-1", display_name="acc-1", email=None)]
+
+
+def test_search_users_stub_returns_every_stub_user_for_an_empty_query(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_ENV", "development")
+    get_settings.cache_clear()
+    try:
+        users = jira_client.search_users(_sample_config(), "  ")
+    finally:
+        monkeypatch.setenv("APP_ENV", "test")
+        get_settings.cache_clear()
+    assert [u.account_id for u in users] == ["stub-user-1", "stub-user-2"]
+
+
+def _no_existing_issue(mock: respx.MockRouter) -> None:
+    mock.get(f"{_SITE}/rest/api/3/search/jql").mock(
+        return_value=httpx.Response(200, json={"issues": []})
+    )
+
+
+def test_create_issue_retries_a_post_that_could_not_reach_jira_fr36(
+    _cloud_mode: list[float],
+) -> None:
+    with respx.mock() as mock:
+        _no_existing_issue(mock)
+        create_route = mock.post(f"{_SITE}/rest/api/3/issue").mock(
+            side_effect=[httpx.ConnectError("reset"), httpx.Response(201, json={"key": "EPI-20"})]
+        )
+        key = _create(_sample_config())
+    assert key == "EPI-20"
+    assert create_route.call_count == 2
+    assert len(_cloud_mode) == 1
+
+
+def test_create_issue_gives_up_when_jira_stays_unreachable_fr36(
+    _cloud_mode: list[float],
+) -> None:
+    with respx.mock() as mock:
+        _no_existing_issue(mock)
+        create_route = mock.post(f"{_SITE}/rest/api/3/issue").mock(
+            side_effect=httpx.ConnectError("reset")
+        )
+        with pytest.raises(JiraClientError, match="Could not reach Jira site"):
+            _create(_sample_config())
+    assert create_route.call_count == jira_client.MAX_CREATE_RETRIES + 1
+    assert len(_cloud_mode) == jira_client.MAX_CREATE_RETRIES
+
+
+def test_rejected_create_names_the_fields_but_not_their_values(
+    _cloud_mode: list[float],
+) -> None:
+    errors = {"priority": "Priority 'Urgent-Secret' is invalid", "assignee": "acc-secret"}
+    with respx.mock() as mock:
+        _no_existing_issue(mock)
+        mock.post(f"{_SITE}/rest/api/3/issue").mock(
+            return_value=httpx.Response(400, json={"errors": errors})
+        )
+        with pytest.raises(JiraClientError) as exc_info:
+            _create(_sample_config())
+    message = str(exc_info.value)
+    assert message.endswith("(HTTP 400). Fields: assignee, priority.")
+    assert "Urgent-Secret" not in message and "acc-secret" not in message
+    assert _cloud_mode == []
+
+
+@pytest.mark.parametrize(
+    "response",
+    [httpx.Response(400, text="Bad Request"), httpx.Response(400, json={"errors": {}})],
+)
+def test_rejected_create_without_field_errors_has_no_field_hint(
+    _cloud_mode: list[float], response: httpx.Response
+) -> None:
+    with respx.mock() as mock:
+        _no_existing_issue(mock)
+        mock.post(f"{_SITE}/rest/api/3/issue").mock(return_value=response)
+        with pytest.raises(JiraClientError) as exc_info:
+            _create(_sample_config())
+    assert str(exc_info.value) == "Jira rejected issue creation (HTTP 400)."
+
+
+@pytest.mark.parametrize(
+    ("response", "message"),
+    [
+        (httpx.Response(201, text="created"), "non-JSON"),
+        (httpx.Response(201, json={"id": "10001"}), "did not include an issue key"),
+    ],
+)
+def test_create_issue_rejects_an_answer_without_a_key(
+    _cloud_mode: list[float], response: httpx.Response, message: str
+) -> None:
+    with respx.mock() as mock:
+        _no_existing_issue(mock)
+        mock.post(f"{_SITE}/rest/api/3/issue").mock(return_value=response)
+        with pytest.raises(JiraClientError, match=message):
+            _create(_sample_config())
+
+
+def test_duplicate_check_network_error_is_retried_before_creating_fr35(
+    _cloud_mode: list[float],
+) -> None:
+    with respx.mock() as mock:
+        search_route = mock.get(f"{_SITE}/rest/api/3/search/jql").mock(
+            side_effect=[httpx.ConnectError("reset"), httpx.Response(200, json={"issues": []})]
+        )
+        mock.post(f"{_SITE}/rest/api/3/issue").mock(
+            return_value=httpx.Response(201, json={"key": "EPI-21"})
+        )
+        key = _create(_sample_config())
+    assert key == "EPI-21"
+    assert search_route.call_count == 2
+
+
+def test_non_json_duplicate_check_never_creates_an_issue_fr35(
+    _cloud_mode: list[float],
+) -> None:
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{_SITE}/rest/api/3/search/jql").mock(
+            return_value=httpx.Response(200, text="<html>")
+        )
+        create_route = mock.post(f"{_SITE}/rest/api/3/issue").mock(
+            return_value=httpx.Response(201, json={"key": "EPI-22"})
+        )
+        with pytest.raises(JiraClientError, match="non-JSON"):
+            _create(_sample_config())
+    assert not create_route.called
+
+
+@pytest.mark.parametrize(
+    ("project", "expected"),
+    [
+        (httpx.ConnectError("reset"), {"name": "Sub-task"}),
+        (httpx.Response(200, text="<html>"), {"name": "Sub-task"}),
+        (httpx.Response(200, json={"issueTypes": "none"}), {"name": "Sub-task"}),
+        (
+            httpx.Response(200, json={"issueTypes": [{"name": "Task", "subtask": False}]}),
+            {"name": "Sub-task"},
+        ),
+        (
+            httpx.Response(200, json={"issueTypes": [{"name": "Alt görev", "subtask": True}]}),
+            {"name": "Alt görev"},
+        ),
+        (
+            httpx.Response(200, json={"issueTypes": [{"id": "10003", "subtask": True}]}),
+            {"id": "10003"},
+        ),
+    ],
+)
+def test_subtask_issue_type_lookup_and_its_fallbacks_ac47(
+    _cloud_mode: list[float], project: object, expected: dict[str, str]
+) -> None:
+    import json
+
+    with respx.mock() as mock:
+        _no_existing_issue(mock)
+        route = mock.get(f"{_SITE}/rest/api/3/project/EPI")
+        if isinstance(project, Exception):
+            route.mock(side_effect=project)
+        else:
+            route.mock(return_value=project)
+        create_route = mock.post(f"{_SITE}/rest/api/3/issue").mock(
+            return_value=httpx.Response(201, json={"key": "EPI-23"})
+        )
+        _create(_sample_config(), parent_key="EPI-12")
+    body = json.loads(create_route.calls[0].request.content)["fields"]
+    assert body["issuetype"] == expected
+
+
+@pytest.mark.parametrize(
+    ("parent_key", "expected"),
+    [(None, {"name": "Task"}), ("EPI-12", {"name": "Sub-task"})],
+)
+def test_issue_payload_picks_the_issue_type_when_none_is_given(
+    parent_key: str | None, expected: dict[str, str]
+) -> None:
+    payload = jira_client._build_issue_payload(
+        _sample_config(),
+        summary="S",
+        description="",
+        priority="High",
+        assignee_account_id=" acc-1 ",
+        parent_key=parent_key,
+        label="epilogos-x",
+    )
+    fields = payload["fields"]
+    assert fields["issuetype"] == expected
+    assert fields["assignee"] == {"accountId": "acc-1"}
+    assert fields["description"]["content"] == [{"type": "paragraph", "content": []}]
+
+
+def test_backoff_ignores_a_retry_after_header_that_is_not_a_number() -> None:
+    response = httpx.Response(429, headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"})
+    assert jira_client._compute_backoff_seconds(0, response) == jira_client._compute_backoff_seconds(
+        0, None
+    )
