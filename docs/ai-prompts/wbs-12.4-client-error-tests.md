@@ -1,5 +1,5 @@
 # AI log — wbs-12.4-client-error-tests
-Member: İlke Başak Baydar · WBS: 12.4 · Branch: `feat/wbs-12.4-client-error-tests` · PR: <link when opened>
+Member: İlke Başak Baydar · WBS: 12.4 · Branch: `feat/wbs-12.4-client-error-tests` · PR: #95
 
 Planned: W9 (2026-12-21 – 2026-12-24) · Delivered: 2026-12-23
 
@@ -56,4 +56,4 @@ they passed on the first run; there is no failing-test commit for this branch.
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-23 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 48 | 17,054 | 3,974,839 / 77,435 | n/a | sum of the `usage` fields of the 21 API calls after the P0 prompt (19:26), from the session transcript; the context summary call is not in the transcript and not counted | #… |
+| 2026-12-23 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 74 | 24,460 | 4,865,140 / 83,350 | n/a | sum of the `usage` fields of the 31 API calls from the P0 prompt (19:26) to opening the PR, from the session transcript; the context summary call is not in the transcript and not counted | #95 |
