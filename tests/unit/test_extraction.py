@@ -208,6 +208,14 @@ def test_few_shot_example_keeps_in_meeting_discussion_out_of_action_items() -> N
     assert all(item.assignee_name for item in parsed.action_items)
 
 
+def test_planning_example_shows_an_answered_question_that_is_not_a_task() -> None:
+    # "Should I check X?" answered in the meeting came back as a "Check X" task (2026-12-23).
+    transcript, parsed = _example_with_in_meeting_discussion()
+
+    assert "should i check" in transcript
+    assert not any(item.title.lower().startswith("check") for item in parsed.action_items)
+
+
 def test_planning_example_is_the_last_one_before_the_real_transcript() -> None:
     # A 7B local model copied a short final example into its answer; the planning example,
     # closest to a real sprint meeting, stays last.
