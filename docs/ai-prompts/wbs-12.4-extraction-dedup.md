@@ -1,5 +1,5 @@
 # AI log — wbs-12.4-extraction-dedup
-Member: İlke Başak Baydar · WBS: 12.4 · Branch: `feat/wbs-12.4-extraction-dedup` · PR: <link when opened>
+Member: İlke Başak Baydar · WBS: 12.4 · Branch: `feat/wbs-12.4-extraction-dedup` · PR: #96
 
 Planned: W9 (2026-12-21 – 2026-12-24) · Delivered: 2026-12-23
 
@@ -47,4 +47,4 @@ answered "Should I check...?" question with no item in the expected output. No n
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-23 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 68 | 20,361 | 1,994,932 / 60,644 | n/a | Claude Code session file (session `57934e8c`, opened for this branch): `usage` of all 30 responses from 2026-12-23T20:27:27Z (P1) to 20:42:46Z (token count); this table row itself is not counted | <#> |
+| 2026-12-23 | İlke Başak Baydar | 12.4 | Claude Code / claude-opus-5-5 | 68 | 20,361 | 1,994,932 / 60,644 | n/a | Claude Code session file (session `57934e8c`, opened for this branch): `usage` of all 30 responses from 2026-12-23T20:27:27Z (P1) to 20:42:46Z (token count); this table row itself is not counted | #96 |
