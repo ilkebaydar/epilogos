@@ -64,9 +64,10 @@ def test_both_production_secrets_are_declared(web: dict) -> None:
     assert {"SECRET_KEY", "JIRA_ENCRYPTION_KEY"} <= env(web).keys()
 
 
-def test_remote_diarization_is_set_by_hand_in_the_dashboard(web: dict) -> None:
+def test_the_gpu_computer_is_set_by_hand_in_the_dashboard(web: dict) -> None:
     # WBS-12.4: the tunnel address changes and the token is a secret, so neither is in the file.
-    for key in ("DIARIZATION_URL", "DIARIZATION_TOKEN"):
+    # Transcription there is switched on by hand too, once the computer runs.
+    for key in ("DIARIZATION_URL", "DIARIZATION_TOKEN", "REMOTE_TRANSCRIPTION"):
         assert env(web)[key] == {"key": key, "sync": False}, key
 
 
