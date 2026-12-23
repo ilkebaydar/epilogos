@@ -1,5 +1,5 @@
 # AI log — wbs-11.2-cloud-speakers-ui
-Member: Muhammed Yunus Doğru · WBS: 11.2 · PR: #…
+Member: Muhammed Yunus Doğru · WBS: 11.2 · PR: #94
 
 **Roles in this work**
 - Yunus: directed the work; reviewed every result; approved every commit, push, PR, review and merge.
@@ -57,4 +57,4 @@ Member: Muhammed Yunus Doğru · WBS: 11.2 · PR: #…
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-23 | Muhammed Yunus Doğru | 11.2 | Claude Code / claude-opus-5-5 | 174 | 62951 | 14679025 / 214299 | $5.91 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-23 20:12 (UTC+3) minus the 2026-12-23 02:00 reading (total 188130770 − 173174321 = 14956449). Same session also covered approving #85, opening #88, the WBS-12.4 docs PR #89 with its D1/D3 updates, and approving #93 (counted here, not again elsewhere) | #… |
+| 2026-12-23 | Muhammed Yunus Doğru | 11.2 | Claude Code / claude-opus-5-5 | 174 | 62951 | 14679025 / 214299 | $5.91 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-23 20:12 (UTC+3) minus the 2026-12-23 02:00 reading (total 188130770 − 173174321 = 14956449). Same session also covered approving #85, opening #88, the WBS-12.4 docs PR #89 with its D1/D3 updates, and approving #93 (counted here, not again elsewhere) | #94 |
