@@ -142,8 +142,9 @@
         showMessage('The meetings could not be loaded: ' + await errorMessage(res));
       } else {
         const list = await res.json();
+        // Queued: its position; running: the stages it runs (progress bar); failed: where.
         const fetched = await Promise.all(list
-          .filter((m) => m.job_status === 'queued' || m.job_status === 'failed')
+          .filter((m) => isActive(m.job_status) || m.job_status === 'failed')
           .map((m) => fetchJob(m).catch(() => null)));
         if (seq !== loadSeq) return;
         meetings = list.sort((a, b) => String(b.uploaded_at).localeCompare(String(a.uploaded_at)));
