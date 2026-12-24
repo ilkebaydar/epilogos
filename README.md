@@ -8,8 +8,8 @@ tokens, passwords, e-mail addresses) before anything is stored or sent to a lang
 then extracts action items and decisions. You review the items beside the transcript and the
 recording, edit, approve or reject them, and export the approved ones to Jira Cloud in one click.
 
-Live: **https://epilogos.onrender.com** (free plan: the first request after a quiet period takes
-about a minute, see [Deployment](#deployment)).
+Live: **https://epilogos.onrender.com** (free plan: the first request after a quiet period is slow,
+see [Deployment](#deployment)).
 
 ![The meeting list](docs/ui-polish/wbs-11.1-ui-polish/after-meetings-1280.png)
 
@@ -26,8 +26,8 @@ Requirement ids refer to [`docs/RequirementsSpec.md`](docs/RequirementsSpec.md).
   silent renewal; the first Admin is created at setup (FR-01, FR-02). One role per user: Admin,
   Member or Viewer; only Admins change roles, and Viewers can read but not upload, edit, approve,
   reject, export or rename speakers (FR-03, FR-05, FR-06, FR-07).
-- **Upload:** MP4, MKV or WAV, up to 1 GB and 90 minutes, with a title, a date and an optional
-  speaker count; anything else is rejected naming the rule (FR-07, FR-08, FR-09).
+- **Upload:** MP4, MKV or WAV, up to 1 GB and 90 minutes, with a title, an optional date (the
+  upload date by default) and, where speakers are labelled, an optional speaker count; anything else is rejected naming the rule (FR-07, FR-08, FR-09).
 - **Background processing:** jobs run in a queue with status and queue position, a failed stage is
   retried up to 3 times, a failed job can be re-submitted, and after a restart a job continues
   from its last checkpoint, ahead of the queued ones (FR-10–FR-14, FR-45, FR-46).
@@ -40,8 +40,9 @@ Requirement ids refer to [`docs/RequirementsSpec.md`](docs/RequirementsSpec.md).
 - **Review:** separate lists for action items and decisions; edit, approve or reject; states are
   kept, and exported items cannot change (FR-25–FR-28).
 - **Jira Cloud:** an Admin sets up and tests the connection, and the token is stored encrypted
-  (FR-04, FR-29, FR-30). One click exports every approved item as a task or as sub-tasks of a
-  parent issue, with an assignee picked from the project's users; the Jira key is kept, a second
+  (FR-04, FR-29, FR-30). One click exports every approved item with the configured issue type
+  (Task by default) or as sub-tasks of a parent issue, with an optional assignee picked from the
+  project's users; the Jira key is kept, a second
   export creates no duplicates, and Jira errors are retried (FR-31–FR-36).
 - **Meetings and playback:** a meeting list (Admins see all, others their own and shared ones);
   the recording plays beside the transcript, a click on a line jumps there, and the current line
@@ -54,8 +55,8 @@ Requirement ids refer to [`docs/RequirementsSpec.md`](docs/RequirementsSpec.md).
 
 Epilogos is one FastAPI application (Python 3.11) that serves both the REST API under `/api`
 (OpenAPI at `/docs`) and the server-rendered pages. A Celery worker runs the processing jobs; Redis
-only carries the job id, and the job state and checkpoints live in PostgreSQL, so a lost message or
-a restart loses no work. The worker is the only part that calls the speech and language models;
+only carries the job id, and the job state and checkpoints live in PostgreSQL, so after a lost message or
+a restart a job continues from its last checkpoint. The worker is the only part that calls the speech and language models;
 only the API calls Jira, during export. The full design is in
 [`docs/DesignSpec.md`](docs/DesignSpec.md); the data model and interfaces are in
 [`docs/CONTRACTS.md`](docs/CONTRACTS.md).
@@ -68,7 +69,7 @@ only the API calls Jira, during export. The full design is in
 | Background jobs | Celery with Redis as the broker; one queue, one job at a time | `app/workers/` |
 | Speech pipeline | FFmpeg, then speech-to-text and speaker labels by inference mode | `app/pipeline/` |
 | Masking and extraction | Rule-based masking; an OpenAI-compatible client with Instructor for schema-validated output | `app/pipeline/masking.py`, `app/pipeline/extract.py`, `app/services/llm_client.py` |
-| Jira | Jira Cloud REST API v3; the token is encrypted with Fernet | `app/services/jira_client.py`, `app/services/export_service.py` |
+| Jira | Jira Cloud REST API v3; the token is encrypted with Fernet | `app/services/jira_client.py`, `app/services/export_service.py`, `app/core/crypto.py` |
 
 ## Inference modes
 
@@ -76,12 +77,12 @@ only the API calls Jira, during export. The full design is in
 
 | Mode | What it needs | What leaves the server |
 |---|---|---|
-| `stub` (default) | Nothing. Deterministic fake transcript, speakers and items; used by CI and the tests | Nothing |
-| `cloud` (used for the demo) | An OpenAI-compatible provider: `INFERENCE_API_BASE`, `INFERENCE_API_KEY`, `STT_MODEL`, `LLM_MODEL` (Groq `whisper-large-v3` and `openai/gpt-oss-120b` by default) | The audio goes to the speech-to-text provider; only masked transcript text goes to the language model |
+| `stub` (default) | Nothing. Deterministic fake transcript, speakers and items; used by CI and the tests | Nothing; the Jira calls are simulated too |
+| `cloud` (used for the demo) | An OpenAI-compatible provider: `INFERENCE_API_BASE`, `INFERENCE_API_KEY`, `STT_MODEL`, `LLM_MODEL` (`.env.example` points at Groq with `whisper-large-v3` and `openai/gpt-oss-120b`) | The audio goes to the speech-to-text provider; only masked transcript text goes to the language model |
 | `local` | `pip install -e ".[local]"` (faster-whisper, pyannote.audio), `HF_TOKEN` for the pyannote models, `LOCAL_WHISPER_MODEL`, `LOCAL_WHISPER_DEVICE`, `DIARIZATION_DEVICE`, and an OpenAI-compatible language model server you run yourself (for example Ollama) at `INFERENCE_API_BASE` | Masked transcript text, to your own language model server. The models are downloaded from Hugging Face on first use |
 
-In every mode, exporting sends the approved items (already masked) to the Jira Cloud site the
-Admin has configured.
+In cloud and local mode, exporting sends the approved items (already masked) to the Jira Cloud
+site the Admin has configured.
 
 **Remote speech service (optional, cloud mode).** `scripts/diarize_server.py` can run on another
 computer (for example a team member's GPU machine) to add speaker labels, and optionally to
@@ -122,7 +123,7 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 Needs Docker with Compose v2.
 
 ```bash
-cp .env.example .env          # then set SECRET_KEY in .env
+cp .env.example .env          # then set SECRET_KEY in .env: Compose does not start without it
 docker compose up --build
 ```
 
@@ -132,14 +133,14 @@ http://localhost:8000/docs).
 
 ### Without Docker
 
-Needs Python 3.11, FFmpeg on the `PATH`, PostgreSQL 16 and Redis 7 (for example
-`docker compose up -d postgres redis`, which also creates the test database).
+Needs Python 3.11 or newer, FFmpeg on the `PATH`, PostgreSQL 16 and Redis 7.
 
 ```bash
+cp .env.example .env          # set SECRET_KEY; DATABASE_URL and REDIS_URL point at your servers
+docker compose up -d postgres redis   # optional: PostgreSQL and Redis in Docker, with the test database
 python -m venv .venv
 source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"       # add the "local" extra for local mode: ".[dev,local]"
-cp .env.example .env          # set SECRET_KEY; DATABASE_URL and REDIS_URL point at your servers
 alembic upgrade head
 uvicorn app.main:app --reload
 ```
@@ -167,8 +168,9 @@ Further Admins are promoted from the Users page.
 ## Tests
 
 The tests always run in `stub` mode and ignore `.env`, so no API key is used. Unit tests need no
-database; the others use the `epilogos_test` database on the PostgreSQL server in `DATABASE_URL`
-(Docker Compose creates it), and each test is rolled back.
+database; the others use the `epilogos_test` database (Docker Compose creates it) on the
+PostgreSQL server at `localhost:5432`, or on the server in the `DATABASE_URL` environment variable,
+and roll back each test.
 
 ```bash
 ruff check .
@@ -177,15 +179,17 @@ pytest tests/integration tests/security    # PostgreSQL
 pytest tests/acceptance tests/e2e -rs      # Gherkin scenarios AC-01 to AC-56, and the end-to-end test
 ```
 
-Scenarios that need FFmpeg are skipped where it is missing; `-rs` lists every skip and its reason.
-With Docker Compose they can also run inside the API container, which has FFmpeg:
+Scenarios that need FFmpeg or Node.js are skipped where they are missing; `-rs` lists every skip
+and its reason. With Docker Compose the tests can also run inside the API container, which has
+FFmpeg:
 
 ```bash
 docker compose exec api pytest tests/acceptance tests/e2e -rs
 ```
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs ruff, all test groups and a
-coverage gate of 70 % on every pull request to `project-template` and `main`.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs ruff, checks
+`docker-compose.yml`, runs all test groups with FFmpeg installed and enforces 70 % line coverage, on
+every push and pull request to `project-template` and `main`.
 
 ## Deployment
 
@@ -199,7 +203,8 @@ Live: **https://epilogos.onrender.com**
 
 Free-plan limits:
 - The web service has 512 MB and 0.1 CPU for the API and the worker together, and sleeps after
-  15 minutes without requests; the next request wakes it, which takes about a minute. A job that
+  15 minutes without requests; the next request wakes it, which takes a while (42 seconds when
+  checked on 24 December). A job that
   was interrupted continues from its last checkpoint.
 - Recordings are kept on the instance's temporary disk (`/tmp/media`) and are lost on every
   restart, redeploy or wake. Transcripts and items stay in PostgreSQL.
