@@ -16,7 +16,7 @@
 
   const initials = (email) => email.slice(0, 2).toUpperCase();
   const avatar = (email) => el('span', {
-    class: 'flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-sm font-semibold text-indigo-700',
+    class: 'flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-100 text-sm font-semibold text-brand-700',
   }, initials(email));
 
   function showShareError(text) {
@@ -29,12 +29,12 @@
       el('span', { class: 'flex-1' }, el('span', { class: 'font-medium' }, email), extra), action);
   }
 
-  const roleText = (role) => (role ? el('span', { class: 'text-slate-500' }, ` · ${role}`) : null);
+  const roleText = (role) => (role ? el('span', { class: 'text-stone-500' }, ` · ${role}`) : null);
 
   function shareRow(share) {
     const stop = el('button', {
       type: 'button',
-      class: 'rounded-lg border border-slate-300 px-3 py-1 text-sm font-medium hover:bg-slate-50 disabled:opacity-50',
+      class: 'rounded-lg border border-stone-300 px-3 py-1 text-sm font-medium hover:bg-stone-50 disabled:opacity-50',
     }, 'Stop sharing');
     stop.addEventListener('click', async () => {
       stop.disabled = true;
@@ -58,8 +58,8 @@
     // MeetingOut has no owner role, so the owner's role is shown only to the owner.
     const isMe = meeting.owner_email === me.email;
     const owner = person(meeting.owner_email,
-      isMe ? el('span', { class: 'text-slate-500' }, ' (you) · ', me.role) : null,
-      el('span', { class: 'rounded-full bg-slate-100 px-3 py-1 text-sm text-slate-600' }, 'Owner'));
+      isMe ? el('span', { class: 'text-stone-500' }, ' (you) · ', me.role) : null,
+      el('span', { class: 'rounded-full bg-stone-100 px-3 py-1 text-sm text-stone-600' }, 'Owner'));
     const res = await apiFetch(`${base}/shares`);
     if (!res.ok) {
       $('share-list').replaceChildren(owner);

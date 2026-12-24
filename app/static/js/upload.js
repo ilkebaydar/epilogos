@@ -78,22 +78,27 @@
     const ext = extension(file.name).toUpperCase() || '?';
     const bad = !result.ok;
     return el('div', {
-      class: 'flex items-center gap-4 rounded-xl border px-4 py-3 '
-        + (bad ? 'border-rose-200 bg-rose-50/60' : 'border-slate-200'),
+      class: 'flex items-center gap-4 rounded-xl border bg-white px-4 py-3 '
+        + (bad ? 'border-red-200 bg-red-50/60' : 'border-stone-200'),
     },
     el('span', {
       class: 'flex h-12 w-12 shrink-0 items-center justify-center rounded-lg text-sm font-semibold '
-        + (bad ? 'bg-rose-100 text-rose-700' : 'bg-indigo-50 text-indigo-700'),
+        + (bad ? 'bg-red-100 text-red-700' : 'bg-brand-50 text-brand-700'),
     }, ext.slice(0, 4)),
     el('div', { class: 'min-w-0 flex-1' },
       el('p', { class: 'truncate font-medium' }, file.name),
       bad
-        ? el('p', { class: 'text-sm text-rose-700' }, 'Rejected — ', el('strong', {}, result.rule), ': ', result.message)
-        : el('p', { class: 'text-sm text-slate-500' }, result.details)),
+        ? el('p', { class: 'text-sm text-red-700' }, 'Rejected — ', el('strong', {}, result.rule), ': ', result.message)
+        : el('p', { class: 'text-sm text-stone-600' }, result.details)),
     el('span', {
       class: 'rounded-full px-3 py-1 text-sm font-medium '
-        + (bad ? 'bg-rose-100 text-rose-700' : 'bg-emerald-50 text-emerald-700'),
+        + (bad ? 'bg-red-100 text-red-700' : 'bg-emerald-50 text-emerald-800'),
     }, bad ? 'Rejected' : '✓ Valid'));
+  }
+
+  function showDropNote(text) {
+    $('drop-note').textContent = text ? 'ⓘ ' + text : '';
+    $('drop-note').hidden = !text;
   }
 
   async function takeFiles(files) {
@@ -102,25 +107,20 @@
     const seq = ++pickSeq;
     selected = null;
     $('form-error').hidden = true;
-    $('file-list').replaceChildren(el('p', { class: 'text-sm text-slate-500' }, 'Checking the file…'));
+    // One recording per upload: of several dropped files only the last one is kept.
+    showDropNote(droppedFilesNote(list.length));
+    const file = list[list.length - 1];
+    $('file-list').replaceChildren(el('p', { class: 'text-sm text-stone-600' }, 'Checking the file…'));
     setState({ isBusy: true });
-    let picked = null;
-    const cards = [];
+    let result;
     try {
-      for (const file of list) {
-        let result = await check(file);
-        if (result.ok && picked) {
-          result = { ok: false, rule: 'one file', message: 'upload one recording at a time.' };
-        }
-        if (result.ok) picked = file;
-        cards.push(card(file, result));
-      }
+      result = await check(file);
     } finally {
       if (seq === pickSeq) setState({ isBusy: false });
     }
     if (seq !== pickSeq) return; // a newer pick replaced this one
-    selected = picked;
-    $('file-list').replaceChildren(...cards);
+    selected = result.ok ? file : null;
+    $('file-list').replaceChildren(card(file, result));
     if (selected && !$('title').value.trim()) {
       $('title').value = selected.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ');
     }
@@ -136,12 +136,12 @@
   });
   zone.addEventListener('dragover', (e) => {
     e.preventDefault();
-    if (canPick()) zone.classList.add('bg-indigo-50');
+    if (canPick()) zone.classList.add('bg-brand-50');
   });
-  zone.addEventListener('dragleave', () => zone.classList.remove('bg-indigo-50'));
+  zone.addEventListener('dragleave', () => zone.classList.remove('bg-brand-50'));
   zone.addEventListener('drop', (e) => {
     e.preventDefault();
-    zone.classList.remove('bg-indigo-50');
+    zone.classList.remove('bg-brand-50');
     if (canPick()) takeFiles(e.dataTransfer.files);
   });
   $('file-input').addEventListener('change', (e) => {

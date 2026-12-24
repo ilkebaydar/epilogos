@@ -103,21 +103,21 @@ function initReview() {
   const base = `/api/meetings/${encodeURIComponent(meetingId)}`;
 
   const STATE_CHIP = {
-    exported: 'bg-indigo-50 text-indigo-700',
+    exported: 'bg-brand-50 text-brand-700',
     approved: 'bg-emerald-100 text-emerald-800',
-    pending: 'bg-slate-100 text-slate-600',
-    rejected: 'bg-rose-100 text-rose-700',
+    pending: 'bg-stone-100 text-stone-600',
+    rejected: 'bg-red-100 text-red-700',
   };
   const PRIORITY_CHIP = {
-    High: 'bg-rose-100 text-rose-700', Medium: 'bg-amber-100 text-amber-800', Low: 'bg-sky-100 text-sky-800',
+    High: 'bg-red-100 text-red-700', Medium: 'bg-amber-100 text-amber-800', Low: 'bg-sky-100 text-sky-800',
   };
-  const LABEL = 'block text-sm font-semibold uppercase tracking-wide text-slate-500';
-  const INPUT = 'w-full rounded-lg border border-slate-300 bg-white px-4 py-2 focus:border-indigo-500 '
-    + 'focus:outline-none focus:ring-2 focus:ring-indigo-200';
+  const LABEL = 'block text-sm font-semibold uppercase tracking-wide text-stone-500';
+  const INPUT = 'w-full rounded-[10px] border border-stone-300 bg-white px-4 py-2 focus:border-brand-700 '
+    + 'focus:outline-none focus:ring-2 focus:ring-brand-100';
   // Keeps its height when empty: a note that appears on blur must not move the button being clicked.
   const NOTE = 'mt-1 min-h-[1.25rem] text-sm';
   const BUTTON = 'rounded-lg border px-4 py-2 font-medium disabled:opacity-50 ';
-  const PLAIN_BUTTON = BUTTON + 'border-slate-300 bg-white hover:bg-slate-50';
+  const PLAIN_BUTTON = BUTTON + 'border-stone-300 bg-white hover:bg-stone-50';
 
   let role;
   let siteUrl = '';
@@ -195,8 +195,8 @@ function initReview() {
   function issueKey(key, text = key) {
     const url = issueUrl(siteUrl, key);
     return url
-      ? el('a', { href: url, target: '_blank', rel: 'noopener', class: 'font-medium text-indigo-700 hover:underline' }, text)
-      : el('span', { class: 'font-medium text-indigo-700' }, key);
+      ? el('a', { href: url, target: '_blank', rel: 'noopener', class: 'font-medium text-brand-700 hover:underline' }, text)
+      : el('span', { class: 'font-medium text-brand-700' }, key);
   }
 
   function labelled(text, control, ...more) {
@@ -210,7 +210,7 @@ function initReview() {
     return fieldGrid(
       labelled('Priority', el('span', { class: `rounded-md px-3 py-1 font-semibold ${PRIORITY_CHIP[item.priority] || ''}` }, item.priority)),
       labelled('Jira assignee', el('span', { class: 'break-words' }, item.assignee_name || (item.jira_account_id ? 'Jira user' : 'Unassigned')),
-        note && el('p', { class: 'mt-1 text-sm text-slate-500' }, note)),
+        note && el('p', { class: 'mt-1 text-sm text-stone-500' }, note)),
       labelled('Parent issue', item.parent_issue_key || '— (task)'));
   }
 
@@ -236,7 +236,7 @@ function initReview() {
     function paintParent() {
       const { ok, key } = parseParentKey(parent.value);
       parent.setAttribute('aria-invalid', String(!ok));
-      parentNote.className = `${NOTE} ${ok ? 'text-slate-500' : 'text-rose-700'}`;
+      parentNote.className = `${NOTE} ${ok ? 'text-stone-500' : 'text-red-700'}`;
       if (!ok) parentNote.textContent = 'Enter an issue key such as EPI-12, or leave it empty.';
       else parentNote.textContent = key ? `Created as a sub-task of ${key}.` : '';
       return ok;
@@ -290,13 +290,13 @@ function initReview() {
       'aria-controls': `${uid}-list`, 'aria-describedby': `${uid}-note`,
     });
     const list = el('ul', { id: `${uid}-list`, role: 'listbox', 'aria-label': 'Jira users' });
-    const status = el('p', { role: 'status', class: 'px-3 py-2 text-sm text-slate-500' });
+    const status = el('p', { role: 'status', class: 'px-3 py-2 text-sm text-stone-500' });
     const popup = el('div', {
       hidden: true,
-      class: 'absolute inset-x-0 top-full z-10 mt-1 max-h-72 overflow-auto rounded-lg border border-slate-200 bg-white p-2 shadow-xl',
+      class: 'absolute inset-x-0 top-full z-10 mt-1 max-h-72 overflow-auto rounded-lg border border-stone-200 bg-white p-2 shadow-xl',
     }, status, list);
     popup.addEventListener('mousedown', (e) => e.preventDefault()); // keep the focus in the input
-    const note = el('p', { id: `${uid}-note`, class: NOTE + ' text-slate-500' });
+    const note = el('p', { id: `${uid}-note`, class: NOTE + ' text-stone-500' });
 
     function paint() {
       input.value = chosen.assignee_name || (chosen.jira_account_id ? 'Jira user' : '');
@@ -324,7 +324,7 @@ function initReview() {
       active = index;
       [...list.children].forEach((li, i) => {
         li.setAttribute('aria-selected', String(i === active));
-        li.classList.toggle('bg-indigo-50', i === active);
+        li.classList.toggle('bg-brand-50', i === active);
       });
       if (active < 0) return input.removeAttribute('aria-activedescendant');
       input.setAttribute('aria-activedescendant', list.children[active].id);
@@ -341,11 +341,11 @@ function initReview() {
       status.textContent = message;
       status.hidden = !message;
       list.replaceChildren(...rows.map((row, i) => {
-        const li = el('li', { id: `${uid}-option-${i}`, role: 'option', class: 'cursor-pointer rounded-md px-3 py-2 hover:bg-indigo-50' },
+        const li = el('li', { id: `${uid}-option-${i}`, role: 'option', class: 'cursor-pointer rounded-md px-3 py-2 hover:bg-brand-50' },
           row.text
-            ? el('span', { class: 'text-slate-600' }, row.text)
+            ? el('span', { class: 'text-stone-600' }, row.text)
             : [el('span', { class: row.suggested ? 'font-semibold' : '' }, row.name),
-              el('span', { class: 'text-sm text-slate-500' }, row.suggested ? ` · suggested from “${spoken}”` : row.email && ` · ${row.email}`)]);
+              el('span', { class: 'text-sm text-stone-600' }, row.suggested ? ` · suggested from “${spoken}”` : row.email && ` · ${row.email}`)]);
         li.addEventListener('click', () => choose(row));
         return li;
       }));
@@ -417,11 +417,11 @@ function initReview() {
   }
 
   function cardShell(item, ...content) {
-    const error = el('p', { role: 'alert', hidden: true, class: 'mt-3 text-sm text-rose-700' });
+    const error = el('p', { role: 'alert', hidden: true, class: 'mt-3 text-sm text-red-700' });
     const faded = item.state === 'rejected';
     const node = el('li', {
       tabindex: '-1', 'data-item-id': item.id, 'data-state': item.state,
-      class: `rounded-xl border border-slate-200 p-6 focus:outline-none ${faded ? 'bg-slate-50' : 'bg-white'}`,
+      class: `rounded-2xl border border-stone-200 p-6 shadow-sm focus:outline-none ${faded ? 'bg-stone-50' : 'bg-white'}`,
     }, ...content, error);
     return {
       node,
@@ -443,13 +443,13 @@ function initReview() {
     const rejected = item.state === 'rejected';
     const fields = item.state === 'pending' && actions.length
       ? editableFields(item, (patch) => enqueue(item.id, () => patchItem(item.id, patch))) : null;
-    const title = el('h3', { class: `min-w-0 break-words text-lg font-semibold ${rejected ? 'text-slate-500 line-through' : ''}` }, item.title);
-    const description = el('p', { class: 'mt-1 whitespace-pre-line break-words text-slate-600' }, item.description);
+    const title = el('h3', { class: `min-w-0 break-words text-lg font-semibold ${rejected ? 'text-stone-500 line-through' : ''}` }, item.title);
+    const description = el('p', { class: 'mt-1 whitespace-pre-line break-words text-stone-600' }, item.description);
 
     const buttons = {
       edit: () => el('button', { type: 'button', class: PLAIN_BUTTON, onclick: () => openEditor(item.id) }, '✎ Edit'),
       reject: () => el('button', {
-        type: 'button', class: BUTTON + 'border-rose-300 bg-white text-rose-700 hover:bg-rose-50', onclick: () => act(item.id, 'reject'),
+        type: 'button', class: BUTTON + 'border-red-300 bg-white text-red-700 hover:bg-red-50', onclick: () => act(item.id, 'reject'),
       }, 'Reject'),
       approve: () => el('button', {
         type: 'button', class: BUTTON + 'border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800', onclick: () => act(item.id, 'approve'),
@@ -461,10 +461,10 @@ function initReview() {
         el('div', { class: 'flex shrink-0 items-center gap-3' }, stateChip(item),
           item.jira_issue_key && issueKey(item.jira_issue_key, `${item.jira_issue_key} ↗`))),
       description,
-      rejected ? el('p', { class: 'mt-1 text-sm text-slate-500' }, 'Kept in the list, not exported.')
+      rejected ? el('p', { class: 'mt-1 text-sm text-stone-500' }, 'Kept in the list, not exported.')
         : fields ? fields.node : readOnlyFields(item),
       actions.length > 0 && el('div', { class: 'mt-4 flex flex-wrap items-center justify-between gap-3' },
-        el('p', { class: 'text-sm text-slate-500' }, item.state === 'approved' ? 'Editing an approved item sets it back to pending.' : ''),
+        el('p', { class: 'text-sm text-stone-500' }, item.state === 'approved' ? 'Editing an approved item sets it back to pending.' : ''),
         el('div', { class: 'ml-auto flex gap-3' }, ...actions.map((a) => buttons[a]()))));
     card.sync = (next, force) => {
       title.textContent = next.title;
@@ -483,7 +483,7 @@ function initReview() {
     const description = el('textarea', { id: `${uid}-description`, rows: '3', class: INPUT + ' mt-1' });
     description.value = item.description;
     const fields = editableFields(item, (patch) => Object.assign(draft, patch));
-    const save = el('button', { type: 'submit', class: BUTTON + 'border-indigo-700 bg-indigo-700 text-white hover:bg-indigo-800' }, 'Save');
+    const save = el('button', { type: 'submit', class: BUTTON + 'border-brand-700 bg-brand-700 text-white hover:bg-brand-800' }, 'Save');
     const cancel = el('button', { type: 'button', class: PLAIN_BUTTON, onclick: () => rebuildCard(findItem(item.id)) }, 'Cancel');
 
     const form = el('form', { novalidate: true, 'aria-label': `Edit “${item.title}”` },
@@ -492,7 +492,7 @@ function initReview() {
       el('label', { for: description.id, class: LABEL + ' mt-3' }, 'Description'), description,
       fields.node,
       el('div', { class: 'mt-4 flex flex-wrap items-center justify-between gap-3' },
-        el('p', { class: 'text-sm text-slate-500' }, item.state === 'approved' ? 'Saving sets this item back to pending.' : ''),
+        el('p', { class: 'text-sm text-stone-500' }, item.state === 'approved' ? 'Saving sets this item back to pending.' : ''),
         el('div', { class: 'ml-auto flex gap-3' }, cancel, save)));
     const card = cardShell(item, form);
     card.editing = true;
@@ -546,7 +546,7 @@ function initReview() {
     const empty = jobStatus === 'completed' ? 'No action items were found in this meeting.'
       : 'Action items appear here when the meeting has been processed.';
     $('review-items').replaceChildren(...(items.length
-      ? items.map((i) => cards.get(i.id).node) : [el('li', { class: 'text-slate-500' }, empty)]));
+      ? items.map((i) => cards.get(i.id).node) : [el('li', { class: 'text-stone-500' }, empty)]));
     renderSummary();
   }
 
@@ -566,8 +566,8 @@ function initReview() {
     $('review-decisions').replaceChildren(...(decisions.length
       ? decisions.map((d) => el('li', { class: 'py-4' },
         el('p', { class: 'break-words font-semibold' }, d.statement),
-        el('p', { class: 'mt-1 break-words text-sm text-slate-600' }, d.rationale ? `Rationale: ${d.rationale}` : 'No rationale given.')))
-      : [el('li', { class: 'py-4 text-slate-500' }, jobStatus === 'completed'
+        el('p', { class: 'mt-1 break-words text-sm text-stone-600' }, d.rationale ? `Rationale: ${d.rationale}` : 'No rationale given.')))
+      : [el('li', { class: 'py-4 text-stone-500' }, jobStatus === 'completed'
         ? 'No decisions were found in this meeting.' : 'Decisions appear here when the meeting has been processed.')]));
   }
 
@@ -583,7 +583,7 @@ function initReview() {
     const colours = kind === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-amber-300 bg-amber-100 text-amber-900';
     box.className = `mb-6 flex flex-wrap items-center justify-between gap-4 rounded-lg border px-5 py-4 ${colours}`;
     const retry = withRetry && el('button', {
-      id: 'review-retry', type: 'button', class: PLAIN_BUTTON + ' text-slate-900', onclick: exportApproved,
+      id: 'review-retry', type: 'button', class: PLAIN_BUTTON + ' text-stone-900', onclick: exportApproved,
     }, '↻ Retry the export');
     box.replaceChildren(el('div', { class: 'min-w-0 flex-1 break-words' }, ...content), ...(retry ? [retry] : []));
     box.hidden = false;
@@ -669,7 +669,7 @@ function initReview() {
         showPageError('The action items could not be loaded: ' + err.message);
       }),
       getJson(`${base}/decisions`).then(renderDecisions).catch((err) => {
-        $('review-decisions').replaceChildren(el('li', { class: 'py-4 text-rose-700' }, 'The decisions could not be loaded: ' + err.message));
+        $('review-decisions').replaceChildren(el('li', { class: 'py-4 text-red-700' }, 'The decisions could not be loaded: ' + err.message));
       }),
     ]);
   }

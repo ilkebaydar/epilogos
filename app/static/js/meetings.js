@@ -8,8 +8,8 @@
 (function initMeetingList() {
   const $ = (id) => document.getElementById(id);
   const POLL_MS = 5000;
-  const TAB_ON = ['border-indigo-600', 'text-indigo-700'];
-  const TAB_OFF = ['border-transparent', 'text-slate-600'];
+  const TAB_ON = ['border-brand-700', 'text-brand-700'];
+  const TAB_OFF = ['border-transparent', 'text-stone-600'];
 
   let me = null;
   let meetings = [];
@@ -57,7 +57,7 @@
     if (job.status === 'failed' && me.role !== 'Viewer') {
       const button = el('button', {
         type: 'button',
-        class: 'rounded-lg border border-slate-300 px-3 py-1 text-sm font-medium hover:bg-slate-50 disabled:opacity-50',
+        class: 'rounded-lg border border-stone-300 px-3 py-1 text-sm font-medium hover:bg-stone-50 disabled:opacity-50',
       }, '↻ Re-submit');
       button.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -80,13 +80,13 @@
       ? 'You'
       : el('span', { class: 'flex flex-wrap items-center gap-2' }, m.owner_email,
         me.role === 'Admin' ? null
-          : el('span', { class: 'rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700' }, 'Shared'));
-    const tr = el('tr', { class: 'cursor-pointer hover:bg-slate-50', 'data-meeting-id': m.id },
+          : el('span', { class: 'rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-700' }, 'Shared'));
+    const tr = el('tr', { class: 'cursor-pointer hover:bg-stone-50', 'data-meeting-id': m.id },
       el('td', { class: 'px-4 py-4 font-medium' }, el('a', { href, class: 'hover:underline' }, m.title)),
-      el('td', { class: 'px-4 py-4' }, formatDate(m.meeting_date)),
-      el('td', { class: 'px-4 py-4 text-slate-500' }, formatDateTime(m.uploaded_at)),
+      el('td', { class: 'whitespace-nowrap px-4 py-4' }, formatDate(m.meeting_date)),
+      el('td', { class: 'whitespace-nowrap px-4 py-4 text-stone-600' }, formatDateTime(m.uploaded_at)),
       el('td', { class: 'px-4 py-4' }, owner),
-      el('td', { class: 'px-4 py-4 text-slate-500' }, itemsText(m)),
+      el('td', { class: 'px-4 py-4 text-stone-500' }, itemsText(m)),
       el('td', { class: 'px-4 py-4' }, statusCell(m)));
     tr.addEventListener('click', (e) => {
       if (!e.target.closest('a, button')) window.location.assign(href);

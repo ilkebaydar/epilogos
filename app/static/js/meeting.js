@@ -2,8 +2,8 @@
 'use strict';
 
 (function initTabs() {
-  const ON = ['border-indigo-600', 'text-indigo-700'];
-  const OFF = ['border-transparent', 'text-slate-600'];
+  const ON = ['border-brand-700', 'text-brand-700'];
+  const OFF = ['border-transparent', 'text-stone-600'];
   const tabs = document.querySelectorAll('[role="tab"][data-tab]');
   function show(name) {
     tabs.forEach((tab) => {

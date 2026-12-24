@@ -25,22 +25,22 @@
     if (select.value === user.role) return cell.replaceChildren();
     const save = el('button', {
       type: 'button',
-      class: 'rounded-lg bg-indigo-700 px-3 py-1 text-sm font-medium text-white hover:bg-indigo-800 disabled:opacity-50',
+      class: 'rounded-lg bg-brand-700 px-3 py-1 text-sm font-medium text-white hover:bg-brand-800 disabled:opacity-50',
     }, 'Save');
     save.addEventListener('click', () => confirmChange(user, select.value, row));
-    cell.replaceChildren(el('span', { class: 'mr-3 text-sm text-slate-500' }, `${user.role} → ${select.value}`), save);
+    cell.replaceChildren(el('span', { class: 'mr-3 text-sm text-stone-500' }, `${user.role} → ${select.value}`), save);
   }
 
   function row(user) {
     const select = el('select', {
-      class: 'rounded-lg border border-slate-300 px-3 py-2 disabled:opacity-60', 'aria-label': `Role of ${user.email}`,
+      class: 'rounded-lg border border-stone-300 px-3 py-2 disabled:opacity-60', 'aria-label': `Role of ${user.email}`,
     }, ...ROLES.map((r) => el('option', { value: r, selected: r === user.role }, r)));
     const tr = el('tr', { 'data-user-id': user.id },
       el('td', { class: 'px-4 py-4' },
         el('span', { class: 'font-medium' }, user.email),
-        user.id === me.id ? el('span', { class: 'ml-2 text-sm text-slate-500' }, '(you)') : null),
+        user.id === me.id ? el('span', { class: 'ml-2 text-sm text-stone-500' }, '(you)') : null),
       el('td', { class: 'px-4 py-4' }, select),
-      el('td', { class: 'px-4 py-4 text-slate-500' }, formatDateTime(user.created_at).slice(0, 10)),
+      el('td', { class: 'px-4 py-4 text-stone-500' }, formatDateTime(user.created_at).slice(0, 10)),
       el('td', { class: 'px-4 py-4', 'data-change': '' }));
     select.addEventListener('change', () => changeCell(tr, user, select));
     return tr;

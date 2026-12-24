@@ -122,9 +122,9 @@ function skipTo(now, delta, duration) {
 }
 
 const SPEAKER_COLORS = [
-  ['text-indigo-700', 'bg-indigo-500'], ['text-sky-700', 'bg-sky-500'],
+  ['text-brand-700', 'bg-brand-700'], ['text-sky-700', 'bg-sky-500'],
   ['text-amber-700', 'bg-amber-500'], ['text-emerald-700', 'bg-emerald-500'],
-  ['text-rose-700', 'bg-rose-500'], ['text-violet-700', 'bg-violet-500'],
+  ['text-red-700', 'bg-red-500'], ['text-violet-700', 'bg-violet-500'],
 ];
 
 function speakerColor(index) {
@@ -144,7 +144,7 @@ function initTranscript() {
   const $ = (id) => document.getElementById(id);
   const meetingId = $('meeting').dataset.meetingId;
   const base = '/api/meetings/' + encodeURIComponent(meetingId);
-  const ACTIVE = ['bg-indigo-50', 'ring-1', 'ring-indigo-200'];
+  const ACTIVE = ['bg-brand-50', 'shadow-[inset_3px_0_0_#8C1A2E]'];
 
   let segments = [];
   let colors = new Map(); // speaker id → [text class, dot class]
@@ -169,7 +169,7 @@ function initTranscript() {
   function buildPlayer() {
     const video = el('video', {
       controls: true, preload: 'metadata', playsinline: true,
-      class: 'w-full rounded-xl bg-slate-900', src: base + '/media',
+      class: 'w-full rounded-xl bg-stone-900', src: base + '/media',
       'aria-label': 'Meeting recording',
     });
     video.addEventListener('loadedmetadata', () => {
@@ -223,7 +223,7 @@ function initTranscript() {
     video.addEventListener('seeked', () => highlight(video.currentTime * 1000, false));
 
     const skip = (delta) => () => { video.currentTime = skipTo(video.currentTime, delta, video.duration); };
-    const button = 'rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-slate-50';
+    const button = 'rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-stone-50';
     $('player-box').replaceChildren(
       video,
       el('div', { class: 'mt-3 flex gap-2' },
@@ -235,12 +235,12 @@ function initTranscript() {
 
   // --- transcript (FR-16–FR-18, FR-40) ---
   function lineFor(segment, index) {
-    const [textClass] = colors.get(segment.speaker_id) || ['text-slate-700'];
+    const [textClass] = colors.get(segment.speaker_id) || ['text-stone-700'];
     const text = textParts(segment.masked_text).map((part) => (part.masked
       ? el('span', { class: 'mx-0.5 rounded border border-dashed border-amber-400 bg-amber-50 px-1.5 text-amber-900' }, part.text)
       : part.text));
     const body = [
-      el('span', { class: 'font-mono text-sm text-slate-500' },
+      el('span', { class: 'font-mono text-sm text-stone-600' },
         formatTime(segment.start_ms) + ' – ' + formatTime(segment.end_ms)),
       el('span', {},
         segment.speaker_name ? el('span', { class: 'block font-semibold ' + textClass }, segment.speaker_name) : null,
@@ -250,7 +250,7 @@ function initTranscript() {
     if (!player) return el('li', { 'data-index': index }, el('div', { class: layout }, body));
     return el('li', { 'data-index': index },
       el('button', {
-        type: 'button', class: layout + ' hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500',
+        type: 'button', class: layout + ' hover:bg-stone-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-700',
         onclick: () => {
           if (!player) return;
           player.currentTime = seekSeconds(segment);
@@ -298,7 +298,7 @@ function initTranscript() {
     const [, dotClass] = colors.get(speaker.id);
     const row = el('li', { class: 'flex flex-wrap items-center gap-3 py-3' });
     const dot = el('span', { class: 'h-3 w-3 shrink-0 rounded-sm ' + dotClass, 'aria-hidden': 'true' });
-    const button = 'rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-slate-50';
+    const button = 'rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-stone-50';
 
     function view() {
       row.replaceChildren(dot,
@@ -309,10 +309,10 @@ function initTranscript() {
     function edit() {
       const input = el('input', {
         type: 'text', value: speaker.name, maxlength: '100', 'aria-label': 'New name for ' + speaker.name,
-        class: 'min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200',
+        class: 'min-w-0 flex-1 rounded-lg border border-stone-300 px-3 py-1.5 focus:border-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-100',
       });
-      const error = el('p', { class: 'w-full text-sm text-rose-700', role: 'alert', hidden: true });
-      const saveButton = el('button', { type: 'button', class: 'rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50' }, 'Save');
+      const error = el('p', { class: 'w-full text-sm text-red-700', role: 'alert', hidden: true });
+      const saveButton = el('button', { type: 'button', class: 'rounded-lg bg-brand-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-800 disabled:opacity-50' }, 'Save');
       const cancelButton = el('button', { type: 'button', class: button + ' disabled:opacity-50' }, 'Cancel');
       let saving = false;
       const lock = (on) => {

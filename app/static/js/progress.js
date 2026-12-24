@@ -3,19 +3,82 @@
 // stage_attempts counts attempts made (at most 4 per stage: first try + 3 retries, CONTRACTS §2.7);
 // checkpoints lists the stages whose checkpoint is saved (FR-45).
 // Re-submit: POST /api/meetings/{id}/job/resubmit → 202 JobStatusOut (Admin, Member).
+// The rules at the top are pure (tested in Node); the page code runs only in a browser.
 'use strict';
 
-(function initProgress() {
+// What the running stage does, in one sentence (the "now running" card).
+const STAGE_SENTENCES = {
+  preprocessing: 'Extracting the audio from the recording',
+  transcribing: 'Turning speech into text',
+  diarizing: 'Telling the speakers apart',
+  masking: 'Hiding e-mail addresses, keys and passwords',
+  extracting: 'Finding the action items and decisions',
+};
+
+function stageSentence(stage) {
+  return STAGE_SENTENCES[stage] || stageLabel(stage);
+}
+
+// What the next stage will do, as the line under the sentence.
+const NEXT_LINES = {
+  preprocessing: 'preprocessing extracts the audio from the recording',
+  transcribing: 'transcribing turns speech into timestamped text',
+  diarizing: 'diarizing tells the speakers apart',
+  masking: 'masking removes e-mail addresses, keys and tokens before anything is stored',
+  extracting: 'extracting finds the action items and decisions',
+};
+
+// jobStages: JobStatusOut.stages (the stages this job runs, in order).
+function nextStageLine(jobStages, current) {
+  const stages = Array.isArray(jobStages) && jobStages.length ? jobStages : RUNNING_STAGES;
+  const at = stages.indexOf(current);
+  const next = at < 0 ? undefined : stages[at + 1];
+  return next
+    ? `Next: ${NEXT_LINES[next] || next}.`
+    : 'Next: the transcript and the items are ready for your review.';
+}
+
+// "45 s", "2 min 14 s", "1 h 3 min"
+function elapsedText(ms) {
+  const s = Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0;
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ${s % 60} s`;
+  return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+}
+
+// How long the current stage has been running, from the job's last update (clock skew → 0 s).
+function runningFor(updatedAtIso, nowMs) {
+  return elapsedText(nowMs - Date.parse(updatedAtIso));
+}
+
+// The line that changes in the card while the job runs (not under prefers-reduced-motion).
+const ROTATING_LINES = [
+  "The meeting was long enough. Waiting for its notes shouldn't be.",
+  "We're doing the boring part so you don't have to.",
+  "You can leave this page. We'll let you know when it's ready.",
+  'AI does the first draft. You get the final say on every item.',
+];
+const ROTATE_MS = 6000;
+
+function nextLineIndex(i, count) {
+  return (i + 1) % count;
+}
+
+function initProgress() {
   const $ = (id) => document.getElementById(id);
   const root = $('progress');
   const meetingId = root.dataset.meetingId;
   const POLL_MS = 3000;
   const ORDER = ['queued', ...RUNNING_STAGES, 'completed'];
   const MAX_ATTEMPTS = Number($('attempt-info').dataset.maxAttempts);
+  const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   let lastUpdate = null; // null while not polling
   let timer = null;
   let pollSeq = 0; // only the newest poll may write state
+  let runningSince = null; // JobStatusOut.updated_at of the running stage
+  let lineIndex = 0;
+  let meetingTitle = null;
 
   function setDot(li, state, number) {
     const dot = li.querySelector('[data-dot]');
@@ -23,20 +86,20 @@
     dot.className = 'flex h-10 w-10 items-center justify-center rounded-full border-2 font-semibold ';
     label.className = 'mt-2 font-medium ';
     if (state === 'done') {
-      dot.className += 'border-indigo-600 bg-indigo-600 text-white';
+      dot.className += 'border-brand-700 bg-brand-700 text-white';
       dot.textContent = '✓';
     } else if (state === 'current') {
-      dot.className += 'border-indigo-600 bg-white text-indigo-700 ring-4 ring-indigo-100';
+      dot.className += 'stage-pulse border-brand-700 bg-white text-brand-700';
       dot.textContent = number;
-      label.className += 'text-indigo-700';
+      label.className += 'font-semibold text-brand-700';
     } else if (state === 'failed') {
-      dot.className += 'border-rose-600 bg-rose-600 text-white';
+      dot.className += 'border-red-700 bg-red-700 text-white';
       dot.textContent = '✕';
-      label.className += 'text-rose-700';
+      label.className += 'text-red-700';
     } else {
-      dot.className += 'border-slate-300 text-slate-400';
+      dot.className += 'border-stone-300 text-stone-500';
       dot.textContent = number;
-      label.className += 'text-slate-500';
+      label.className += 'text-stone-600';
     }
   }
 
@@ -47,7 +110,7 @@
     if (!slot) return;
     const saved = (job.checkpoints || []).includes(li.dataset.stage);
     slot.textContent = state !== 'done' ? '' : saved ? 'checkpoint saved' : 'no checkpoint';
-    slot.className = 'text-sm ' + (saved ? 'font-medium text-emerald-700' : 'text-slate-500');
+    slot.className = 'text-sm ' + (saved ? 'font-medium text-emerald-800' : 'text-stone-600');
   }
 
   const retries = (n) => `${n} ${n === 1 ? 'retry' : 'retries'}`;
@@ -80,6 +143,53 @@
     });
   }
 
+  // Writes only when the line changed: #now-line is aria-live, and the poll runs every 3 s.
+  function renderLine() {
+    const text = `“${ROTATING_LINES[lineIndex]}”`;
+    if ($('now-line').textContent === text) return;
+    $('now-line').textContent = text;
+    $('now-dots').replaceChildren(...ROTATING_LINES.map((_, i) => el('span', {
+      class: 'h-1.5 w-1.5 rounded-full ' + (i === lineIndex ? 'bg-brand-700' : 'bg-stone-300'),
+    })));
+  }
+
+  function showRunningFor() {
+    $('now-running-for').textContent = runningSince ? runningFor(runningSince, Date.now()) : '';
+  }
+
+  // The one card on top: running stage, queue position, or how the job ended.
+  function renderNow(job, attempts) {
+    const running = RUNNING_STAGES.includes(job.status);
+    $('now-card').hidden = !running;
+    runningSince = running ? job.updated_at : null;
+    if (running) {
+      $('now-sentence').textContent = stageSentence(job.status);
+      $('now-attempt').textContent = `attempt ${attempts || 1} of ${MAX_ATTEMPTS}`;
+      $('now-next').textContent = nextStageLine(job.stages, job.status);
+      showRunningFor();
+      renderLine();
+    }
+
+    $('queued-panel').hidden = job.status !== 'queued';
+    $('queue-position').textContent = Number.isInteger(job.queue_position) ? job.queue_position : '–';
+
+    $('failed-panel').hidden = job.status !== 'failed';
+    if (job.status === 'failed') {
+      $('failed-title').textContent = job.failed_stage
+        ? `Processing stopped at ${job.failed_stage}` : 'Processing stopped';
+      const used = attempts > 1 ? ` after ${retries(attempts - 1)}` : '';
+      const message = (job.error_message || '').trim();
+      const what = message
+        ? message.charAt(0).toUpperCase() + message.slice(1) + (/[.!?]$/.test(message) ? '' : '.')
+        : (job.failed_stage ? `The ${job.failed_stage} stage failed${used}.` : 'The job failed.');
+      $('failed-message').textContent = what
+        + ' The upload is kept, so you can try again without uploading.';
+    }
+
+    $('completed-panel').hidden = job.status !== 'completed';
+    $('completed-title').textContent = (meetingTitle || 'The meeting') + ' is ready';
+  }
+
   function render(job) {
     $('status-chip').replaceChildren(statusChip(job));
     renderStepper(job);
@@ -89,7 +199,9 @@
     $('overall-percent').textContent = percent;
     $('overall-progress').style.width = percent + '%';
     $('overall-track').setAttribute('aria-valuenow', String(percent));
-    $('overall-progress').classList.toggle('bg-rose-500', job.status === 'failed');
+    $('overall-progress').classList.toggle('bg-red-700', job.status === 'failed');
+    $('overall-progress').classList.toggle('bg-brand-700', job.status !== 'failed');
+    $('overall-progress').classList.toggle('progress-stripes', RUNNING_STAGES.includes(job.status));
 
     const stage = job.status === 'failed' ? job.failed_stage : job.status;
     const attempts = (job.stage_attempts || {})[stage];
@@ -99,17 +211,7 @@
     } else {
       $('attempt-info').replaceChildren();
     }
-
-    $('queued-panel').hidden = job.status !== 'queued';
-    $('queue-position').textContent = Number.isInteger(job.queue_position) ? job.queue_position : '–';
-
-    $('failed-panel').hidden = job.status !== 'failed';
-    if (job.status === 'failed') {
-      const used = attempts > 1 ? ` after ${retries(attempts - 1)}` : '';
-      const where = job.failed_stage ? `The ${job.failed_stage} stage failed${used}` : 'The job failed';
-      $('failed-message').textContent = '⚠ ' + where + (job.error_message ? ': ' + job.error_message : '.');
-    }
-    $('completed-panel').hidden = job.status !== 'completed';
+    renderNow(job, attempts);
   }
 
   function showRefreshInfo() {
@@ -120,7 +222,17 @@
     const s = Math.round((Date.now() - lastUpdate) / 1000);
     $('refresh-info').textContent = `Status refreshed automatically · last update ${s} s ago`;
   }
-  setInterval(showRefreshInfo, 1000);
+  setInterval(() => {
+    showRefreshInfo();
+    showRunningFor();
+  }, 1000);
+
+  // The line changes every 6 s while the card is shown, unless less motion is asked for.
+  setInterval(() => {
+    if ($('now-card').hidden || lessMotion.matches) return;
+    lineIndex = nextLineIndex(lineIndex, ROTATING_LINES.length);
+    renderLine();
+  }, ROTATE_MS);
 
   function showError(text) {
     $('load-error').textContent = text;
@@ -187,8 +299,12 @@
   });
 
   getMeeting(meetingId).then((m) => {
+    meetingTitle = m.title;
     $('meeting-title').textContent = m.title;
     $('crumb-title').textContent = m.title;
+    $('completed-title').textContent = m.title + ' is ready';
     document.title = m.title + ' · Epilogos';
   }).catch(() => {}).finally(poll);
-})();
+}
+
+if (typeof document !== 'undefined') initProgress();
