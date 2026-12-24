@@ -104,9 +104,39 @@ real `.env`):**
 - Noted for the PR: the consent and notification limitations describe PR #100 and #101, which are
   not merged yet, and the document links need PR #102.
 
+### P3 — 2026-12-24 · Claude Code (claude-opus-5-5), the setup guide and the logo
+
+Prompt, word for word (`README_setup_draft.md` attached):
+
+> Add the attached README_setup_draft.md to #103 (docs/freeze-readme):
+> 1. The logo block replaces the "# Epilogos" line at the top.
+> 2. "Set it up" goes after "Inference modes" and before "Run it locally"; add it to Contents.
+> 3. The team decided not to detail local mode now. Replace section "3. Local mode with Ollama" with
+>    one short paragraph: local mode runs speech-to-text, speaker labels and the language model on your
+>    own computer. It needs Python 3.11+, FFmpeg, Ollama with a small model (e.g. qwen2.5:7b, since
+>    the 120B cloud model does not fit), and a Hugging Face token for pyannote. The variables are in
+>    .env.example. Keep the table row, pointing to this paragraph.
+> 4. Check that every anchor in the new section exists (#settings-env, #the-first-admin, …) and
+>    renders on GitHub, including the dark-mode logo.
+> Commit as Yunus with the message "docs: add the setup guide and the logo to the README"; in the AI
+> log say the setup text was written by Enes (keep his wording) and you only shortened section 3 and
+> fixed links. Push to the same branch.
+
+**Result:** the "Set it up" section and the logo block were written by Enes (Mehmet Enes Tekgöz) and
+are kept in his wording. Claude Code only placed them, replaced section 3 ("Local mode with Ollama")
+with the one paragraph from the prompt (the table row still points to it), added "Set it up" to the
+Contents line and checked the links.
+
+**Checks:** all 16 `#` links in the README resolve to a heading (GitHub's anchor rule applied to the
+headings as GitHub's Markdown API renders them; no two headings share a name), including
+`#settings-env`, `#the-first-admin`, `#inference-modes`, `#deployment` and the four step anchors;
+the relative links `.env.example` and `render.yaml` exist. GitHub keeps the `<picture>` with the
+dark-mode `<source>` (it wraps it in `themed-picture`); both logos are paths only, no fonts.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
 | 2026-12-24 | Muhammed Yunus Doğru | freeze | Antigravity CLI / Gemini (default model) | 40065 | 34710 (thinking_tokens 33464; total_tokens 74775) | 69730 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | #103 |
 | 2026-12-24 | Muhammed Yunus Doğru | freeze | Claude Code / claude-opus-5-5 | 198 | 58204 | 20201147 / 262274 | $7.30 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 14:38 (UTC+3) minus the 12:09 reading (total 295706130 − 275184307 = 20521823). Same session also covered opening PR #102, merging PR #89, stopping the demo and moving the demo files | #103 |
+| 2026-12-24 | Muhammed Yunus Doğru | freeze | Claude Code / claude-opus-5-5 | 20 | 8440 | 2497647 / 18348 | $0.82 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session --json`, session `fef264da`, read 2026-12-24 17:36 (UTC+3) minus the 17:35 reading (total 29222913 − 26698458 = 2524455). P3, read before the commit | #103 |

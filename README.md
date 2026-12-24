@@ -1,4 +1,9 @@
-# Epilogos
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="app/static/img/logo-dark.svg">
+    <img src="app/static/img/logo.svg" alt="Epilogos" width="360">
+  </picture>
+</h1>
 
 [![CI](https://github.com/ilkebaydar/epilogos/actions/workflows/ci.yml/badge.svg?branch=project-template)](https://github.com/ilkebaydar/epilogos/actions/workflows/ci.yml?query=branch%3Aproject-template)
 
@@ -14,8 +19,8 @@ see [Deployment](#deployment)).
 ![The meeting list](docs/ui-polish/wbs-11.1-ui-polish/after-meetings-1280.png)
 
 **Contents:** [Features](#features) · [Architecture](#architecture) ·
-[Inference modes](#inference-modes) · [Run it locally](#run-it-locally) · [Tests](#tests) ·
-[Deployment](#deployment) · [Documents](#documents) · [Team](#team) ·
+[Inference modes](#inference-modes) · [Set it up](#set-it-up) · [Run it locally](#run-it-locally) ·
+[Tests](#tests) · [Deployment](#deployment) · [Documents](#documents) · [Team](#team) ·
 [Known limitations](#known-limitations)
 
 ## Features
@@ -95,6 +100,97 @@ transcribe as well. Settings, names only:
   if it is off or fails
 
 The remote service receives the audio.
+
+## Set it up
+
+Pick what you want to run. Every path starts the same way:
+
+```bash
+git clone https://github.com/ilkebaydar/epilogos.git
+cd epilogos
+cp .env.example .env
+```
+
+| I want to… | Mode | Follow |
+|---|---|---|
+| look around, no keys and no models | `stub` | [1. Try it](#1-try-it-stub-mode) |
+| process real recordings with a hosted provider | `cloud` | [2. Cloud mode](#2-cloud-mode-on-your-computer) |
+| keep the audio and the models on my computer | `local` | [3. Local mode](#3-local-mode-with-ollama) |
+| put it on a public address | `cloud` | [4. Render](#4-deploy-your-own-copy-on-render) |
+
+Two values in `.env` are needed on every path. The commands that generate them are under
+[Settings](#settings-env):
+
+- `SECRET_KEY`: at least 32 characters
+- `JIRA_ENCRYPTION_KEY`: a Fernet key. The app starts without it in development, but a Jira
+  connection cannot be saved. Keep the same key: a stored Jira token cannot be read with another one.
+
+Keys and passwords belong only in `.env` or in the Render dashboard, never in a commit.
+
+### 1. Try it (stub mode)
+
+Set the two values above and leave `INFERENCE_MODE=stub`. Then:
+
+```bash
+docker compose up --build
+```
+
+Open http://localhost:8000 and [create the first Admin](#the-first-admin). Transcripts and items are
+fake in this mode, whatever you upload.
+
+### 2. Cloud mode on your computer
+
+1. Create an API key at an OpenAI-compatible provider that offers both speech-to-text and a language
+   model. The defaults in `.env.example` are for [Groq](https://console.groq.com/keys).
+2. Change these lines in `.env`:
+
+   ```ini
+   INFERENCE_MODE=cloud
+   INFERENCE_API_BASE=https://api.groq.com/openai/v1
+   INFERENCE_API_KEY=<your key>
+   STT_MODEL=whisper-large-v3
+   LLM_MODEL=openai/gpt-oss-120b
+   ```
+
+3. Start it with `docker compose up --build`. After a later change in `.env`, run
+   `docker compose up -d` again so that the containers get the new values.
+
+There are no speaker labels in this mode unless you also run the
+[remote speech service](#inference-modes).
+
+### 3. Local mode with Ollama
+
+Local mode runs speech-to-text, speaker labels and the language model on your own computer. It needs
+Python 3.11 or newer, FFmpeg, [Ollama](https://ollama.com/download) with a small model, for example
+`qwen2.5:7b` (the 120B model of cloud mode does not fit), and a Hugging Face token for pyannote. The
+variables are in [`.env.example`](.env.example).
+
+### 4. Deploy your own copy on Render
+
+[`render.yaml`](render.yaml) describes everything Render has to create.
+
+1. Fork this repository. In your fork, set `branch` in `render.yaml` to the branch you want to deploy.
+2. In the Render dashboard, create a new Blueprint and select your fork.
+3. Render asks for the values that are not in the file:
+
+   | Variable | Value |
+   |---|---|
+   | `JIRA_ENCRYPTION_KEY` | a new Fernet key; the app does not start without it |
+   | `INFERENCE_API_BASE`, `INFERENCE_API_KEY`, `STT_MODEL`, `LLM_MODEL` | the same as in [cloud mode](#2-cloud-mode-on-your-computer) |
+   | `DIARIZATION_URL`, `DIARIZATION_TOKEN` | empty, unless you run the remote speech service |
+   | `REMOTE_TRANSCRIPTION` | `false`; the app does not start if it is empty |
+
+   `SECRET_KEY`, the database and Redis are set up by Render. There is no `.env` file on Render: change
+   a value later under the service's environment settings, which deploys the service again.
+4. When the deploy is finished, `https://<your service>.onrender.com/health` answers
+   `{"status":"ok"}`.
+5. Create the first Admin from your computer, in an environment where the app is installed
+   (`pip install -e .`): in your local `.env`, set `DATABASE_URL` for a moment to the database's
+   *External Database URL* from the Render dashboard, with `postgresql+asyncpg://` at the start
+   instead of `postgresql://`. Run `python -m app.db.create_admin <your e-mail>`, then put the old
+   value back.
+
+See [Deployment](#deployment) for the limits of the free plan.
 
 ## Run it locally
 
