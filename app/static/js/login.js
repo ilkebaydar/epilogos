@@ -5,8 +5,8 @@
 
 (function initLogin() {
   const $ = (id) => document.getElementById(id);
-  const TAB_ON = ['border-indigo-600', 'text-indigo-700'];
-  const TAB_OFF = ['border-transparent', 'text-slate-500'];
+  const TAB_ON = ['border-brand-700', 'text-brand-700'];
+  const TAB_OFF = ['border-transparent', 'text-stone-500'];
   const MIN_PASSWORD = 8;
 
   function showTab(name) {
@@ -41,7 +41,7 @@
     const email = $('login-email').value.trim();
     const password = $('login-password').value;
     $('login-error').hidden = true;
-    $('login-password').classList.remove('border-rose-500');
+    $('login-password').classList.remove('border-red-500');
     if (!email || !password) {
       $('login-error').hidden = false;
       return;
@@ -52,7 +52,7 @@
       if (res.ok) return goNext();
       // One generic message for every failure: it must not reveal whether the e-mail exists.
       $('login-error').hidden = false;
-      $('login-password').classList.add('border-rose-500');
+      $('login-password').classList.add('border-red-500');
     } catch {
       $('login-error').hidden = false;
     } finally {
@@ -72,7 +72,7 @@
     const emailTyped = $('register-email').value.trim() !== '';
     $('register-email-error').hidden = emailOk || !emailTyped;
     $('register-password-error').hidden = pwOk || !typed;
-    $('register-password').classList.toggle('border-rose-500', typed && !pwOk);
+    $('register-password').classList.toggle('border-red-500', typed && !pwOk);
     $('register-submit').disabled = !(pwOk && emailOk);
   }
   ['input', 'change'].forEach((type) => {

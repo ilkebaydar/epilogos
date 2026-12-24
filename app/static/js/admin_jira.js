@@ -65,11 +65,11 @@ function connectionBody(fields) {
   function showBanner(kind, title, message) {
     banner.hidden = false;
     if (kind === 'error') {
-      banner.className = 'rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800';
+      banner.className = 'rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800';
     } else if (kind === 'success') {
       banner.className = 'rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800';
     } else {
-      banner.className = 'rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700';
+      banner.className = 'rounded-lg border border-stone-200 bg-stone-50 px-4 py-3 text-sm text-stone-700';
     }
     banner.textContent = title ? `${title} ${message}` : message;
   }

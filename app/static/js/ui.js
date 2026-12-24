@@ -43,26 +43,45 @@ function progressPercent(status, jobStages) {
   return i < 0 ? 0 : Math.round(((i + 0.5) / stages.length) * 100);
 }
 
-const CHIP = 'inline-flex items-center gap-1 rounded-full px-3 py-1 text-sm font-medium';
+const CHIP = 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-sm font-semibold';
+
+// Colors and mark of a status chip. Failed is red with a cross, so it never reads as the brand
+// crimson; a running stage gets a dot, completed a check, queued no mark.
+function chipStyle(status) {
+  if (status === 'completed') return { class: CHIP + ' bg-emerald-50 text-emerald-800', mark: 'check' };
+  if (status === 'failed') return { class: CHIP + ' bg-red-50 text-red-700', mark: 'cross' };
+  if (status === 'queued') return { class: CHIP + ' bg-stone-100 text-stone-700', mark: null };
+  return { class: CHIP + ' bg-blue-50 text-blue-700', mark: 'dot' };
+}
+
+const CHIP_MARKS = {
+  check: () => el('span', { 'aria-hidden': 'true' }, '✓'),
+  cross: () => el('span', { 'aria-hidden': 'true' }, '✕'),
+  dot: () => el('span', { class: 'h-[7px] w-[7px] rounded-full bg-current', 'aria-hidden': 'true' }),
+};
 
 // job: {status, queue_position?, failed_stage?} (JobStatusOut or just a status).
 function statusChip(job) {
   const status = job.status;
-  if (status === 'completed') return el('span', { class: CHIP + ' bg-emerald-50 text-emerald-700' }, '✓ Completed');
-  if (status === 'failed') {
-    const where = job.failed_stage ? ' at ' + job.failed_stage : '';
-    return el('span', { class: CHIP + ' bg-rose-50 text-rose-700' }, '✕ Failed' + where);
+  let text = stageLabel(status);
+  if (status === 'failed' && job.failed_stage) text += ' · ' + job.failed_stage;
+  if (status === 'queued' && Number.isInteger(job.queue_position)) {
+    text += ' · position ' + job.queue_position;
   }
-  if (status === 'queued') {
-    const pos = Number.isInteger(job.queue_position) ? ' · position ' + job.queue_position : '';
-    return el('span', { class: CHIP + ' bg-slate-100 text-slate-700' }, '⏳ Queued' + pos);
-  }
-  return el('span', { class: CHIP + ' bg-sky-50 text-sky-700' }, '⟳ ' + stageLabel(status));
+  const style = chipStyle(status);
+  return el('span', { class: style.class }, style.mark ? CHIP_MARKS[style.mark]() : null, text);
+}
+
+// Several files dropped at once: only the last one is kept (one recording per upload).
+function droppedFilesNote(count) {
+  if (count <= 1) return '';
+  return `One recording at a time. You dropped ${count} files, so we kept the last one. `
+    + 'Upload the others one by one.';
 }
 
 function progressBar(percent, extraClass = '') {
-  return el('div', { class: 'h-2 w-full rounded-full bg-slate-200 ' + extraClass },
-    el('div', { class: 'h-2 rounded-full bg-indigo-600', style: 'width:' + percent + '%' }));
+  return el('div', { class: 'h-2 w-full rounded-full bg-[#F0EAE8] ' + extraClass },
+    el('div', { class: 'h-2 rounded-full bg-brand-700', style: 'width:' + percent + '%' }));
 }
 
 function formatDate(iso) {
