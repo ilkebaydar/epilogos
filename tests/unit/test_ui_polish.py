@@ -466,3 +466,34 @@ def test_review_tab_says_the_items_come_from_ai() -> None:
         "so check each one before it goes to Jira."
     )
     assert html.index('id="review-ai-note"') < html.index('id="review-items"')
+
+
+# --- found in review ------------------------------------------------------------------------------
+
+
+def test_progress_helpers_survive_odd_input() -> None:
+    assert progress_js("elapsedText(NaN)") == "0 s"
+    assert progress_js("runningFor('not a date', Date.now())") == "0 s"
+    # A status that is not among the job's stages does not point at its first stage.
+    assert progress_js("nextStageLine(a[0], 'queued')", FIVE) == (
+        "Next: the transcript and the items are ready for your review."
+    )
+
+
+def test_the_rotating_line_is_written_only_when_it_changes() -> None:
+    # #now-line is aria-live; rewriting the same text on every 3 s poll would repeat it aloud.
+    src = (JS_DIR / "progress.js").read_text(encoding="utf-8")
+    body = re.search(r"function renderLine\(\) \{(.*?)\n  \}", src, re.DOTALL)
+    assert body and "=== text) return" in body.group(1)
+
+
+def test_login_has_one_heading_order_and_reads_step_numbers_once() -> None:
+    html, p = page("/login")
+    assert next(tag for tag, _ in p.tags if tag in ("h1", "h2")) == "h1"
+    steps = html[html.index('id="login-story"') : html.index('id="login-column"')]
+    assert steps.count('aria-hidden="true"') == 4  # the four step numbers
+
+
+def test_tailwind_config_does_not_break_the_page_without_the_cdn() -> None:
+    html, _ = page("/")
+    assert "if (window.tailwind) tailwind.config = {" in html
