@@ -39,4 +39,4 @@ size. An 8 MB upload without a login was written to a temporary file in full bef
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-22 | Abdul Akhundzada | 12.4 | Claude Code / claude-opus-5-6 | (to fill in) | (to fill in) | (to fill in) | (to fill in) | `/usage` | #84 |
+| 2026-12-22 | Abdul Akhundzada | 12.4 | Claude Code / claude-opus-5-6 | see `wbs-7.1-split-secrets.md` | — | — | — | shared session with #82, recorded once there | #84 |

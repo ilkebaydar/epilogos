@@ -66,4 +66,7 @@ segment alone, and so "The password is" / "hunter2" reached the database and the
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-22 | Abdul Akhundzada | 7.1 | Claude Code / claude-opus-5-6 | (to fill in) | (to fill in) | (to fill in) | (to fill in) | `/usage` | #82 |
+| 2026-12-22 | Abdul Akhundzada | 7.1 + 12.4 (shared session) | Claude Code / claude-opus-5-6 | 266 | 142,451 | 32,477,354 / 492,732 | n/a | local Claude Code session log, 133 replies summed (13:17–18:45) | #82, #84 |
+
+PR #82 (WBS-7.1) and PR #84 (WBS-12.4, upload guard) were done in one session, so their usage is
+recorded once here (the `wbs-12.4-upload-guard` log points to this row; count it only once).
