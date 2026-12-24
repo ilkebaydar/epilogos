@@ -1,5 +1,5 @@
 # AI log — chore-freeze-docs
-Member: Muhammed Yunus Doğru · WBS: freeze (course documents) · PR: —
+Member: Muhammed Yunus Doğru · WBS: freeze (course documents) · PR: #102
 
 **Roles in this work**
 - Yunus: planned the freeze step with the course assistant; reviewed every result; approves every
@@ -60,4 +60,4 @@ the Design Spec and the Plan draw their diagrams in Mermaid. `ruff check .` clea
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-24 | Muhammed Yunus Doğru | freeze | Claude Code / claude-opus-5-5 | 88 | 18530 | 5594517 / 168330 | $2.84 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 12:09 (UTC+3) minus the 05:50 reading (total 275184307 − 269402842 = 5781465). Same session also covered rebasing and pushing PR #101, its PR-number commit and waiting on PR #89 | #… |
+| 2026-12-24 | Muhammed Yunus Doğru | freeze | Claude Code / claude-opus-5-5 | 88 | 18530 | 5594517 / 168330 | $2.84 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 12:09 (UTC+3) minus the 05:50 reading (total 275184307 − 269402842 = 5781465). Same session also covered rebasing and pushing PR #101, its PR-number commit and waiting on PR #89 | #102 |
