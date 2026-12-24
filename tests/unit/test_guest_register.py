@@ -227,8 +227,9 @@ def test_register_asks_to_read_the_privacy_notice(mode: Any, name: str) -> None:
     html, p = page("/login")
     _consent_box(p, "register-privacy")
     assert text_of(p, "register-privacy-label") == PRIVACY_TEXT
-    label = html.split('id="register-privacy-label"', 1)[1].split("</label>", 1)[0]
+    label = html.split('id="register-privacy-label"', 1)[1].split("</div>", 1)[0]
     assert "data-open-privacy" in label
+    assert p.by_id["register-privacy"]["aria-labelledby"] == "register-privacy-label"
     assert "disabled" in p.by_id["register-submit"]
     # The box comes after the password and before the button.
     assert (html.index('id="register-password"') < html.index('id="register-privacy"')
@@ -240,8 +241,9 @@ def test_cloud_mode_asks_for_consent_to_processing_abroad(mode: Any) -> None:
     html, p = page("/login")
     _consent_box(p, "register-abroad")
     assert text_of(p, "register-abroad-label") == ABROAD_TEXT
-    label = html.split('id="register-abroad-label"', 1)[1].split("</label>", 1)[0]
+    label = html.split('id="register-abroad-label"', 1)[1].split("</div>", 1)[0]
     assert "data-open-privacy" in label
+    assert p.by_id["register-abroad"]["aria-labelledby"] == "register-abroad-label"
 
 
 @pytest.mark.parametrize("name", ["stub", "local"])
@@ -327,3 +329,41 @@ def test_privacy_script_opens_the_dialog_and_ticks_the_box() -> None:
     src = (JS_DIR / "privacy.js").read_text(encoding="utf-8")
     assert "showModal()" in src
     assert "data-privacy-check" in src or "privacyCheck" in src
+
+
+# --- review points (Gemini, checked) ----------------------------------------------------------
+
+
+def test_no_button_inside_a_label() -> None:
+    # A <button> inside a <label> is invalid HTML and confuses screen readers.
+    src = (TEMPLATES / "partials" / "auth_forms.html").read_text(encoding="utf-8")
+    for label in re.findall(r"<label\b.*?</label>", src, re.DOTALL):
+        assert "<button" not in label, label[:80]
+
+
+def test_the_notice_text_can_be_scrolled_with_the_keyboard() -> None:
+    _, p = page("/login")
+    body = p.by_id["privacy-body"]
+    assert body["tabindex"] == "0" and "overflow-auto" in classes(body)
+
+
+def test_the_guest_button_may_wrap_on_narrow_screens() -> None:
+    _, p = page("/login")
+    assert {"min-h-12", "text-center"} <= classes(p.by_id["guest-link"])
+    assert "h-12" not in classes(p.by_id["guest-link"])
+
+
+def test_upload_js_locks_the_form_while_the_user_is_loaded_after_login() -> None:
+    src = (JS_DIR / "upload.js").read_text(encoding="utf-8")
+    after = src.split("async function afterGuestLogin()", 1)[1].split("\n  }\n", 1)[0]
+    assert after.index("setState({ isBusy: true })") < after.index("await getCurrentUser()")
+    assert "if (!$('guest-dialog').open)" in src  # never showModal() on an open dialog
+    expired = src.split("if (me.status === 401) {", 1)[1].split("}", 1)[0]
+    assert "resetCurrentUser()" in expired and "renderTopbar" in expired
+
+
+def test_register_cannot_be_sent_twice_and_the_hint_is_written_only_when_it_changes() -> None:
+    src = LOGIN_JS.read_text(encoding="utf-8")
+    assert "registerBusy" in src
+    assert "disabled = registerBusy || !registerReady(" in src
+    assert "if (hint.textContent !== text)" in src
