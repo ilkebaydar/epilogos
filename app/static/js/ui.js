@@ -176,16 +176,29 @@ const TOAST_ICONS = {
   fail: ['bg-red-700', 'M6 6l12 12M18 6L6 18'],
 };
 
-// Bottom-right notice with a link and a close button; stays until closed or the page changes.
-function showToast(t) {
+// The corner the toasts appear in; made when the page loads, so it is there before any toast.
+function ensureToastRegion() {
   let region = document.getElementById('toast-region');
   if (!region) {
     region = el('div', {
       id: 'toast-region',
-      class: 'fixed bottom-4 right-4 z-50 flex w-[min(380px,calc(100vw-2rem))] flex-col gap-3',
+      class: 'fixed bottom-4 right-4 z-50 flex max-h-[calc(100vh-2rem)] w-[min(380px,calc(100vw-2rem))] flex-col gap-3 overflow-y-auto',
     });
     document.body.append(region);
   }
+  return region;
+}
+
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ensureToastRegion);
+  else ensureToastRegion();
+}
+
+// Bottom-right notice with a link and a close button; stays until closed or the page changes.
+// The empty status box goes into the page first and gets its text a moment later: screen readers
+// announce text that appears in a live region, not a region that arrives with its text.
+function showToast(t) {
+  const region = ensureToastRegion();
   const [iconBg, path] = TOAST_ICONS[t.kind] || TOAST_ICONS.ok;
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
@@ -205,18 +218,29 @@ function showToast(t) {
   const toast = el('div', {
     role: 'status',
     class: 'flex items-start gap-3.5 rounded-[14px] bg-ink px-[18px] py-4 text-[#F4EEEC] shadow-2xl',
-  },
-  el('span', {
+  });
+  const content = [el('span', {
     'aria-hidden': 'true',
     class: `flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-white ${iconBg}`,
   }, svg),
   el('div', { class: 'flex min-w-0 flex-1 flex-col gap-0.5' },
-    el('strong', { class: 'font-semibold text-white' }, t.title),
-    el('span', { class: 'text-sm text-stone-300' }, t.text),
+    el('strong', { class: 'break-words font-semibold text-white' }, t.title),
+    el('span', { class: 'break-words text-sm text-stone-300' }, t.text),
     el('a', { href: t.href, class: 'mt-1.5 text-sm font-semibold text-[#F3C9D1] underline hover:text-white' }, t.linkText)),
-  close);
-  close.addEventListener('click', () => toast.remove());
+  close];
+  close.addEventListener('click', () => {
+    // Keep the keyboard focus on the page: the next toast, else the main content.
+    const next = toast.nextElementSibling || toast.previousElementSibling;
+    toast.remove();
+    const main = document.querySelector('main');
+    if (next) next.querySelector('button')?.focus();
+    else if (main) {
+      main.tabIndex = -1;
+      main.focus({ preventScroll: true });
+    }
+  });
   region.append(toast);
+  setTimeout(() => toast.append(...content), 100);
   return toast;
 }
 

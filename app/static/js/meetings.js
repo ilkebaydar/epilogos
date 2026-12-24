@@ -167,7 +167,12 @@
     const counts = await Promise.all(wanted.map((m) => {
       if (!pendingCache.has(m.id)) {
         pendingCache.set(m.id, apiFetch(`/api/meetings/${m.id}/items`)
-          .then((res) => (res.ok ? res.json().then((items) => pendingCount(items)) : null))
+          .then((res) => {
+            if (res.ok) return res.json().then((items) => pendingCount(items));
+            // No access or gone: keep the answer; a server error: try again on the next load.
+            if (res.status !== 403 && res.status !== 404) pendingCache.delete(m.id);
+            return null;
+          })
           .catch(() => {
             pendingCache.delete(m.id); // network error: try again on the next load
             return null;
@@ -205,20 +210,21 @@
       } else {
         const list = await res.json();
         // Queued: its position; running: the stages it runs (progress bar); failed: where.
-        const [fetched, counts] = await Promise.all([
-          Promise.all(list
-            .filter((m) => isActive(m.job_status) || m.job_status === 'failed')
-            .map((m) => fetchJob(m).catch(() => null))),
-          loadPending(list),
-        ]);
+        const fetched = await Promise.all(list
+          .filter((m) => isActive(m.job_status) || m.job_status === 'failed')
+          .map((m) => fetchJob(m).catch(() => null)));
         if (seq !== loadSeq) return;
-        pending = counts;
         meetings = list.sort((a, b) => String(b.uploaded_at).localeCompare(String(a.uploaded_at)));
         jobs = new Map(fetched.filter(Boolean).filter(([id, j]) => {
           const m = meetings.find((x) => x.id === id);
           return m && j.status === m.job_status;
         }));
         announceEnded(meetings);
+        render();
+        // The "needs review" marks follow without holding up the list.
+        const counts = await loadPending(meetings);
+        if (seq !== loadSeq) return;
+        pending = counts;
         render();
       }
     } catch (err) {

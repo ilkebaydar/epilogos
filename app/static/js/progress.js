@@ -243,7 +243,7 @@ function initProgress() {
   // The job ended while this page was open: a toast, and a browser notification if allowed.
   // Only while an Epilogos tab is open (the page learns it by polling).
   function announceEnd(job) {
-    if (lastStatus && isActive(lastStatus) && !isActive(job.status)) {
+    if (lastStatus && isActive(lastStatus) && FINAL_STATUSES.includes(job.status)) {
       const meeting = { id: meetingId, title: meetingTitle || 'The meeting' };
       showToast(toastFor(meeting, job));
       browserNotify(toastFor(meeting, job));
@@ -267,6 +267,7 @@ function initProgress() {
       // Old browsers without the promise form: the state below stays as it was.
     }
     renderNotify(isActive(lastStatus));
+    if ($('notify-me').hidden) $('notify-state').focus(); // the button is gone: keep the focus
   });
 
   function stopPolling() {

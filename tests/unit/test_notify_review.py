@@ -74,7 +74,7 @@ def test_ui_js_builds_the_toast_as_a_status_with_a_close_button() -> None:
     toast = UI_JS.split("function showToast(", 1)[1].split("\n}\n", 1)[0]
     assert "role: 'status'" in toast
     assert "'aria-label': 'Close'" in toast
-    assert "toast-region" in toast
+    assert "ensureToastRegion()" in toast and "id: 'toast-region'" in UI_JS
     assert "innerHTML" not in UI_JS  # texts are never parsed as HTML
     notify = UI_JS.split("function browserNotify(", 1)[1].split("\n}\n", 1)[0]
     assert "Notification.permission === 'granted'" in notify
