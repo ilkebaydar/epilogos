@@ -135,7 +135,7 @@ def test_meeting_list_ui02() -> None:
     p = parse("/")
     assert "/static/js/meetings.js" in p.scripts
     filters = [a.get("data-filter") for _, a in p.all if a.get("data-filter")]
-    assert filters == ["all", "owned", "shared"]
+    assert filters == ["all", "owned", "shared", "review"]  # "review": WBS-11.1 part C
     assert p.by_id["search"]["type"] == "search"
     assert "meetings-rows" in p.by_id
     assert "auto-refresh" in p.by_id

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{# UI-02 meeting list. Owner: Yunus (WBS-11.1). FR-11, FR-14, FR-37, FR-44. #}
+{# UI-02 meeting list. Owner: Yunus (WBS-11.1). FR-11, FR-14, FR-37, FR-44.
+   "Needs review" (WBS-11.1 part C): completed meetings that still have pending action items. #}
 {% set th = "px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-stone-500" %}
 {% block title %}Meetings · Epilogos{% endblock %}
 {% block content %}
@@ -7,6 +8,8 @@
   <div>
     <h1 class="font-display text-3xl font-semibold tracking-tight">Meetings</h1>
     <p id="list-subtitle" class="mt-2 text-stone-500">Meetings you own and meetings shared with you.</p>
+    <p id="review-summary" hidden class="mt-1 font-semibold text-brand-700"></p>
+    <p id="review-error" role="status" class="text-sm text-red-700"></p>
   </div>
   <a id="upload-button" href="/upload" data-hide-for="Viewer" hidden
      class="rounded-lg bg-brand-700 px-5 py-3 font-medium text-white hover:bg-brand-800">+ Upload recording</a>
@@ -14,10 +17,12 @@
 
 <div class="mt-6 rounded-2xl border border-stone-200 bg-white shadow-sm">
   <div class="flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-stone-200 px-6 pt-4">
-    <div class="flex gap-6" role="tablist">
+    <div class="flex flex-wrap gap-x-6 gap-y-2" role="tablist">
       <button type="button" role="tab" data-filter="all" class="border-b-2 px-1 pb-3 font-medium">All (<span data-count="all">0</span>)</button>
       <button type="button" role="tab" data-filter="owned" class="border-b-2 px-1 pb-3 font-medium">Owned by me (<span data-count="owned">0</span>)</button>
       <button type="button" role="tab" data-filter="shared" class="border-b-2 px-1 pb-3 font-medium"><span id="shared-label">Shared with me</span> (<span data-count="shared">0</span>)</button>
+      <button type="button" role="tab" data-filter="review" data-hide-for="Viewer" hidden class="inline-flex items-center gap-2 border-b-2 px-1 pb-3 font-medium">Needs review
+        <span data-count="review" class="inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-full bg-stone-100 px-1.5 text-xs font-semibold text-stone-700">0</span></button>
     </div>
     <div class="ml-auto flex flex-wrap items-center gap-4 pb-3">
       <span id="auto-refresh" class="text-sm text-stone-500" hidden>

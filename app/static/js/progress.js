@@ -79,6 +79,7 @@ function initProgress() {
   let runningSince = null; // JobStatusOut.updated_at of the running stage
   let lineIndex = 0;
   let meetingTitle = null;
+  let lastStatus = null; // the job status of the previous poll, to see the job end
 
   function setDot(li, state, number) {
     const dot = li.querySelector('[data-dot]');
@@ -239,6 +240,36 @@ function initProgress() {
     $('load-error').hidden = !text;
   }
 
+  // The job ended while this page was open: a toast, and a browser notification if allowed.
+  // Only while this page or the meeting list is open (they learn it by polling).
+  function announceEnd(job) {
+    if (lastStatus && isActive(lastStatus) && FINAL_STATUSES.includes(job.status)) {
+      const meeting = { id: meetingId, title: meetingTitle || 'The meeting' };
+      showToast(toastFor(meeting, job));
+      browserNotify(toastFor(meeting, job));
+    }
+    lastStatus = job.status;
+    renderNotify(isActive(job.status));
+  }
+
+  function renderNotify(active) {
+    const supported = typeof Notification !== 'undefined';
+    const state = notifyState(supported ? Notification.permission : 'default', supported);
+    $('notify-row').hidden = !active;
+    $('notify-me').hidden = !state.button;
+    if ($('notify-state').textContent !== state.text) $('notify-state').textContent = state.text;
+  }
+
+  $('notify-me').addEventListener('click', async () => {
+    try {
+      await Notification.requestPermission();
+    } catch {
+      // Old browsers without the promise form: the state below stays as it was.
+    }
+    renderNotify(isActive(lastStatus));
+    if ($('notify-me').hidden) $('notify-state').focus(); // the button is gone: keep the focus
+  });
+
   function stopPolling() {
     clearTimeout(timer);
     lastUpdate = null;
@@ -262,6 +293,7 @@ function initProgress() {
         if (seq !== pollSeq) return;
         lastUpdate = Date.now();
         render(job);
+        announceEnd(job);
         again = isActive(job.status);
       }
     } catch (err) {
