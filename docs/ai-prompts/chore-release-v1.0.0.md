@@ -1,5 +1,5 @@
 # AI log — chore-release-v1.0.0
-Member: Muhammed Yunus Doğru · WBS: 12.2 (release) · PR: —
+Member: Muhammed Yunus Doğru · WBS: 12.2 (release) · PR: #104
 
 **Roles in this work**
 - Yunus: decided the release steps, reviews every result and approves every push and PR.
@@ -43,4 +43,4 @@ Member: Muhammed Yunus Doğru · WBS: 12.2 (release) · PR: —
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-24 | Muhammed Yunus Doğru | 12.2 | Claude Code / claude-opus-5-5 | 80 | 27936 | 8198899 / 274140 | $4.39 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 19:14 (UTC+3) minus the 17:36 reading (total 314021394 − 305520339 = 8501055). Also covers the check of the live site, the README notification check after #101 and the cancelled final-run preparation | #… |
+| 2026-12-24 | Muhammed Yunus Doğru | 12.2 | Claude Code / claude-opus-5-5 | 80 | 27936 | 8198899 / 274140 | $4.39 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 19:14 (UTC+3) minus the 17:36 reading (total 314021394 − 305520339 = 8501055). Also covers the check of the live site, the README notification check after #101 and the cancelled final-run preparation | #104 |
