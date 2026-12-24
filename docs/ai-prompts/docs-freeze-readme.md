@@ -1,0 +1,112 @@
+# AI log — docs-freeze-readme
+Member: Muhammed Yunus Doğru · WBS: freeze (README) · PR: —
+
+**Roles in this work**
+- Yunus: defined the sections and the rules (only what is in the repo, no invented features);
+  reviewed every result; approves every push and PR.
+- Claude Code agent: wrote the README from the repository and the merged documents, ran every
+  command and opened every link in it, and presented the result to Yunus for approval.
+- Gemini (Antigravity CLI, read-only): fact check of the draft against the repository files.
+
+## Prompts
+
+### P1 — 2026-12-24 · Claude Code (claude-opus-5-5)
+**Prompt (word for word):**
+> While #100, #101 and #102 wait for reviews, prepare the README for the freeze.
+> Branch from origin/project-template: docs/freeze-readme. Rewrite README.md (English), based only on
+> what is in the repo and the merged docs. Do not invent features.
+>
+> Sections:
+> 1. Epilogos in one paragraph: meeting recording → masked transcript → action items and decisions →
+>    review → Jira. Plus one screenshot from docs/ui-polish (the after-meetings or after-progress one).
+> 2. Features: short list, each with its FR id from RequirementsSpec.md.
+> 3. Architecture: one paragraph and the component list (FastAPI monolith, Jinja2 + Tailwind + JS,
+>    PostgreSQL, Celery + Redis, inference modes), with a link to DesignSpec.md.
+> 4. Inference modes:
+>    - a table: cloud / local / stub, with what each needs and what leaves the server
+>    - the remote STT and diarization settings (names only, no values)
+> 5. Run it locally:
+>    - docker compose and the manual way
+>    - .env.example: which variables, never real values
+>    - how to create the first Admin
+> 6. Tests: how to run unit, integration and acceptance tests, plus the CI badge if there is a workflow.
+> 7. Deployment: the Render blueprint, the free-plan limits, and the live URL
+>    (https://epilogos.onrender.com).
+> 8. Documents: links to Charter, Project Plan, Requirements, Design Spec (Test Spec "coming after the
+>    freeze"), AGENTS.md, CONTRACTS.md and docs/ai-prompts/.
+> 9. Team: the five names with their roles from the Charter, the course (BLG 411E, İTÜ, Fall 2026) and
+>    the instructors.
+> 10. Known limitations:
+>     - consent not stored
+>     - notifications only while a tab is open
+>     - Render free plan sleeps and resets media
+>     - #89's open points
+>
+> Check every command in the README by running it, and every link by opening it. Commits authored by
+> Yunus, no AI lines; add an AI log like the others. Show me the rendered README before pushing.
+
+**Result:** `README.md` rewritten from `.env.example`, `docker-compose.yml`, `render.yaml`,
+`.github/workflows/ci.yml`, `app/core/config.py`, `app/db/create_admin.py`, `tests/conftest.py`,
+`docs/test-runs/2026-12-19-e2e-cloud.md`, `docs/CONTRACTS.md` and the documents from #102 (Charter
+roles, FR table, Design Spec §2.1, instructors from the cover pages). The screenshot is
+`docs/ui-polish/wbs-11.1-ui-polish/after-meetings-1280.png` (demo data, all fictional).
+
+**Checks (run on Windows, in a clean copy of the branch with #102's documents merged in and no
+real `.env`):**
+- Links: every relative link and anchor resolves; the CI badge, the CI page and
+  https://epilogos.onrender.com answer 200 (`/health` → `{"status":"ok"}` after a 42 s wake).
+- Docker Compose: `cp .env.example .env`, `SECRET_KEY` from the README's command, then
+  `docker compose up --build`: all four services healthy, migrations applied, `/`, `/login` and
+  `/docs` answer 200, stub mode. Port 5432 was taken by another project's container on this
+  machine, so an extra override file moved only PostgreSQL's host port; the README command itself
+  was unchanged.
+- First Admin: `docker compose exec api python -m app.db.create_admin admin@example.com` created the
+  Admin, who could log in. Without Docker the command starts and waits for the password on the
+  console (Windows reads it from the console, so it could not be typed in automatically).
+- Without Docker: `docker compose up -d postgres redis`, a new venv with Python 3.12 (Python 3.11
+  is not installed here; the project needs 3.11 or newer), `pip install -e ".[dev]"`,
+  `alembic upgrade head` on an empty database, `uvicorn app.main:app --reload` (`/health` and
+  `/login` 200). The worker command failed on Windows with a pool PermissionError and started with
+  `--pool=solo`, so the README says so. `pip install -e ".[dev,local]"` was not run: it downloads
+  PyTorch and the speech models.
+- Tests: `ruff check .` clean; `pytest tests/unit` 1414 passed, 32 skipped (the Windows-only
+  `test_render_start` test deselected); `pytest tests/integration tests/security` 345 passed,
+  1 skipped; `pytest tests/acceptance tests/e2e -rs` 47 passed, 12 skipped on the host (no
+  FFmpeg); inside the API container 56 passed, 3 skipped (no Node.js there). The README now names
+  both FFmpeg and Node.js as reasons for skips.
+- Everything started for the check (containers, volumes, images, processes) was removed afterwards.
+
+**Kept / changed / rejected:** see P2 for the changes from the fact check.
+
+### P2 — 2026-12-24 · Antigravity CLI (Gemini, default model), read-only fact check
+
+**Prompt, word for word** (followed by the README and its source files, not repeated here):
+
+> You are fact-checking a README for a FastAPI web app against the project's own files, which are all
+> included below. Rules: the README may only state what these files support; it must not invent
+> features. Report every sentence in README.md that is NOT supported by, or contradicts, the other
+> files (quote the README text, name the file and line that contradicts it or say "no source").
+> Also report important facts from the sources that the README gets subtly wrong (numbers, names,
+> limits, commands). Skip style. English, at most 400 words. Do not read any other file.
+
+**Result and what was done:**
+- Kept (changed in the README): a restart does not "lose no work", a job continues from its last
+  checkpoint; in stub mode the Jira calls are simulated too, so only cloud and local mode send
+  items to Jira; the upload date is optional and the speaker count applies only where speakers are
+  labelled; the Jira issue type is configurable and the assignee optional; `app/core/crypto.py`
+  added to the Jira row; Compose stops while `SECRET_KEY` is empty, so the manual steps now set
+  `.env` before `docker compose up -d postgres redis` (confirmed by running it); CI also runs on
+  push and validates `docker-compose.yml`; the Groq models are named as what `.env.example` sets.
+- Rejected, checked against the repository: the screenshot, `/docs`, the `local` extra,
+  `--pool=solo`, `.gitignore` and the FFmpeg skips do have sources (files Gemini was not given, or
+  the command runs above); the live URL, the course and "Test Specification coming after the
+  freeze" come from the prompt.
+- Noted for the PR: the consent and notification limitations describe PR #100 and #101, which are
+  not merged yet, and the document links need PR #102.
+
+## Token usage
+
+| Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
+|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-24 | Muhammed Yunus Doğru | freeze | Antigravity CLI / Gemini (default model) | 40065 | 34710 (thinking_tokens 33464; total_tokens 74775) | 69730 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | #… |
+| 2026-12-24 | Muhammed Yunus Doğru | freeze | Claude Code / claude-opus-5-5 | 198 | 58204 | 20201147 / 262274 | $7.30 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 14:38 (UTC+3) minus the 12:09 reading (total 295706130 − 275184307 = 20521823). Same session also covered opening PR #102, merging PR #89, stopping the demo and moving the demo files | #… |
