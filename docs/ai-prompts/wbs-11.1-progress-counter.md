@@ -1,5 +1,5 @@
 # AI log — wbs-11.1-progress-counter
-Member: Muhammed Yunus Doğru · WBS: 11.1 · Branch: `fix/wbs-11.1-progress-counter` · PR: —
+Member: Muhammed Yunus Doğru · WBS: 11.1 · Branch: `fix/wbs-11.1-progress-counter` · PR: #105
 
 Planned: code freeze, 24 Dec · Delivered: 2026-12-24
 
@@ -53,4 +53,4 @@ two polls, 6 s, e.g. "last update 14 s ago, retrying").
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Claude Code / claude-opus-5-5 | 68 | 24633 | 9359324 / 42577 | $2.71 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 19:30 (UTC+3) minus the 19:14 reading (total 323447996 − 314021394 = 9426602) | #… |
+| 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Claude Code / claude-opus-5-5 | 68 | 24633 | 9359324 / 42577 | $2.71 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 19:30 (UTC+3) minus the 19:14 reading (total 323447996 − 314021394 = 9426602) | #105 |
