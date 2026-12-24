@@ -17,7 +17,7 @@ services:
     runtime: docker
     plan: free
     region: frankfurt
-    branch: project-template  # until code freeze, so the deploy is tried before the demo; then main
+    branch: main  # the released code (v1.0.0); until the code freeze it was project-template
     dockerfilePath: ./Dockerfile
     dockerCommand: bash scripts/render-start.sh
     healthCheckPath: /health
