@@ -160,3 +160,50 @@ def test_a_meeting_that_needs_review_is_marked_for_eyes_and_screen_readers() -> 
     for part in ("bg-[#FDF5F7]", "font-bold", "(needs review)", "sr-only", "to review",
                  "bg-[#D92D4A]"):
         assert part in src, part
+
+
+# --- review points (Gemini, checked) ----------------------------------------------------------
+
+
+def test_the_toast_is_in_the_page_before_its_text_so_screen_readers_announce_it() -> None:
+    toast = UI_JS.split("function showToast(", 1)[1].split("\n}\n", 1)[0]
+    assert toast.index("region.append(toast)") < toast.index("setTimeout(")
+    assert "function ensureToastRegion(" in UI_JS
+    assert "break-words" in toast  # long titles wrap instead of covering the close button
+    assert "max-h-[calc(100vh-2rem)]" in UI_JS and "overflow-y-auto" in UI_JS
+
+
+def test_closing_a_toast_keeps_the_keyboard_focus_on_the_page() -> None:
+    toast = UI_JS.split("function showToast(", 1)[1].split("\n}\n", 1)[0]
+    closing = toast.split("close.addEventListener('click'", 1)[1].split("});", 1)[0]
+    assert ".focus(" in closing and "toast.remove()" in closing
+
+
+def test_a_failed_items_request_is_tried_again_on_the_next_load() -> None:
+    src = MEETINGS_JS.read_text(encoding="utf-8")
+    pending = src.split("async function loadPending", 1)[1].split("\n  }\n", 1)[0]
+    assert pending.count("pendingCache.delete(m.id)") == 2  # server error and network error
+
+
+def test_the_list_is_shown_before_the_pending_counts_arrive() -> None:
+    src = MEETINGS_JS.read_text(encoding="utf-8")
+    load = src.split("async function load()", 1)[1]
+    assert load.index("render();") < load.index("loadPending(")
+
+
+def test_viewers_get_no_needs_review_tab_and_wrapped_tabs_keep_apart() -> None:
+    html, p = page("/")
+    tab = next(a for t, a in p.tags if a.get("data-filter") == "review")
+    assert tab["data-hide-for"] == "Viewer"
+    tablist = html.split('role="tablist"', 1)[0].rsplit("<div", 1)[1]
+    assert "gap-y-2" in tablist
+
+
+def test_allowing_notifications_keeps_the_focus_and_only_final_statuses_count() -> None:
+    _, p = page("/meetings/00000000-0000-4000-8000-000000000001/progress")
+    assert p.by_id["notify-state"]["tabindex"] == "-1"
+    src = PROGRESS_JS.read_text(encoding="utf-8")
+    end = src.split("function announceEnd(job)", 1)[1].split("\n  }\n", 1)[0]
+    assert "FINAL_STATUSES.includes(job.status)" in end
+    click = src.split("$('notify-me').addEventListener('click'", 1)[1].split("});", 1)[0]
+    assert "$('notify-state').focus()" in click
