@@ -1,5 +1,5 @@
 # AI log — wbs-11.1-ui-polish
-Member: Muhammed Yunus Doğru · WBS: 11.1 · PR: —
+Member: Muhammed Yunus Doğru · WBS: 11.1 · PR: #99
 
 **Roles in this work**
 - Yunus: directed the work and gave the design reference; decided the open points (merge #94 first,
@@ -229,5 +229,5 @@ keeps the last one and shows the note. Before/after screenshots: `docs/ui-polish
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Antigravity CLI / Gemini (default model) | 57409 | 31831 (thinking_tokens 30574; total_tokens 89240) | 94601 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | — |
-| 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Claude Code / claude-opus-5-5 | 296 | 122528 | 34346456 / 467731 | $13.06 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 03:34 (UTC+3) minus the 2026-12-23 23:59 reading (total 234645412 − 199708401 = 34937011). Same session also covered merging PR #94 and waiting on PR #89 | — |
+| 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Antigravity CLI / Gemini (default model) | 57409 | 31831 (thinking_tokens 30574; total_tokens 89240) | 94601 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | #99 |
+| 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Claude Code / claude-opus-5-5 | 296 | 122528 | 34346456 / 467731 | $13.06 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 03:34 (UTC+3) minus the 2026-12-23 23:59 reading (total 234645412 − 199708401 = 34937011). Same session also covered merging PR #94 and waiting on PR #89 | #99 |
