@@ -1,0 +1,66 @@
+{# Log in / Register tabs and forms (Yunus, WBS-11.1). FR-01, FR-02, FR-06, NFR-17.
+   One partial for the login page (p = "") and the guest dialog on the upload page (p = "guest-");
+   static/js/login.js wires either with setupAuthForms({ prefix: p }). The consent boxes have no
+   name and login.js sends only e-mail and password: the consent is not sent or stored. #}
+{% set p = p | default("") %}
+{% set login_label = login_label | default("Log in") %}
+{% set register_label = register_label | default("Create account") %}
+{% set input = "mt-2 block h-12 w-full rounded-[10px] border border-stone-300 bg-white px-4 text-[15px] focus:border-brand-700 focus:outline-none focus:ring-[3px] focus:ring-brand-100" %}
+{% set tab = "border-b-2 px-0.5 pb-3 text-[15px] font-medium" %}
+{% set submit = "h-12 w-full rounded-[10px] bg-brand-700 px-4 font-semibold text-white hover:bg-brand-800 disabled:opacity-50" %}
+{% set consent = "flex gap-3 text-sm leading-relaxed" %}
+{% set box = "mt-0.5 h-5 w-5 shrink-0 accent-brand-700" %}
+{% set inline_link = "font-semibold text-brand-700 underline hover:text-brand-800" %}
+<div id="{{ p }}auth">
+  <div class="flex gap-7 border-b border-stone-200" role="tablist">
+    <button type="button" role="tab" data-auth-tab="login" class="{{ tab }}">Log in</button>
+    <button type="button" role="tab" data-auth-tab="register" class="{{ tab }}">Register</button>
+  </div>
+
+  <form id="{{ p }}login-form" class="space-y-5 pt-7" novalidate>
+    <div id="{{ p }}login-error" role="alert" hidden
+         class="rounded-[10px] border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+      ⚠ The e-mail address or password is incorrect. Please try again.
+    </div>
+    <label class="block text-sm font-medium">E-mail address
+      <input id="{{ p }}login-email" name="email" type="email" autocomplete="username" required class="{{ input }}">
+    </label>
+    <label class="block text-sm font-medium">Password
+      <input id="{{ p }}login-password" name="password" type="password" autocomplete="current-password" required class="{{ input }}">
+    </label>
+    <button id="{{ p }}login-submit" type="submit" class="{{ submit }}">{{ login_label }}</button>
+    <p class="text-center text-sm text-stone-600">No account yet?
+      <a href="#register" data-auth-tab="register" class="{{ inline_link }}">Register</a></p>
+  </form>
+
+  <form id="{{ p }}register-form" class="space-y-5 pt-7" novalidate hidden>
+    <div id="{{ p }}register-error" role="alert" hidden
+         class="rounded-[10px] border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"></div>
+    <label class="block text-sm font-medium">E-mail address
+      <input id="{{ p }}register-email" name="email" type="email" autocomplete="email" required aria-describedby="{{ p }}register-email-error" class="{{ input }}">
+    </label>
+    <p id="{{ p }}register-email-error" class="-mt-3 text-sm text-red-700" hidden>Enter a valid e-mail address.</p>
+    <label class="block text-sm font-medium">Password
+      <input id="{{ p }}register-password" name="password" type="password" autocomplete="new-password"
+             minlength="8" required aria-describedby="{{ p }}register-password-error" class="{{ input }}">
+    </label>
+    <p id="{{ p }}register-password-error" class="-mt-3 text-sm text-red-700" hidden>The password must have at least 8 characters.</p>
+    {# The link is a button, and a button may not sit inside a <label>: the box is named by the
+       whole sentence (aria-labelledby) and the text around the link is its clickable label. #}
+    <div class="{{ consent }}">
+      <input id="{{ p }}register-privacy" type="checkbox" data-consent aria-labelledby="{{ p }}register-privacy-label" class="{{ box }}">
+      <span id="{{ p }}register-privacy-label"><label for="{{ p }}register-privacy">I have read the</label> <button type="button" data-open-privacy data-privacy-check="{{ p }}register-privacy" class="{{ inline_link }}">Privacy Notice (KVKK Aydınlatma Metni)</button> <label for="{{ p }}register-privacy">and I understand how my recordings and data are processed.</label></span>
+    </div>
+    {% if inference_mode == "cloud" %}
+    <div class="{{ consent }}">
+      <input id="{{ p }}register-abroad" type="checkbox" data-consent aria-labelledby="{{ p }}register-abroad-label" class="{{ box }}">
+      <span id="{{ p }}register-abroad-label"><label for="{{ p }}register-abroad">I agree that my recordings are processed by a cloud speech service outside Türkiye (explicit consent,</label> <button type="button" data-open-privacy class="{{ inline_link }}">details</button><label for="{{ p }}register-abroad">). <span class="text-stone-600">Required in cloud mode.</span></label></span>
+    </div>
+    {% endif %}
+    <p class="rounded-[10px] border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+      ℹ New accounts get the role <strong>Member</strong>. An Admin can change the role later.
+    </p>
+    <button id="{{ p }}register-submit" type="submit" disabled class="{{ submit }}">{{ register_label }}</button>
+    <p id="{{ p }}register-consent-hint" class="text-center text-[13px] text-stone-600" aria-live="polite"></p>
+  </form>
+</div>
