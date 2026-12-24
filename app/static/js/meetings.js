@@ -24,9 +24,10 @@
   let loadSeq = 0; // only the newest load() may write state
   let lastStatuses = null; // {id: job_status} of the last load, to see which jobs just ended
   const pending = new Map(); // meeting id -> number of pending action items, as last loaded
-  const pendingKnown = new Set(); // meeting ids loaded since the list was last shown
+  const pendingKnown = new Set(); // meeting ids answered (or given up) since the list was shown
   const itemsInFlight = new Map(); // meeting id -> its running request (one at a time)
   const itemsFailed = new Set(); // meeting ids whose items could not be loaded, even after retries
+  let pendingRound = 0; // goes up each time the user comes back to the list
   let lastRefresh = 0;
 
   const isOwned = (m) => me && m.owner_email === me.email;
@@ -143,11 +144,12 @@
     badge.classList.toggle('text-stone-700', !needing);
     $('review-summary').textContent = reviewSummary(needing);
     $('review-summary').hidden = !needing;
+    // The error line stays in the page (empty when all is well), so screen readers announce it.
     const failed = meetings.filter((m) => needsItemsCheck(m) && itemsFailed.has(m.id)).length;
     if ($('review-error').textContent !== itemsError(failed)) {
       $('review-error').textContent = itemsError(failed);
     }
-    $('review-error').hidden = !failed;
+    $('review-error').classList.toggle('mt-1', failed > 0);
 
     const shown = meetings.filter(matches);
     $('meetings-rows').replaceChildren(...shown.map(row));
@@ -169,18 +171,24 @@
   }
 
   // Pending action items of each completed meeting with items, in parallel, without waiting: each
-  // answer updates the list when it comes. A count stays known until the list is shown again
-  // (refresh); while a meeting's request (with its timeout and retries) runs, no second one starts.
-  // Viewers cannot approve or reject, so their list has no "needs review".
+  // answer updates the list when it comes. A count stays known until the user comes back to the
+  // list (refresh); while a meeting's request (with its timeout and retries) runs, no second one
+  // starts. Viewers cannot approve or reject, so their list has no "needs review".
   function loadPending(list) {
     if (me.role === 'Viewer') return;
     for (const m of list.filter(needsItemsCheck)) {
       if (pendingKnown.has(m.id) || itemsInFlight.has(m.id)) continue;
+      const round = pendingRound;
       const fetchItems = (signal) => apiFetch(`/api/meetings/${m.id}/items`, { signal });
       const request = loadPendingCount(fetchItems)
         .then((result) => {
+          // Asked before the user came back: the items may have been reviewed since. Ask again.
+          if (round !== pendingRound) return;
           if (result.failed) {
-            itemsFailed.add(m.id); // tried again on the next load, and when the user comes back
+            // Retries used up: no new round on every poll; again when the user comes back.
+            itemsFailed.add(m.id);
+            pending.delete(m.id);
+            pendingKnown.add(m.id);
             return;
           }
           itemsFailed.delete(m.id);
@@ -190,6 +198,7 @@
         .catch(() => {}) // apiFetch went to the login page
         .finally(() => {
           itemsInFlight.delete(m.id);
+          if (round !== pendingRound) loadPending(meetings);
           render();
         });
       itemsInFlight.set(m.id, request);
@@ -250,8 +259,9 @@
   // to this tab: the items may have been reviewed meanwhile, so the counts are loaded again.
   // load() takes over the one poll (it stops the waiting timer), so no second loop starts.
   function refresh() {
-    if (!me || Date.now() - lastRefresh < 1000) return; // pageshow and visibilitychange together
+    if (!me || Date.now() - lastRefresh < 300) return; // pageshow and visibilitychange together
     lastRefresh = Date.now();
+    pendingRound += 1;
     pendingKnown.clear();
     load();
   }
