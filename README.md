@@ -202,6 +202,7 @@ the Render dashboard.
 Live: **https://epilogos.onrender.com**
 
 Free-plan limits:
+
 - The web service has 512 MB and 0.1 CPU for the API and the worker together, and sleeps after
   15 minutes without requests; the next request wakes it, which takes a while (42 seconds when
   checked on 24 December). A job that
@@ -214,7 +215,7 @@ Free-plan limits:
 
 ## Documents
 
-| Document | |
+| Document | Link |
 |---|---|
 | Project Charter | [`docs/Charter.MD`](docs/Charter.MD) |
 | Project Plan | [`docs/Project_Plan.md`](docs/Project_Plan.md) |
@@ -248,9 +249,9 @@ Instructors: Ayşe Tosun Kühn and Tolga Ovatman.
 - **Render free plan.** The service sleeps and wakes slowly, recordings are lost on every restart
   and wake, and the database expires after 30 days (see [Deployment](#deployment)).
 - **End-to-end run of 19 December** ([`docs/test-runs/2026-12-19-e2e-cloud.md`](docs/test-runs/2026-12-19-e2e-cloud.md)):
-  - masking missed spoken forms of an e-mail address and a password; this was fixed afterwards
-    (PR #72, #82, with unit tests), but the end-to-end run has not been repeated;
-  - speaker labels in cloud mode (PR #85, #88) came after the run and are not covered by it;
-  - retry and re-submit of a failed job were not exercised in the run; integration tests cover
-    them;
-  - Jira export was not part of the run; it was tested by hand against a real Jira Cloud project.
+    - masking missed spoken forms of an e-mail address and a password; this was fixed afterwards
+      (PR #72, #82, with unit tests), but the end-to-end run has not been repeated;
+    - speaker labels in cloud mode (PR #85, #88) came after the run and are not covered by it;
+    - retry and re-submit of a failed job were not exercised in the run; integration tests cover
+      them;
+    - Jira export was not part of the run; it was tested by hand against a real Jira Cloud project.
