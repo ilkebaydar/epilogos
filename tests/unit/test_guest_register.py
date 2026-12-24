@@ -358,7 +358,7 @@ def test_upload_js_locks_the_form_while_the_user_is_loaded_after_login() -> None
     after = src.split("async function afterGuestLogin()", 1)[1].split("\n  }\n", 1)[0]
     assert after.index("setState({ isBusy: true })") < after.index("await getCurrentUser()")
     assert "if (!$('guest-dialog').open)" in src  # never showModal() on an open dialog
-    expired = src.split("if (me.status === 401) {", 1)[1].split("}", 1)[0]
+    expired = src.split("if (me.status === 401) {", 1)[1].split("return openGuestDialog()", 1)[0]
     assert "resetCurrentUser()" in expired and "renderTopbar" in expired
 
 

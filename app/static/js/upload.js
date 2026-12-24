@@ -192,21 +192,25 @@
     if (!auth) {
       auth = setupAuthForms({ prefix: 'guest-', onDone: afterGuestLogin, focusOnStart: false });
     }
-    $('guest-dialog').showModal();
+    if (!$('guest-dialog').open) $('guest-dialog').showModal();
     auth.showTab('login');
   }
 
   // Logged in (or registered) in the dialog: load the user again, then upload what is chosen.
   async function afterGuestLogin() {
     $('guest-dialog').close();
+    // Locked until the user is known: the form cannot be changed or sent twice meanwhile.
+    setState({ isBusy: true });
     resetCurrentUser();
     if (typeof renderTopbar === 'function') renderTopbar();
     let user;
     try {
       user = await getCurrentUser();
     } catch (err) {
+      setState({ isBusy: false });
       return fail(networkError(err));
     }
+    setState({ isBusy: false });
     if (!user) return openGuestDialog(); // the session did not stick: ask again
     guest = false;
     $('guest-notice').hidden = true;
@@ -246,6 +250,8 @@
       const me = await apiFetch('/api/auth/me');
       if (me.status === 401) {
         setState({ isBusy: false });
+        resetCurrentUser();
+        if (typeof renderTopbar === 'function') renderTopbar(); // the bar turns to guest mode
         enterGuestMode();
         return openGuestDialog();
       }

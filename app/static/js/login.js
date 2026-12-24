@@ -37,6 +37,7 @@ function setupAuthForms({
   const TAB_ON = ['border-brand-700', 'text-brand-700'];
   const TAB_OFF = ['border-transparent', 'text-stone-500'];
   const consents = () => Array.from($('register-form').querySelectorAll('input[data-consent]'));
+  let registerBusy = false; // while registering and logging in: no second submit
 
   function showTab(name, focus = true) {
     root.querySelectorAll('[role="tab"][data-auth-tab]').forEach((tab) => {
@@ -98,9 +99,10 @@ function setupAuthForms({
     $('register-email-error').hidden = state.emailOk || !emailTyped;
     $('register-password-error').hidden = state.pwOk || !typed;
     $('register-password').classList.toggle('border-red-500', typed && !state.pwOk);
-    $('register-consent-hint').textContent = consentHint(
-      state.consents.length, state.consents.filter(Boolean).length);
-    $('register-submit').disabled = !registerReady(state);
+    const hint = $('register-consent-hint'); // aria-live: write only when the text changes
+    const text = consentHint(state.consents.length, state.consents.filter(Boolean).length);
+    if (hint.textContent !== text) hint.textContent = text;
+    $('register-submit').disabled = registerBusy || !registerReady(state);
   }
   ['input', 'change'].forEach((type) => {
     $('register-password').addEventListener(type, updateRegister);
@@ -111,11 +113,13 @@ function setupAuthForms({
 
   $('register-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (registerBusy) return;
     if (!registerReady(registerState())) return updateRegister();
     const email = $('register-email').value.trim();
     const password = $('register-password').value;
     const error = $('register-error');
     error.hidden = true;
+    registerBusy = true;
     $('register-submit').disabled = true;
     try {
       const res = await apiFetch('/api/auth/register', { method: 'POST', body: { email, password } });
@@ -131,6 +135,7 @@ function setupAuthForms({
       error.textContent = 'The server could not be reached. Please try again.';
       error.hidden = false;
     } finally {
+      registerBusy = false;
       updateRegister();
     }
   });
