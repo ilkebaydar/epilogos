@@ -1,14 +1,18 @@
 """WBS-11.1 notifications and "needs review" (UI redesign, part C).
 
-When a job ends while an Epilogos tab is open, a toast (and, if allowed, a browser notification)
-links to the meeting. The meeting list marks completed meetings that still have pending action
+When a job ends while the meeting list or that meeting's progress page is open, a toast (and, if
+allowed, a browser notification) links to the meeting. The meeting list marks completed meetings that still have pending action
 items, from GET /api/meetings/{id}/items (no API change). Pure helpers run in Node; the markup is
 checked here and the behaviour in the browser.
 """
 
+import json
 import re
+import subprocess
 
-from tests.unit.test_ui_polish import JS_DIR, classes, page, run_js, text_of
+import pytest
+
+from tests.unit.test_ui_polish import JS_DIR, NODE, classes, page, run_js, text_of
 
 UI_JS = (JS_DIR / "ui.js").read_text(encoding="utf-8")
 MEETINGS_JS = JS_DIR / "meetings.js"
@@ -63,7 +67,7 @@ def test_the_notify_button_follows_the_browser_permission() -> None:
     assert states == [
         {"button": True, "text": ""},
         {"button": False, "text": "Notifications are on. You get one when this job ends, while "
-                                  "an Epilogos tab is open."},
+                                  "the meeting list or this meeting's progress page is open."},
         {"button": False, "text": "Notifications are blocked for this site in the browser "
                                   "settings."},
         {"button": False, "text": "This browser cannot show notifications."},
@@ -149,10 +153,11 @@ def test_meeting_list_has_the_needs_review_tab_and_summary() -> None:
 
 def test_meeting_list_loads_each_meetings_items_once_in_parallel() -> None:
     src = MEETINGS_JS.read_text(encoding="utf-8")
-    assert re.search(r"apiFetch\(`/api/meetings/\$\{m\.id\}/items`\)", src)
-    assert "needsItemsCheck(" in src and "pendingCount(" in src
-    assert "pendingCache" in src  # cached per page load
-    assert "Promise.all(" in src.split("async function loadPending", 1)[1].split("\n  }\n", 1)[0]
+    assert re.search(r"apiFetch\(`/api/meetings/\$\{m\.id\}/items`, \{ signal \}\)", src)
+    assert "needsItemsCheck" in src and "loadPendingCount(" in src
+    pending = src.split("function loadPending(", 1)[1].split("\n  }\n", 1)[0]
+    # Known counts are kept until the list is shown again; one request per meeting at a time.
+    assert "pendingKnown.has(m.id)" in pending and "itemsInFlight.has(m.id)" in pending
 
 
 def test_a_meeting_that_needs_review_is_marked_for_eyes_and_screen_readers() -> None:
@@ -179,12 +184,6 @@ def test_closing_a_toast_keeps_the_keyboard_focus_on_the_page() -> None:
     assert ".focus(" in closing and "toast.remove()" in closing
 
 
-def test_a_failed_items_request_is_tried_again_on_the_next_load() -> None:
-    src = MEETINGS_JS.read_text(encoding="utf-8")
-    pending = src.split("async function loadPending", 1)[1].split("\n  }\n", 1)[0]
-    assert pending.count("pendingCache.delete(m.id)") == 2  # server error and network error
-
-
 def test_the_list_is_shown_before_the_pending_counts_arrive() -> None:
     src = MEETINGS_JS.read_text(encoding="utf-8")
     load = src.split("async function load()", 1)[1]
@@ -207,3 +206,133 @@ def test_allowing_notifications_keeps_the_focus_and_only_final_statuses_count() 
     assert "FINAL_STATUSES.includes(job.status)" in end
     click = src.split("$('notify-me').addEventListener('click'", 1)[1].split("});", 1)[0]
     assert "$('notify-state').focus()" in click
+
+
+# --- review points (Furkan, PR #101) ----------------------------------------------------------
+
+
+def run_js_async(files: list[str], expression: str) -> object:
+    """Like run_js, but waits for the promise ``expression`` gives."""
+    if NODE is None:
+        pytest.skip("node is not installed")
+    loads = "".join(
+        f"vm.runInThisContext(fs.readFileSync({json.dumps(str(JS_DIR / f))}, 'utf8'));"
+        for f in files
+    )
+    script = (
+        "const vm = require('vm'), fs = require('fs');"
+        + loads
+        + f"Promise.resolve(vm.runInThisContext({json.dumps(expression)}))"
+        ".then((out) => process.stdout.write(JSON.stringify(out === undefined ? null : out)));"
+    )
+    done = subprocess.run(
+        [NODE, "-e", script], capture_output=True, check=False, encoding="utf-8", timeout=30
+    )
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+# A fake GET /api/meetings/{id}/items: `answers` are given one per call (an Error is thrown),
+# the waits between attempts are recorded instead of slept.
+FAKE_ITEMS = """
+(async () => {{
+  const answers = {answers};
+  const calls = [], waits = [];
+  const fetchItems = (signal) => {{
+    calls.push(signal instanceof AbortSignal);
+    const a = answers[Math.min(calls.length, answers.length) - 1];
+    if (a === 'hang') {{
+      return new Promise((_, reject) => signal.addEventListener('abort',
+        () => reject(new DOMException('The operation was aborted.', 'AbortError'))));
+    }}
+    if (a.error) return Promise.reject(new Error(a.error));
+    return Promise.resolve({{ ok: a.status < 300, status: a.status,
+      json: () => Promise.resolve(a.items || []) }});
+  }};
+  let out;
+  try {{
+    out = await loadPendingCount(fetchItems, {{ timeoutMs: {timeout},
+      sleep: (ms) => {{ waits.push(ms); return Promise.resolve(); }} }});
+  }} catch (err) {{
+    out = {{ thrown: err.message }};
+  }}
+  return {{ out, calls: calls.length, signals: calls.every(Boolean), waits }};
+}})()
+"""
+
+
+def fake_items(answers: list[object], timeout: int = 10000) -> object:
+    return run_js_async(["ui.js"], FAKE_ITEMS.format(answers=json.dumps(answers), timeout=timeout))
+
+
+def test_a_failed_items_request_is_tried_three_more_times_with_longer_waits() -> None:
+    # 4. A server error: three retries after 1, 2 and 4 s, then the error is reported.
+    assert fake_items([{"status": 500}]) == {
+        "out": {"failed": True}, "calls": 4, "signals": True, "waits": [1000, 2000, 4000],
+    }
+
+
+def test_the_items_arrive_once_a_retry_works() -> None:
+    pending = [{"state": "pending"}, {"state": "approved"}, {"state": "pending"}]
+    answers = [{"error": "Failed to fetch"}, {"status": 503}, {"status": 200, "items": pending}]
+    assert fake_items(answers) == {
+        "out": {"count": 2}, "calls": 3, "signals": True, "waits": [1000, 2000],
+    }
+
+
+def test_no_access_and_gone_are_answers_and_a_bad_request_is_not_retried() -> None:
+    for status, out in ((403, {"count": 0}), (404, {"count": 0}), (422, {"failed": True})):
+        assert fake_items([{"status": status}]) == {
+            "out": out, "calls": 1, "signals": True, "waits": [],
+        }, status
+
+
+def test_a_redirect_to_the_login_page_is_not_retried() -> None:
+    result = fake_items([{"error": "Not logged in"}])
+    assert result["out"] == {"thrown": "Not logged in"} and result["calls"] == 1
+
+
+def test_a_hanging_items_request_times_out_and_is_retried() -> None:
+    # 2. A request that never answers is aborted after the timeout (10 s in the page).
+    assert run_js(["ui.js"], "ITEMS_TIMEOUT_MS") == 10000
+    assert fake_items(["hang"], timeout=30) == {
+        "out": {"failed": True}, "calls": 4, "signals": True, "waits": [1000, 2000, 4000],
+    }
+
+
+def test_the_list_says_when_review_marks_could_not_be_loaded() -> None:
+    assert run_js(["ui.js"], "[itemsError(0), itemsError(1), itemsError(2)]") == [
+        "",
+        "The review marks of 1 meeting could not be loaded. Reload the page to try again.",
+        "The review marks of 2 meetings could not be loaded. Reload the page to try again.",
+    ]
+    html, p = page("/")
+    error = p.by_id["review-error"]
+    assert "hidden" in error and error["role"] == "status"
+    assert html.index('id="review-summary"') < html.index('id="review-error"') \
+        < html.index('id="meetings-rows"')
+    src = MEETINGS_JS.read_text(encoding="utf-8")
+    assert "itemsError(" in src and "itemsFailed" in src
+
+
+def test_the_next_poll_does_not_wait_for_the_items() -> None:
+    # 2. load() schedules the next poll without waiting for the review counts.
+    src = MEETINGS_JS.read_text(encoding="utf-8")
+    load = src.split("async function load()", 1)[1].split("\n  }\n", 1)[0]
+    assert "await loadPending" not in load
+    assert load.index("loadPending(") < load.index("schedule(")
+
+
+def test_back_to_the_list_loads_the_review_counts_again_without_a_second_poll() -> None:
+    # 1. Back (back/forward cache) or back to the tab: forget the counts and load again.
+    src = MEETINGS_JS.read_text(encoding="utf-8")
+    assert re.search(r"addEventListener\('pageshow', \(e\) => \{\s*if \(e\.persisted\) refresh\(\)",
+                     src)
+    assert re.search(r"addEventListener\('visibilitychange', \(\) => \{\s*"
+                     r"if \(document\.visibilityState === 'visible'\) refresh\(\)", src)
+    refresh = src.split("function refresh()", 1)[1].split("\n  }\n", 1)[0]
+    assert "pendingKnown.clear()" in refresh and "load()" in refresh
+    assert "setTimeout(" not in refresh and "schedule(" not in refresh
+    # load() takes over the one poll: it stops the waiting timer and outdates older loads.
+    load = src.split("async function load()", 1)[1]
+    assert load.index("++loadSeq") < load.index("clearTimeout(timer)") < load.index("apiFetch(")
