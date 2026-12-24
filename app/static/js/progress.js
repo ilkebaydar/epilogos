@@ -241,7 +241,7 @@ function initProgress() {
   }
 
   // The job ended while this page was open: a toast, and a browser notification if allowed.
-  // Only while an Epilogos tab is open (the page learns it by polling).
+  // Only while this page or the meeting list is open (they learn it by polling).
   function announceEnd(job) {
     if (lastStatus && isActive(lastStatus) && FINAL_STATUSES.includes(job.status)) {
       const meeting = { id: meetingId, title: meetingTitle || 'The meeting' };

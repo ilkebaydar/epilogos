@@ -141,7 +141,8 @@ function networkError(err) {
 }
 
 // --- job ended: toast and browser notification (WBS-11.1 part C) ------------------------------
-// Both work only while an Epilogos tab is open: the pages learn about the job by polling.
+// Both work only while the meeting list or that meeting's progress page is open: those two pages
+// learn about the job by polling.
 
 // The meetings whose job was running at the last load (`before`: {id: status}) and has now ended.
 // Nothing on the first load (`before` is null), so old results are not announced.
@@ -266,7 +267,8 @@ function notifyState(permission, supported) {
   if (permission === 'granted') {
     return {
       button: false,
-      text: 'Notifications are on. You get one when this job ends, while an Epilogos tab is open.',
+      text: 'Notifications are on. You get one when this job ends, while the meeting list or '
+        + "this meeting's progress page is open.",
     };
   }
   if (permission === 'denied') {
@@ -291,4 +293,38 @@ function reviewSummary(n) {
   return n === 1
     ? '1 meeting has items waiting for your review.'
     : `${n} meetings have items waiting for your review.`;
+}
+
+const ITEMS_TIMEOUT_MS = 10000; // one GET /items attempt is aborted after this
+const ITEMS_RETRY_MS = [1000, 2000, 4000]; // waits before the 1st, 2nd and 3rd retry
+
+// The number of pending items of one meeting. fetchItems(signal) does the GET /items request.
+// A network error, a timeout or a server error is retried after longer and longer waits, at most
+// ITEMS_RETRY_MS.length times. Resolves to {count}, or {failed: true} once the retries are used
+// up. No access or gone (403/404) count as 0 and are not retried, nor is any other 4xx.
+async function loadPendingCount(fetchItems, opts = {}) {
+  const timeoutMs = opts.timeoutMs ?? ITEMS_TIMEOUT_MS;
+  const sleep = opts.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  for (let attempt = 0; ; attempt += 1) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetchItems(ctrl.signal);
+      if (res.ok) return { count: pendingCount(await res.json()) };
+      if (res.status === 403 || res.status === 404) return { count: 0 };
+      if (res.status < 500 && res.status !== 408 && res.status !== 429) return { failed: true };
+    } catch (err) {
+      if (err && err.message === 'Not logged in') throw err; // apiFetch went to the login page
+    } finally {
+      clearTimeout(timer);
+    }
+    if (attempt >= ITEMS_RETRY_MS.length) return { failed: true };
+    await sleep(ITEMS_RETRY_MS[attempt]);
+  }
+}
+
+function itemsError(n) {
+  if (!n) return '';
+  return `The review marks of ${n === 1 ? '1 meeting' : `${n} meetings`} could not be loaded. `
+    + 'Reload the page to try again.';
 }

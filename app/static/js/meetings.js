@@ -5,7 +5,8 @@
 // While any job is active the list reloads every few seconds.
 // WBS-11.1 part C: when a job ends while the list is open, a toast (and a browser notification, if
 // allowed) links to the meeting. Completed meetings with action items load
-// GET /api/meetings/{id}/items once per page load, to mark those with pending items ("needs review").
+// GET /api/meetings/{id}/items, to mark those with pending items ("needs review"): once while the
+// list stays open, and again when the user comes back to it (Back button or back to the tab).
 // A pending_count in MeetingOut would replace these requests later.
 'use strict';
 
@@ -22,11 +23,14 @@
   let timer = null;
   let loadSeq = 0; // only the newest load() may write state
   let lastStatuses = null; // {id: job_status} of the last load, to see which jobs just ended
-  let pending = new Map(); // meeting id -> number of pending action items
-  const pendingCache = new Map(); // meeting id -> Promise of that number (once per page load)
+  const pending = new Map(); // meeting id -> number of pending action items, as last loaded
+  const pendingKnown = new Set(); // meeting ids loaded since the list was last shown
+  const itemsInFlight = new Map(); // meeting id -> its running request (one at a time)
+  const itemsFailed = new Set(); // meeting ids whose items could not be loaded, even after retries
+  let lastRefresh = 0;
 
   const isOwned = (m) => me && m.owner_email === me.email;
-  const toReview = (m) => pending.get(m.id) || 0;
+  const toReview = (m) => (needsItemsCheck(m) && pending.get(m.id)) || 0;
   const matches = (m) => {
     const q = $('search').value.trim().toLowerCase();
     if (q && !m.title.toLowerCase().includes(q)) return false;
@@ -139,6 +143,11 @@
     badge.classList.toggle('text-stone-700', !needing);
     $('review-summary').textContent = reviewSummary(needing);
     $('review-summary').hidden = !needing;
+    const failed = meetings.filter((m) => needsItemsCheck(m) && itemsFailed.has(m.id)).length;
+    if ($('review-error').textContent !== itemsError(failed)) {
+      $('review-error').textContent = itemsError(failed);
+    }
+    $('review-error').hidden = !failed;
 
     const shown = meetings.filter(matches);
     $('meetings-rows').replaceChildren(...shown.map(row));
@@ -159,28 +168,32 @@
     return res.ok ? [m.id, await res.json()] : null;
   }
 
-  // Pending action items of each completed meeting with items, loaded once per page load and in
-  // parallel. Viewers cannot approve or reject, so their list has no "needs review".
-  async function loadPending(list) {
-    if (me.role === 'Viewer') return new Map();
-    const wanted = list.filter((m) => needsItemsCheck(m));
-    const counts = await Promise.all(wanted.map((m) => {
-      if (!pendingCache.has(m.id)) {
-        pendingCache.set(m.id, apiFetch(`/api/meetings/${m.id}/items`)
-          .then((res) => {
-            if (res.ok) return res.json().then((items) => pendingCount(items));
-            // No access or gone: keep the answer; a server error: try again on the next load.
-            if (res.status !== 403 && res.status !== 404) pendingCache.delete(m.id);
-            return null;
-          })
-          .catch(() => {
-            pendingCache.delete(m.id); // network error: try again on the next load
-            return null;
-          }));
-      }
-      return pendingCache.get(m.id);
-    }));
-    return new Map(wanted.map((m, i) => [m.id, counts[i] || 0]));
+  // Pending action items of each completed meeting with items, in parallel, without waiting: each
+  // answer updates the list when it comes. A count stays known until the list is shown again
+  // (refresh); while a meeting's request (with its timeout and retries) runs, no second one starts.
+  // Viewers cannot approve or reject, so their list has no "needs review".
+  function loadPending(list) {
+    if (me.role === 'Viewer') return;
+    for (const m of list.filter(needsItemsCheck)) {
+      if (pendingKnown.has(m.id) || itemsInFlight.has(m.id)) continue;
+      const fetchItems = (signal) => apiFetch(`/api/meetings/${m.id}/items`, { signal });
+      const request = loadPendingCount(fetchItems)
+        .then((result) => {
+          if (result.failed) {
+            itemsFailed.add(m.id); // tried again on the next load, and when the user comes back
+            return;
+          }
+          itemsFailed.delete(m.id);
+          pending.set(m.id, result.count);
+          pendingKnown.add(m.id);
+        })
+        .catch(() => {}) // apiFetch went to the login page
+        .finally(() => {
+          itemsInFlight.delete(m.id);
+          render();
+        });
+      itemsInFlight.set(m.id, request);
+    }
   }
 
   // Jobs that ended since the last load: a toast, and a browser notification if allowed.
@@ -221,11 +234,8 @@
         }));
         announceEnded(meetings);
         render();
-        // The "needs review" marks follow without holding up the list.
-        const counts = await loadPending(meetings);
-        if (seq !== loadSeq) return;
-        pending = counts;
-        render();
+        // The "needs review" marks follow without holding up the list or the next poll.
+        loadPending(meetings);
       }
     } catch (err) {
       if (seq !== loadSeq) return;
@@ -235,6 +245,22 @@
     // Keep polling while jobs run, also after a failed request (the next one may work).
     schedule(meetings.some((m) => isActive(m.job_status)));
   }
+
+  // Back to the list (the Back button may restore the page from the back/forward cache) or back
+  // to this tab: the items may have been reviewed meanwhile, so the counts are loaded again.
+  // load() takes over the one poll (it stops the waiting timer), so no second loop starts.
+  function refresh() {
+    if (!me || Date.now() - lastRefresh < 1000) return; // pageshow and visibilitychange together
+    lastRefresh = Date.now();
+    pendingKnown.clear();
+    load();
+  }
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) refresh();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refresh();
+  });
 
   document.querySelectorAll('[data-filter]').forEach((tab) => tab.addEventListener('click', () => {
     filter = tab.dataset.filter;
