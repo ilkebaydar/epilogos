@@ -1,8 +1,7 @@
 {% extends "base.html" %}
 {# UI-01 login and register. Owner: Yunus (WBS-11.1). No top bar: it would call /api/auth/me.
-   Two columns on large screens (a dark story panel and the forms); they stack on small screens. #}
-{% set input = "mt-2 block h-12 w-full rounded-[10px] border border-stone-300 bg-white px-4 text-[15px] focus:border-brand-700 focus:outline-none focus:ring-[3px] focus:ring-brand-100" %}
-{% set tab = "border-b-2 px-0.5 pb-3 text-[15px] font-medium" %}
+   Two columns on large screens (a dark story panel and the forms); they stack on small screens.
+   The forms come from partials/auth_forms.html (also used by the guest dialog on /upload). #}
 {% set steps = [
   ("Upload the recording", "When the meeting ends, drop in the video. That is all you do."),
   ("Epilogos listens for you", "It writes down who said what, and hides passwords, keys and e-mail addresses."),
@@ -35,51 +34,19 @@
 
   <section class="flex items-start justify-center px-6 py-10 sm:px-12 lg:items-center lg:py-14">
     <div id="login-column" class="w-full max-w-md">
-      <h1 class="font-display text-[32px] font-semibold tracking-tight">Welcome back</h1>
-      <p class="mt-1 text-stone-600">Log in to see your meetings.</p>
+      <h1 id="login-heading" data-register-text="Create your account" class="font-display text-[32px] font-semibold tracking-tight">Welcome back</h1>
+      <p id="login-subheading" data-register-text="Start with your first meeting in a minute." class="mt-1 text-stone-600">Log in to see your meetings.</p>
 
-      <div class="mt-8 flex gap-7 border-b border-stone-200" role="tablist">
-        <button type="button" role="tab" data-auth-tab="login" class="{{ tab }}">Log in</button>
-        <button type="button" role="tab" data-auth-tab="register" class="{{ tab }}">Register</button>
+      <div class="mt-8">{% include "partials/auth_forms.html" %}</div>
+
+      <div class="mt-7 flex items-center gap-3 text-[13px] text-stone-600" aria-hidden="true">
+        <span class="h-px flex-1 bg-stone-200"></span><span id="auth-or">or</span><span class="h-px flex-1 bg-stone-200"></span>
       </div>
-
-      <form id="login-form" class="space-y-5 pt-7" novalidate>
-        <div id="login-error" role="alert" hidden
-             class="rounded-[10px] border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-          ⚠ The e-mail address or password is incorrect. Please try again.
-        </div>
-        <label class="block text-sm font-medium">E-mail address
-          <input id="login-email" name="email" type="email" autocomplete="username" required class="{{ input }}">
-        </label>
-        <label class="block text-sm font-medium">Password
-          <input id="login-password" name="password" type="password" autocomplete="current-password" required class="{{ input }}">
-        </label>
-        <button id="login-submit" type="submit"
-                class="h-12 w-full rounded-[10px] bg-brand-700 px-4 font-semibold text-white hover:bg-brand-800 disabled:opacity-50">Log in</button>
-        <p class="text-center text-sm text-stone-600">No account yet?
-          <a href="#register" data-auth-tab="register" class="font-semibold text-brand-700 underline hover:text-brand-800">Register</a></p>
-      </form>
-
-      <form id="register-form" class="space-y-5 pt-7" novalidate hidden>
-        <div id="register-error" role="alert" hidden
-             class="rounded-[10px] border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"></div>
-        <label class="block text-sm font-medium">E-mail address
-          <input id="register-email" name="email" type="email" autocomplete="email" required aria-describedby="register-email-error" class="{{ input }}">
-        </label>
-        <p id="register-email-error" class="-mt-3 text-sm text-red-700" hidden>Enter a valid e-mail address.</p>
-        <label class="block text-sm font-medium">Password
-          <input id="register-password" name="password" type="password" autocomplete="new-password"
-                 minlength="8" required aria-describedby="register-password-error" class="{{ input }}">
-        </label>
-        <p id="register-password-error" class="-mt-3 text-sm text-red-700" hidden>The password must have at least 8 characters.</p>
-        <p class="rounded-[10px] border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
-          ℹ New accounts get the role <strong>Member</strong>. An Admin can change the role later.
-        </p>
-        <button id="register-submit" type="submit" disabled
-                class="h-12 w-full rounded-[10px] bg-brand-700 px-4 font-semibold text-white hover:bg-brand-800 disabled:opacity-50">Create account</button>
-      </form>
+      <a id="guest-link" href="/upload"
+         class="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-[10px] border border-stone-300 bg-white px-4 font-semibold text-ink hover:bg-stone-50">Look around first, without an account<svg class="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
     </div>
   </section>
 </main>
+{% include "partials/privacy_notice.html" %}
 {% endblock %}
 {% block scripts %}<script src="/static/js/login.js"></script>{% endblock %}

@@ -1,16 +1,45 @@
 // UI-01 login and register (Yunus, WBS-11.1). FR-01, FR-02, FR-06, NFR-17.
 // Login: POST /api/auth/login sets the httpOnly cookies, then go to ?next= (same-origin only).
 // Register: POST /api/auth/register (new users are Members), then log in the same way.
+// The forms come from partials/auth_forms.html; setupAuthForms() wires them on the login page
+// and, with prefix 'guest-', in the guest dialog on the upload page.
+// Register stays disabled until every shown consent box is ticked (the privacy notice, and in
+// cloud mode processing outside Türkiye). The consent is not sent to the API and not stored.
 'use strict';
 
-(function initLogin() {
-  const $ = (id) => document.getElementById(id);
+const MIN_PASSWORD = 8;
+
+// True when the register form may be sent: valid e-mail, long enough password, all boxes ticked.
+function registerReady({ emailOk, pwOk, consents }) {
+  return Boolean(emailOk && pwOk && consents.every(Boolean));
+}
+
+// The line under Create account while a consent box is missing ('' when all are ticked).
+function consentHint(total, ticked) {
+  if (ticked >= total) return '';
+  return total > 1
+    ? 'Tick both boxes above to create an account.'
+    : 'Tick the box above to create an account.';
+}
+
+function goNext() {
+  const next = new URLSearchParams(window.location.search).get('next');
+  window.location.assign(safeNextPath(next));
+}
+
+// Wires one set of tabs and forms. `onDone` runs after a successful log in (or register + log in).
+// Returns { showTab } so a dialog can start on the login tab and focus it when it opens.
+function setupAuthForms({
+  prefix = '', onDone, startTab = 'login', focusOnStart = true, onTab = () => {},
+}) {
+  const $ = (id) => document.getElementById(prefix + id);
+  const root = $('auth');
   const TAB_ON = ['border-brand-700', 'text-brand-700'];
   const TAB_OFF = ['border-transparent', 'text-stone-500'];
-  const MIN_PASSWORD = 8;
+  const consents = () => Array.from($('register-form').querySelectorAll('input[data-consent]'));
 
-  function showTab(name) {
-    document.querySelectorAll('[role="tab"][data-auth-tab]').forEach((tab) => {
+  function showTab(name, focus = true) {
+    root.querySelectorAll('[role="tab"][data-auth-tab]').forEach((tab) => {
       const on = tab.dataset.authTab === name;
       tab.setAttribute('aria-selected', String(on));
       tab.classList.remove(...(on ? TAB_OFF : TAB_ON));
@@ -19,18 +48,14 @@
     $('login-form').hidden = name !== 'login';
     $('register-form').hidden = name !== 'register';
     if (name === 'register') updateRegister(); // fields may be autofilled without an input event
-    $(name === 'login' ? 'login-email' : 'register-email').focus();
+    onTab(name);
+    if (focus) $(name === 'login' ? 'login-email' : 'register-email').focus();
   }
 
-  document.querySelectorAll('[data-auth-tab]').forEach((t) => t.addEventListener('click', (e) => {
+  root.querySelectorAll('[data-auth-tab]').forEach((t) => t.addEventListener('click', (e) => {
     e.preventDefault();
     showTab(t.dataset.authTab);
   }));
-
-  function goNext() {
-    const next = new URLSearchParams(window.location.search).get('next');
-    window.location.assign(safeNextPath(next));
-  }
 
   async function logIn(email, password) {
     return apiFetch('/api/auth/login', { method: 'POST', body: { email, password } });
@@ -49,7 +74,7 @@
     $('login-submit').disabled = true;
     try {
       const res = await logIn(email, password);
-      if (res.ok) return goNext();
+      if (res.ok) return await onDone();
       // One generic message for every failure: it must not reveal whether the e-mail exists.
       $('login-error').hidden = false;
       $('login-password').classList.add('border-red-500');
@@ -60,31 +85,33 @@
     }
   });
 
-  function registerValid() {
+  function registerState() {
     const pwOk = $('register-password').value.length >= MIN_PASSWORD;
     const emailOk = $('register-email').checkValidity() && $('register-email').value.trim() !== '';
-    return { pwOk, emailOk };
+    return { pwOk, emailOk, consents: consents().map((box) => box.checked) };
   }
 
   function updateRegister() {
-    const { pwOk, emailOk } = registerValid();
+    const state = registerState();
     const typed = $('register-password').value.length > 0;
     const emailTyped = $('register-email').value.trim() !== '';
-    $('register-email-error').hidden = emailOk || !emailTyped;
-    $('register-password-error').hidden = pwOk || !typed;
-    $('register-password').classList.toggle('border-red-500', typed && !pwOk);
-    $('register-submit').disabled = !(pwOk && emailOk);
+    $('register-email-error').hidden = state.emailOk || !emailTyped;
+    $('register-password-error').hidden = state.pwOk || !typed;
+    $('register-password').classList.toggle('border-red-500', typed && !state.pwOk);
+    $('register-consent-hint').textContent = consentHint(
+      state.consents.length, state.consents.filter(Boolean).length);
+    $('register-submit').disabled = !registerReady(state);
   }
   ['input', 'change'].forEach((type) => {
     $('register-password').addEventListener(type, updateRegister);
     $('register-email').addEventListener(type, updateRegister);
   });
+  consents().forEach((box) => box.addEventListener('change', updateRegister));
   window.addEventListener('pageshow', updateRegister); // form restored from the back/forward cache
 
   $('register-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const { pwOk, emailOk } = registerValid();
-    if (!pwOk || !emailOk) return updateRegister();
+    if (!registerReady(registerState())) return updateRegister();
     const email = $('register-email').value.trim();
     const password = $('register-password').value;
     const error = $('register-error');
@@ -98,7 +125,7 @@
         return;
       }
       const login = await logIn(email, password);
-      if (login.ok) return goNext();
+      if (login.ok) return await onDone();
       showTab('login');
     } catch {
       error.textContent = 'The server could not be reached. Please try again.';
@@ -108,5 +135,24 @@
     }
   });
 
-  showTab(window.location.hash === '#register' ? 'register' : 'login');
-})();
+  showTab(startTab, focusOnStart);
+  return { showTab };
+}
+
+// The login page's heading follows the tab (the texts for Register are in data-register-text).
+function headingFor(tab) {
+  ['login-heading', 'login-subheading'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.dataset.loginText ??= el.textContent;
+    el.textContent = tab === 'register' ? el.dataset.registerText : el.dataset.loginText;
+  });
+}
+
+if (typeof document !== 'undefined' && document.getElementById('login-form')) {
+  setupAuthForms({
+    onDone: goNext,
+    startTab: window.location.hash === '#register' ? 'register' : 'login',
+    onTab: headingFor,
+  });
+}

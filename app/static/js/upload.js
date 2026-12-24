@@ -4,6 +4,9 @@
 // POST /api/meetings (multipart: file, title, meeting_date?, speaker_count_hint?) → 201 MeetingOut,
 // then the job progress page. XMLHttpRequest is used because fetch() reports no upload progress.
 // The form starts locked and is unlocked once the role is known (Viewers cannot upload).
+// Guest mode (no account): the form is unlocked; Upload opens #guest-dialog with the Log in /
+// Register forms (login.js, setupAuthForms). After logging in the chosen file and title are
+// still here and the upload starts directly.
 'use strict';
 
 (function initUpload() {
@@ -20,6 +23,8 @@
   let selected = null; // the valid File to send
   let xhr = null;
   let pickSeq = 0; // only the newest file pick may update the form
+  let guest = false; // no account: Upload asks to log in first
+  let auth = null; // the dialog's forms, wired on first use
 
   const extension = (name) => (name.includes('.') ? name.split('.').pop().toLowerCase() : '');
   const sizeText = (bytes) => (bytes >= 1024 ** 3
@@ -177,24 +182,73 @@
     return '';
   }
 
-  form.addEventListener('submit', async (e) => {
+  function enterGuestMode() {
+    guest = true;
+    $('guest-notice').hidden = false;
+    setState({ isLocked: false });
+  }
+
+  function openGuestDialog() {
+    if (!auth) {
+      auth = setupAuthForms({ prefix: 'guest-', onDone: afterGuestLogin, focusOnStart: false });
+    }
+    $('guest-dialog').showModal();
+    auth.showTab('login');
+  }
+
+  // Logged in (or registered) in the dialog: load the user again, then upload what is chosen.
+  async function afterGuestLogin() {
+    $('guest-dialog').close();
+    resetCurrentUser();
+    if (typeof renderTopbar === 'function') renderTopbar();
+    let user;
+    try {
+      user = await getCurrentUser();
+    } catch (err) {
+      return fail(networkError(err));
+    }
+    if (!user) return openGuestDialog(); // the session did not stick: ask again
+    guest = false;
+    $('guest-notice').hidden = true;
+    if (user.role === 'Viewer') {
+      $('viewer-notice').hidden = false;
+      zone.classList.add('opacity-50');
+      return setState({ isLocked: true });
+    }
+    startUpload();
+  }
+
+  $('guest-dialog-close').addEventListener('click', () => $('guest-dialog').close());
+
+  form.addEventListener('submit', (e) => {
     e.preventDefault();
     if (xhr || locked || busy) return;
     fail('');
-    const title = $('title').value.trim();
     if (!selected) return fail('Choose a valid MP4, MKV or WAV recording first.');
-    if (!title) {
+    if (!$('title').value.trim()) {
       $('title').focus();
       return fail('Enter a title: it is required.');
     }
     const invalid = fieldError();
     if (invalid) return fail(invalid);
+    if (guest) return openGuestDialog(); // the file and title stay; the upload starts after login
+    startUpload();
+  });
 
+  async function startUpload() {
+    if (xhr || busy || !selected) return;
+    const title = $('title').value.trim();
     // Renew an expired access token first (apiFetch refreshes on 401), so a long upload is not
-    // rejected at the end. If the session is gone apiFetch redirects to /login.
+    // rejected at the end. On this guest page a lost session answers 401 instead of redirecting:
+    // then ask to log in again in the dialog, keeping the file.
     setState({ isBusy: true });
     try {
-      await apiFetch('/api/auth/me');
+      const me = await apiFetch('/api/auth/me');
+      if (me.status === 401) {
+        setState({ isBusy: false });
+        enterGuestMode();
+        return openGuestDialog();
+      }
     } catch (err) {
       setState({ isBusy: false });
       return fail(networkError(err));
@@ -245,7 +299,7 @@
     setProgress(0);
     $('upload-progress').hidden = false;
     xhr.send(data);
-  });
+  }
 
   $('title').addEventListener('input', () => fail(''));
 
@@ -255,6 +309,7 @@
   });
 
   getCurrentUser().then((user) => {
+    if (!user) return enterGuestMode();
     if (user.role === 'Viewer') {
       $('viewer-notice').hidden = false;
       zone.classList.add('opacity-50');
