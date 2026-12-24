@@ -1,5 +1,5 @@
 # AI log — wbs-11.1-guest-register
-Member: Muhammed Yunus Doğru · WBS: 11.1 · PR: —
+Member: Muhammed Yunus Doğru · WBS: 11.1 · PR: #100
 
 **Roles in this work**
 - Yunus: directed the work and gave the design reference; reviewed every result; approves every
@@ -81,7 +81,9 @@ Start message, word for word:
   are processed.", and "details" in the abroad box opens the same notice.
 - Added: a hint under Create account ("Tick the box above …" / "Tick both boxes above …"), so the
   disabled button explains itself.
-- Not done (team decision, see PR): the consent is not stored, so it cannot be shown later.
+- Known limitation (in the PR, at Yunus's request): consent is checked in the browser only and not
+  stored. KVKK explicit consent must be provable, so a real deployment needs the consent time and
+  the notice version saved with the user (backend change, after the freeze).
 
 **Checks:** `ruff check .` clean; full suite 1845 passed, 45 skipped (one Windows-only test
 deselected, it also fails on project-template). Browser check in Edge and Firefox at 1280 and
@@ -135,5 +137,5 @@ test deselected); browser check 96 of 96 in Edge and in Firefox again.
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Antigravity CLI / Gemini (default model) | 26749 | 34194 (thinking_tokens 33238; total_tokens 60943) | 12543 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | — |
-| 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Claude Code / claude-opus-5-5 | 190 | 95928 | 17905094 / 255268 | $7.54 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 04:44 (UTC+3) minus the 03:34 reading (total 252901892 − 234645412 = 18256480). Same session also covered opening PR #99, its PR-number commit, the local demo set-up and waiting on PR #89 | — |
+| 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Antigravity CLI / Gemini (default model) | 26749 | 34194 (thinking_tokens 33238; total_tokens 60943) | 12543 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | #100 |
+| 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Claude Code / claude-opus-5-5 | 190 | 95928 | 17905094 / 255268 | $7.54 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 04:44 (UTC+3) minus the 03:34 reading (total 252901892 − 234645412 = 18256480). Same session also covered opening PR #99, its PR-number commit, the local demo set-up and waiting on PR #89 | #100 |
