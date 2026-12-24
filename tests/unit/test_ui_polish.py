@@ -377,16 +377,46 @@ def test_every_running_stage_has_a_sentence() -> None:
 
 @pytest.mark.parametrize(
     ("ms", "text"),
-    [(0, "0 s"), (45_000, "45 s"), (134_000, "2 min 14 s"), (3_780_000, "1 h 3 min")],
+    [
+        (0, "Started just now"),
+        (45_000, "Started just now"),
+        (59_999, "Started just now"),
+        (60_000, "Running for 1 min"),
+        (134_000, "Running for 2 min"),
+        (3_780_000, "Running for 63 min"),
+    ],
 )
-def test_elapsed_time_text(ms: int, text: str) -> None:
-    assert progress_js("elapsedText(a[0])", ms) == text
+def test_running_time_never_shows_seconds(ms: int, text: str) -> None:
+    # İlke's review: a counter that ticks every second looks restless; minutes only.
+    assert progress_js("runningText(a[0])", ms) == text
 
 
 def test_running_for_counts_from_the_jobs_last_update() -> None:
     now = "Date.parse('2026-12-24T10:02:14Z')"
-    assert progress_js(f"runningFor('2026-12-24T10:00:00Z', {now})") == "2 min 14 s"
-    assert progress_js(f"runningFor('2026-12-24T10:05:00Z', {now})") == "0 s"  # clock skew
+    assert progress_js(f"runningFor('2026-12-24T10:00:00Z', {now})") == "Running for 2 min"
+    # clock skew: the server's time is ahead of the browser's
+    assert progress_js(f"runningFor('2026-12-24T10:05:00Z', {now})") == "Started just now"
+
+
+@pytest.mark.parametrize(
+    ("age_ms", "text"),
+    [
+        (0, "Status refreshed automatically"),
+        (3_000, "Status refreshed automatically"),
+        (6_000, "Status refreshed automatically"),
+        (14_000, "Status refreshed automatically · last update 14 s ago, retrying"),
+    ],
+)
+def test_refresh_line_shows_the_age_only_when_two_polls_were_missed(age_ms: int, text: str) -> None:
+    # İlke's review on #99: "last update 0 s ago" restarted on every poll; it stays calm while the
+    # polls succeed and shows the age only once the last answer is older than two polls (6 s).
+    assert progress_js("refreshText(a[0])", age_ms) == text
+
+
+def test_the_card_starts_with_the_first_minute_text() -> None:
+    html, p = page(f"/meetings/{MEETING}/progress")
+    assert text_of(p, "now-running-for") == "Started just now"
+    assert "Running for <span" not in html  # the whole phrase comes from runningText
 
 
 @pytest.mark.parametrize(
@@ -472,8 +502,9 @@ def test_review_tab_says_the_items_come_from_ai() -> None:
 
 
 def test_progress_helpers_survive_odd_input() -> None:
-    assert progress_js("elapsedText(NaN)") == "0 s"
-    assert progress_js("runningFor('not a date', Date.now())") == "0 s"
+    assert progress_js("runningText(NaN)") == "Started just now"
+    assert progress_js("runningFor('not a date', Date.now())") == "Started just now"
+    assert progress_js("refreshText(NaN)") == ""
     # A status that is not among the job's stages does not point at its first stage.
     assert progress_js("nextStageLine(a[0], 'queued')", FIVE) == (
         "Next: the transcript and the items are ready for your review."

@@ -38,17 +38,25 @@ function nextStageLine(jobStages, current) {
     : 'Next: the transcript and the items are ready for your review.';
 }
 
-// "45 s", "2 min 14 s", "1 h 3 min"
-function elapsedText(ms) {
-  const s = Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0;
-  if (s < 60) return `${s} s`;
-  if (s < 3600) return `${Math.floor(s / 60)} min ${s % 60} s`;
-  return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+// "Started just now" for the first minute, then "Running for N min": never seconds, so the text
+// changes at most once a minute (İlke's review: a counter ticking every second looks restless).
+function runningText(ms) {
+  const min = Number.isFinite(ms) ? Math.floor(Math.max(0, ms) / 60000) : 0;
+  return min < 1 ? 'Started just now' : `Running for ${min} min`;
 }
 
-// How long the current stage has been running, from the job's last update (clock skew → 0 s).
+// How long the current stage has been running, from the job's last update (clock skew → just now).
 function runningFor(updatedAtIso, nowMs) {
-  return elapsedText(nowMs - Date.parse(updatedAtIso));
+  return runningText(nowMs - Date.parse(updatedAtIso));
+}
+
+// The line under the stages: calm while the polls succeed; the age of the last answer only once
+// it is older than two polls (İlke's review on #99), while the page keeps asking again.
+const STALE_AFTER_MS = 6000;
+function refreshText(ageMs) {
+  if (!Number.isFinite(ageMs)) return '';
+  if (ageMs <= STALE_AFTER_MS) return 'Status refreshed automatically';
+  return `Status refreshed automatically · last update ${Math.round(ageMs / 1000)} s ago, retrying`;
 }
 
 // The line that changes in the card while the job runs (not under prefers-reduced-motion).
@@ -154,8 +162,13 @@ function initProgress() {
     })));
   }
 
+  // Both lines are checked every second but written only when their text changes.
+  function setText(id, text) {
+    if ($(id).textContent !== text) $(id).textContent = text;
+  }
+
   function showRunningFor() {
-    $('now-running-for').textContent = runningSince ? runningFor(runningSince, Date.now()) : '';
+    setText('now-running-for', runningSince ? runningFor(runningSince, Date.now()) : '');
   }
 
   // The one card on top: running stage, queue position, or how the job ended.
@@ -216,12 +229,7 @@ function initProgress() {
   }
 
   function showRefreshInfo() {
-    if (lastUpdate === null) {
-      $('refresh-info').textContent = '';
-      return;
-    }
-    const s = Math.round((Date.now() - lastUpdate) / 1000);
-    $('refresh-info').textContent = `Status refreshed automatically · last update ${s} s ago`;
+    setText('refresh-info', lastUpdate === null ? '' : refreshText(Date.now() - lastUpdate));
   }
   setInterval(() => {
     showRefreshInfo();
