@@ -33,11 +33,12 @@ function isActive(status) {
   return !FINAL_STATUSES.includes(status);
 }
 
-// Rough overall progress for a running job: the stage's position among the stages that run in
-// this mode (diarizing only in local mode).
-function progressPercent(status, inferenceMode) {
+// Rough overall progress for a running job: the stage's position among the stages this job runs
+// (JobStatusOut.stages: cloud mode diarizes only with remote speakers). Without that list, e.g.
+// when only a bare status is known, all five stages are counted.
+function progressPercent(status, jobStages) {
   if (status === 'completed') return 100;
-  const stages = RUNNING_STAGES.filter((s) => s !== 'diarizing' || inferenceMode === 'local');
+  const stages = Array.isArray(jobStages) && jobStages.length ? jobStages : RUNNING_STAGES;
   const i = stages.indexOf(status);
   return i < 0 ? 0 : Math.round(((i + 0.5) / stages.length) * 100);
 }

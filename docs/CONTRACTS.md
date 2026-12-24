@@ -236,6 +236,8 @@ class JobStatusOut(BaseModel):    # GET /api/meetings/{id}/job                  
     status: str; failed_stage: str | None; stage_attempts: dict[str, int]
     queue_position: int | None; error_message: str | None; updated_at: datetime
     checkpoints: list[str]        # stages whose checkpoint is saved, e.g. ["preprocessing", "masking"]
+    stages: list[str]             # stages this job runs, in order: stages_for_mode(meeting mode,
+                                  # remote_diarization); cloud lists "diarizing" only with remote speakers
 class SegmentOut(BaseModel):      # GET /api/meetings/{id}/transcript → list          (schemas/transcript.py)
     id: UUID; seq: int; start_ms: int; end_ms: int
     speaker_id: UUID | None; speaker_name: str | None; masked_text: str

@@ -13,7 +13,6 @@
   const ORDER = ['queued', ...RUNNING_STAGES, 'completed'];
   const MAX_ATTEMPTS = Number($('attempt-info').dataset.maxAttempts);
 
-  let mode = null; // the meeting's inference mode
   let lastUpdate = null; // null while not polling
   let timer = null;
   let pollSeq = 0; // only the newest poll may write state
@@ -60,7 +59,9 @@
     let number = 0;
     document.querySelectorAll('#stepper [data-stage]').forEach((li) => {
       const stage = li.dataset.stage;
-      const skipped = li.dataset.localOnly === 'true' && mode && mode !== 'local';
+      // A stage this job does not run (diarizing in cloud mode without remote speakers).
+      const skipped = RUNNING_STAGES.includes(stage) && Array.isArray(job.stages)
+        && !job.stages.includes(stage);
       li.hidden = skipped;
       if (skipped) return;
       number += 1;
@@ -83,8 +84,8 @@
     $('status-chip').replaceChildren(statusChip(job));
     renderStepper(job);
 
-    const percent = job.status === 'failed' ? progressPercent(job.failed_stage, mode)
-      : progressPercent(job.status, mode);
+    const percent = job.status === 'failed' ? progressPercent(job.failed_stage, job.stages)
+      : progressPercent(job.status, job.stages);
     $('overall-percent').textContent = percent;
     $('overall-progress').style.width = percent + '%';
     $('overall-track').setAttribute('aria-valuenow', String(percent));
@@ -186,7 +187,6 @@
   });
 
   getMeeting(meetingId).then((m) => {
-    mode = m.inference_mode;
     $('meeting-title').textContent = m.title;
     $('crumb-title').textContent = m.title;
     document.title = m.title + ' · Epilogos';

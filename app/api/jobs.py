@@ -26,11 +26,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_meeting_for_user
-from app.db.models import JOB_QUEUE_SEQ, Checkpoint, Job, MediaFile, MediaKind, User
+from app.core.config import get_settings
+from app.db.models import JOB_QUEUE_SEQ, Checkpoint, Job, MediaFile, MediaKind, Meeting, User
 from app.schemas.jobs import JobStatusOut
 from app.workers.celery_app import kick_worker
 from app.workers.queueing import QUEUED, queue_position
-from app.workers.stages import STAGES
+from app.workers.stages import STAGES, stages_for_mode
 
 router = APIRouter(tags=["jobs"])
 logger = logging.getLogger(__name__)
@@ -44,6 +45,12 @@ async def _saved_stages(db: AsyncSession, job_id: UUID) -> list[str]:
     )
     saved = {stage for stage, output in rows if output is not None}
     return [stage for stage in STAGES if stage in saved]
+
+
+def _job_stages(meeting: Meeting) -> list[str]:
+    """The stages this meeting's job runs: cloud mode diarizes only with the remote service."""
+    remote = get_settings().remote_diarization
+    return stages_for_mode(meeting.inference_mode, remote_diarization=remote)
 
 
 async def _require_recording(db: AsyncSession, meeting_id: UUID) -> None:
@@ -71,7 +78,7 @@ async def get_job_status(
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> JobStatusOut:
-    await get_meeting_for_user(db, meeting_id, user)
+    meeting = await get_meeting_for_user(db, meeting_id, user)
     job = await db.scalar(select(Job).where(Job.meeting_id == meeting_id))
     if job is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "This meeting has no processing job.")
@@ -79,6 +86,7 @@ async def get_job_status(
         job,
         queue_position=await queue_position(db, job),
         checkpoint_stages=await _saved_stages(db, job.id),
+        stages=_job_stages(meeting),
     )
 
 
@@ -92,7 +100,7 @@ async def resubmit_job(
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> JobStatusOut:
-    await get_meeting_for_user(db, meeting_id, user, write=True)
+    meeting = await get_meeting_for_user(db, meeting_id, user, write=True)
     # Locked, so of two clicks at the same time only the first one finds a failed job.
     job = await db.scalar(select(Job).where(Job.meeting_id == meeting_id).with_for_update())
     if job is None:
@@ -121,6 +129,7 @@ async def resubmit_job(
         error_message=job.error_message,
         updated_at=job.updated_at,
         checkpoints=checkpoints,
+        stages=_job_stages(meeting),
     )
     await db.commit()
 

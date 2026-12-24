@@ -15,6 +15,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
 from app.core.config import get_settings
+from app.workers.stages import stages_for_mode
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=TEMPLATES_DIR)
@@ -49,6 +50,11 @@ async def upload_page(request: Request) -> HTMLResponse:  # UI-03
         active="upload",
         max_upload_mb=s.max_upload_mb,
         max_duration_min=s.max_duration_min,
+        # Speakers are separated in local mode, and in cloud mode with the remote service.
+        speaker_count=s.inference_mode == "local" or s.remote_diarization,
+        diarizes="diarizing" in stages_for_mode(
+            s.inference_mode, remote_diarization=s.remote_diarization
+        ),
     )
 
 

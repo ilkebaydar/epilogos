@@ -38,9 +38,9 @@
         <input id="meeting-date" name="meeting_date" type="date" class="{{ input }}">
         <p class="mt-1 text-sm text-slate-500">If empty, the upload date is used.</p>
       </div>
-      {% if inference_mode == "local" %}
+      {% if speaker_count %}
       <div>
-        <label for="speaker-count" class="block text-sm font-medium">Number of speakers <span class="text-slate-400">(optional · local mode only)</span></label>
+        <label for="speaker-count" class="block text-sm font-medium">Number of speakers <span class="text-slate-400">(optional)</span></label>
         <input id="speaker-count" name="speaker_count_hint" type="number" min="1" max="20" step="1" class="{{ input }}">
         <p class="mt-1 text-sm text-slate-500">Helps to separate the speakers.</p>
       </div>
@@ -67,7 +67,11 @@
     <ol class="mt-4 list-decimal space-y-2 pl-5 text-slate-600">
       <li><strong class="text-slate-900">Preprocessing</strong> — the audio is extracted from the recording.</li>
       <li><strong class="text-slate-900">Transcribing</strong> — speech becomes timestamped text.</li>
-      <li><strong class="text-slate-900">Diarizing</strong> — speakers are separated (local mode).</li>
+      {% if diarizes %}
+      <li data-step="diarizing"><strong class="text-slate-900">Diarizing</strong> — speakers are separated.</li>
+      {% else %}
+      <li data-step="diarizing"><strong class="text-slate-900">Diarizing</strong> — skipped: this server transcribes without speaker labels.</li>
+      {% endif %}
       <li><strong class="text-slate-900">Masking</strong> — e-mail addresses, keys, tokens and passwords are removed.</li>
       <li><strong class="text-slate-900">Extracting</strong> — action items and decisions are found for your review.</li>
     </ol>

@@ -52,7 +52,7 @@
     const job = jobs.get(m.id) || { status: m.job_status };
     const cell = el('div', { class: 'flex flex-wrap items-center gap-3' }, statusChip(job));
     if (RUNNING_STAGES.includes(job.status)) {
-      cell.append(progressBar(progressPercent(job.status, m.inference_mode), 'max-w-[10rem]'));
+      cell.append(progressBar(progressPercent(job.status, job.stages), 'max-w-[10rem]'));
     }
     if (job.status === 'failed' && me.role !== 'Viewer') {
       const button = el('button', {
@@ -142,8 +142,9 @@
         showMessage('The meetings could not be loaded: ' + await errorMessage(res));
       } else {
         const list = await res.json();
+        // Queued: its position; running: the stages it runs (progress bar); failed: where.
         const fetched = await Promise.all(list
-          .filter((m) => m.job_status === 'queued' || m.job_status === 'failed')
+          .filter((m) => isActive(m.job_status) || m.job_status === 'failed')
           .map((m) => fetchJob(m).catch(() => null)));
         if (seq !== loadSeq) return;
         meetings = list.sort((a, b) => String(b.uploaded_at).localeCompare(String(a.uploaded_at)));

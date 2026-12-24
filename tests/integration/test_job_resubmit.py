@@ -107,6 +107,7 @@ async def test_a_failed_job_is_queued_again_without_a_new_upload_ac10(
         "queue_position": 1,
         "error_message": None,
         "checkpoints": ["preprocessing"],
+        "stages": ["preprocessing", "transcribing", "diarizing", "masking", "extracting"],
     }
     await db.refresh(job)
     assert (job.status, job.failed_stage, job.error_message) == ("queued", None, None)

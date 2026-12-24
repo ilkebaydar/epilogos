@@ -7,6 +7,7 @@ otherwise, the same way as tests/unit/test_review_page.py.
 """
 
 import json
+import re
 import shutil
 import subprocess
 from html.parser import HTMLParser
@@ -59,7 +60,7 @@ def test_the_player_the_speakers_and_the_transcript_are_on_the_tab(page: _Elemen
 
 def test_the_notices_start_hidden(page: _Elements) -> None:  # FR-38
     assert "hidden" in page.by_id["player-notice"]
-    assert "hidden" in page.by_id["speaker-panel"]  # shown only to Admins and Members, not in cloud
+    assert "hidden" in page.by_id["speaker-panel"]  # Admins and Members, with speakers
 
 
 def test_the_transcript_is_a_list_announced_to_screen_readers(page: _Elements) -> None:
@@ -168,20 +169,36 @@ def test_speakers_are_listed_once_in_order_of_first_appearance() -> None:
     ]
 
 
+WITH_SPEAKERS = [
+    {"speaker_id": "id-1", "speaker_name": "Speaker 1"},
+    {"speaker_id": None, "speaker_name": None},
+]
+NO_SPEAKERS = [{"speaker_id": None, "speaker_name": None}]
+
+
 @pytest.mark.parametrize(
-    ("role", "mode", "allowed"),
+    ("role", "segments", "allowed"),
     [
-        ("Member", "local", True),
-        ("Admin", "stub", True),
-        ("Viewer", "local", False),
-        ("Member", "cloud", False),
-        (None, "local", False),
+        ("Member", WITH_SPEAKERS, True),
+        ("Admin", WITH_SPEAKERS, True),
+        ("Viewer", WITH_SPEAKERS, False),  # FR-05: a Viewer never renames
+        (None, WITH_SPEAKERS, False),
+        ("Member", NO_SPEAKERS, False),  # cloud mode without remote speakers (FR-18)
+        ("Admin", [], False),
     ],
 )
-def test_only_admins_and_members_rename_and_never_in_cloud_mode(
-    role: str | None, mode: str, allowed: bool
-) -> None:  # FR-19, UI-05 note 2
-    assert js("canRename(a[0], a[1])", role, mode) is allowed
+def test_admins_and_members_rename_when_the_transcript_has_speakers(
+    role: str | None, segments: list[dict], allowed: bool
+) -> None:  # FR-05, FR-19, UI-05 note 2
+    assert js("canRename(a[0], a[1])", role, segments) is allowed
+
+
+def test_renaming_does_not_depend_on_the_mode() -> None:
+    # Cloud mode has speakers when they come from the remote service (#85, #88).
+    src = TRANSCRIPT_JS.read_text(encoding="utf-8")
+    rule = re.search(r"function canRename\([^)]*\) \{(.*?)\n\}", src, re.DOTALL)
+    assert rule, "no canRename in transcript.js"
+    assert "inference_mode" not in src and "cloud" not in rule.group(1)
 
 
 def test_a_deleted_recording_gives_a_notice_ac34() -> None:  # FR-38
@@ -244,7 +261,7 @@ def test_a_normal_meeting_gets_the_player_and_the_rename_panel() -> None:
         "notice": None,
         "warning": None,
         "jobStatus": "completed",
-        "editable": True,
+        "role": "Member",
     }
 
 
@@ -257,9 +274,9 @@ def test_a_deleted_recording_gets_the_notice_and_no_player_ac34() -> None:
 def test_when_the_meeting_header_fails_nothing_is_claimed_about_the_meeting() -> None:
     setup = js("pageSetup(a[0], a[1])", None, MEMBER)
     # The player is still tried (its own error notice covers a missing recording), but the page
-    # does not say the job completed and does not offer renaming without knowing the mode.
+    # does not say the job completed. Renaming depends on the role and the transcript only.
     assert setup["player"] is True
     assert setup["jobStatus"] is None
-    assert setup["editable"] is False
+    assert setup["role"] == "Member"
     assert "could not be loaded" in setup["warning"]
     assert js("transcriptState(a[0], 0)", setup["jobStatus"]) == "unknown"

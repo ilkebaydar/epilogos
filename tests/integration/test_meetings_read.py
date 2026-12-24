@@ -52,6 +52,7 @@ async def add_meeting(
     items: int = 0,
     decisions: int = 0,
     job: dict[str, Any] | None = None,
+    mode: str = "stub",
 ) -> Meeting:
     """A meeting with its job (``job`` = column values; ``{}`` = a fresh queued job)."""
     meeting = Meeting(
@@ -59,7 +60,7 @@ async def add_meeting(
         title=title,
         uploaded_at=uploaded_at,
         meeting_date=meeting_date,
-        inference_mode="stub",
+        inference_mode=mode,
     )
     db.add(meeting)
     await db.flush()
@@ -329,7 +330,7 @@ async def test_job_status_is_the_contracts_job_status_out_ac07(
     body = response.json()
     assert set(body) == {
         "status", "failed_stage", "stage_attempts", "queue_position", "error_message",
-        "updated_at", "checkpoints",
+        "updated_at", "checkpoints", "stages",
     }
     assert body["status"] == "failed"
     assert body["failed_stage"] == "transcribing"
@@ -357,6 +358,40 @@ async def test_checkpoints_are_saved_stages_in_stage_order(
 
     body = (await get(db_client, f"/api/meetings/{meeting.id}/job", member)).json()
     assert body["checkpoints"] == ["preprocessing", "masking"]
+
+
+ALL_STAGES = ["preprocessing", "transcribing", "diarizing", "masking", "extracting"]
+WITHOUT_DIARIZING = ["preprocessing", "transcribing", "masking", "extracting"]
+
+
+@pytest.mark.parametrize(
+    ("server_mode", "diarization_url", "meeting_mode", "stages"),
+    [
+        ("stub", "", "stub", ALL_STAGES),
+        ("local", "", "local", ALL_STAGES),
+        ("cloud", "", "cloud", WITHOUT_DIARIZING),  # FR-18: no speakers in cloud mode
+        ("cloud", "https://gpu.example.org", "cloud", ALL_STAGES),  # remote speakers (WBS-12.4)
+    ],
+)
+async def test_job_status_lists_the_stages_the_job_runs(
+    db: AsyncSession,
+    db_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    server_mode: str,
+    diarization_url: str,
+    meeting_mode: str,
+    stages: list[str],
+) -> None:
+    # The progress bar counts these, so it no longer guesses from the mode (Enes, #88).
+    monkeypatch.setenv("INFERENCE_MODE", server_mode)
+    monkeypatch.setenv("DIARIZATION_URL", diarization_url)
+    monkeypatch.setenv("DIARIZATION_TOKEN", "test-token" if diarization_url else "")
+    get_settings.cache_clear()
+    member = await make_user(db)
+    meeting = await add_meeting(db, member, mode=meeting_mode, job={"status": "transcribing"})
+
+    body = (await get(db_client, f"/api/meetings/{meeting.id}/job", member)).json()
+    assert body["stages"] == stages
 
 
 async def test_job_of_someone_elses_meeting_is_404_but_a_shared_viewer_can_read_it(
