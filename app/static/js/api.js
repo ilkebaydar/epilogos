@@ -9,6 +9,9 @@
 // On 401 the helper tries POST /api/auth/refresh once and repeats the request; if that fails it
 // redirects to /login?next=<current page> and throws. The login page sends the user back with
 // `safeNextPath(params.get('next'))` (never follow `next` without it: open redirect).
+// Guest pages (only /upload): a 401 from GET /api/auth/me does not redirect, and
+// getCurrentUser() resolves to null, so the page runs in guest mode. Every other call still
+// redirects, and every other page keeps the redirect.
 'use strict';
 
 // Auth endpoints answer 401 themselves (wrong password, expired session): never refresh/redirect.
@@ -16,6 +19,13 @@ const AUTH_NO_REDIRECT = new Set([
   '/api/auth/login', '/api/auth/register', '/api/auth/refresh', '/api/auth/logout',
 ]);
 let refreshInFlight = null;
+
+// Pages a visitor may open without an account (they ask to log in before doing anything).
+const GUEST_PAGES = new Set(['/upload']);
+
+function allowsGuest(pagePath) {
+  return GUEST_PAGES.has(pagePath);
+}
 
 // Returns a same-origin path (with query and hash) or '/'. Rejects '//host', '/\host', 'http:…'.
 function safeNextPath(raw) {
@@ -62,11 +72,13 @@ async function apiFetch(path, opts = {}) {
 
   const pathname = new URL(path, window.location.origin).pathname;
   const mayRedirect = !AUTH_NO_REDIRECT.has(pathname);
+  // On a guest page "who am I?" may answer 401: the caller shows guest mode instead.
+  const guestMe = pathname === '/api/auth/me' && allowsGuest(window.location.pathname);
   let res = await fetch(path, init);
   if (res.status === 401 && mayRedirect && await refreshSession()) {
     res = await fetch(path, init);
   }
-  if (res.status === 401 && mayRedirect) {
+  if (res.status === 401 && mayRedirect && !guestMe) {
     redirectToLogin();
     throw new Error('Not logged in');
   }
@@ -79,10 +91,12 @@ async function apiFetch(path, opts = {}) {
 const DEV_USER = { id: null, email: 'dev@epilogos.local', role: 'Admin', dev: true };
 let currentUserPromise = null;
 
+// Resolves to {id, email, role}, or to null for a guest (only on a guest page, see above).
 function getCurrentUser() {
   if (!currentUserPromise) {
     currentUserPromise = apiFetch('/api/auth/me')
       .then((res) => {
+        if (res.status === 401) return null;
         if (res.status === 404) return DEV_USER;
         if (!res.ok) throw new Error('GET /api/auth/me failed: ' + res.status);
         return res.json();
@@ -93,4 +107,9 @@ function getCurrentUser() {
       });
   }
   return currentUserPromise;
+}
+
+// After logging in on the same page (the guest dialog), load the user again.
+function resetCurrentUser() {
+  currentUserPromise = null;
 }
