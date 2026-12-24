@@ -1,5 +1,5 @@
 # AI log — docs-freeze-readme
-Member: Muhammed Yunus Doğru · WBS: freeze (README) · PR: —
+Member: Muhammed Yunus Doğru · WBS: freeze (README) · PR: #103
 
 **Roles in this work**
 - Yunus: defined the sections and the rules (only what is in the repo, no invented features);
@@ -108,5 +108,5 @@ real `.env`):**
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-24 | Muhammed Yunus Doğru | freeze | Antigravity CLI / Gemini (default model) | 40065 | 34710 (thinking_tokens 33464; total_tokens 74775) | 69730 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | #… |
-| 2026-12-24 | Muhammed Yunus Doğru | freeze | Claude Code / claude-opus-5-5 | 198 | 58204 | 20201147 / 262274 | $7.30 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 14:38 (UTC+3) minus the 12:09 reading (total 295706130 − 275184307 = 20521823). Same session also covered opening PR #102, merging PR #89, stopping the demo and moving the demo files | #… |
+| 2026-12-24 | Muhammed Yunus Doğru | freeze | Antigravity CLI / Gemini (default model) | 40065 | 34710 (thinking_tokens 33464; total_tokens 74775) | 69730 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | #103 |
+| 2026-12-24 | Muhammed Yunus Doğru | freeze | Claude Code / claude-opus-5-5 | 198 | 58204 | 20201147 / 262274 | $7.30 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 14:38 (UTC+3) minus the 12:09 reading (total 295706130 − 275184307 = 20521823). Same session also covered opening PR #102, merging PR #89, stopping the demo and moving the demo files | #103 |
