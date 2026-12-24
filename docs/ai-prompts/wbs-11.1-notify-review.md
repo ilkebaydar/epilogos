@@ -134,9 +134,119 @@ against the same scratch database (each run resets the job rows). Run one at a t
 three times in a row and Firefox once. Screenshots in `docs/ui-polish/wbs-11.1-notify-review/` are
 from the last Edge run.
 
+### P3 — 2026-12-24 · Claude Code (claude-opus-5-5), Furkan's review of #101
+
+Prompt, word for word (Turkish, as given):
+
+> #101'de Furkan'ın 4 maddesini düzelt, merge etme:
+> 0. Önce branch'i güncel project-template ile eşitle.
+> 1. pageshow ve visibilitychange'de review sayılarının cache'ini
+>    temizle, yeniden çek. Aynı anda ikinci bir polling döngüsü başlatma.
+> 2. Sonraki poll'u /items cevabını beklemeden planla. /items'a timeout
+>    koy, önceki istek sürerken yenisini başlatma.
+> 3. Sadece bildirim metnini düzelt: bildirimin toplantı listesi veya o
+>    toplantının ilerleme sayfası açıkken geleceğini söylesin.
+> 4. Başarısız /items isteğini artan aralıkla en fazla 3 kez dene,
+>    sonra hata göster.
+> 1, 2 ve 4'ü mock API ile önce hatayı üreterek, sonra düzeldiğini
+> göstererek test et. Commit'ler yalnızca benim adımla olsun,
+> Co-Authored-By ekleme. Push'tan önce diff'i bana göster.
+> #103'ü ben onaylamadan merge etme.
+
+**Result:**
+- 0: `origin/project-template` (with #100 and #102) merged into the branch, no conflicts.
+- 1: on `pageshow` with `persisted` and on `visibilitychange` to visible, `refresh()` forgets the
+  known counts and calls `load()`, which stops the waiting timer and outdates older loads, so there
+  is still one poll.
+- 2: `load()` no longer waits for the items: each answer updates the list when it comes, and the
+  next poll is scheduled at once. One `/items` attempt is aborted after 10 s; while a meeting's
+  request (with its retries) runs, no second one starts for it.
+- 3: the progress page says "Notifications are on. You get one when this job ends, while the meeting
+  list or this meeting's progress page is open." (and the two code comments that said "an Epilogos
+  tab").
+- 4: a network error, a timeout or a 5xx/408/429 is retried after 1, 2 and 4 s (3 retries); then
+  the list shows "The review marks of N meeting(s) could not be loaded. Reload the page to try
+  again." 403/404 count as 0 and other 4xx are not retried.
+- The retry and timeout logic is a pure helper in `ui.js` (`loadPendingCount`), tested in Node.
+
+**Checks:** tests first (`test(WBS-11.1)` commit, red), then the fix. Browser check with a mock API
+(a throwaway local server, not in the repo) on the old code and on the fix, in Edge (back/forward
+cache allowed; Playwright turns it off by default) and Firefox:
+1. Approve, then Back: the old code still shows "2 to review" after the page comes back from the
+   back/forward cache (Edge only; Playwright's Firefox does not use that cache); the fix clears it.
+   Back to the tab (simulated `visibilitychange`): the same. Coming back four times while a job
+   runs: still one list request every 5 s.
+2. `/items` hangs 25 s while a job ends at 6 s: the old code makes one list request in 16 s, the job
+   stays "Transcribing" and no toast appears; the fix polls on, shows "Completed" and the toast,
+   aborts `/items` at 10 s and retries it, never two requests for one meeting at a time.
+4. `/items` fails twice, no job running: the old code asks once and never marks the meeting; the fix
+   asks at 0, 1 and 3 s and marks it. Always failing: 4 requests, then the error line.
+
+### P4 — 2026-12-24 · Antigravity CLI (Gemini, default model), read-only review
+
+Prompt, word for word (followed by the test diff, the fix diff and the whole `meetings.js`, not
+repeated here):
+
+> You are reviewing a frontend-only fix to a FastAPI + Jinja2 + Tailwind (CDN) + vanilla JS web app
+> (no build step, no framework). Do not read any other file; everything you need is below.
+>
+> Context: the meeting list page polls GET /api/meetings every 5 s while any job is active (load() ->
+> schedule()). For completed meetings with action items it loads GET /api/meetings/{id}/items to
+> count pending items and mark the row "needs review". A teammate reported four problems; the fix
+> must do exactly this:
+> 1. On pageshow (event.persisted, back/forward cache) and on visibilitychange to visible: forget the
+> known review counts and load them again. Must NOT start a second polling loop.
+> 2. Schedule the next poll without waiting for /items. Put a timeout on /items; do not start a new
+> /items request for a meeting while the previous one (including its retries) is still running.
+> 3. Only change the notification text: it must say the notification comes while the meeting list or
+> that meeting's progress page is open.
+> 4. Retry a failed /items request with increasing waits, at most 3 retries (1 s, 2 s, 4 s), then
+> show an error line.
+> Helpers in ui.js are loaded as classic scripts before meetings.js. apiFetch(path, opts) spreads opts
+> into fetch(), throws Error('Not logged in') after redirecting to the login page on 401.
+>
+> Review ONLY the diff below. Report concrete bugs or regressions: race conditions between
+> overlapping load() calls, stale counts shown, request storms, timers or loops that can double,
+> promises never settling, abort/timeout mistakes, error line wrong or stuck, accessibility of the
+> new error line, tests that do not test what they claim. For each: file, snippet, what goes wrong (a
+> concrete sequence of events), and a fix. Skip style nitpicks. If you find nothing serious, say so.
+> English, at most 450 words.
+
+**Result:** 5 points.
+1. An `/items` request still running when the user comes back writes its old count and marks it
+   known, so the reviewed meeting keeps its mark.
+2. Once the retries are used up, every poll starts a new round of four requests (and repeats a 422),
+   against the 3-retry limit and the "Reload the page" text; the old mark stays beside the error.
+3. The error line has `role="status"` but is `hidden` until its text is set, so screen readers may
+   not announce it.
+4. Merging `pageshow` and `visibilitychange` within 1 s can drop a real return.
+5. The `meetings.js` tests only read the source; no 408/429 case.
+
+**Kept / changed / rejected:**
+- Kept: (1) each request remembers the "round" (it goes up in `refresh()`); an answer from an older
+  round is dropped and the meeting is asked again once that request ends, so still one at a time.
+- Kept: (2) a meeting whose retries are used up is not asked again until the user comes back (or
+  reloads); its old mark is removed while the error line shows. A 422 was already not retried; it
+  was asked again on the next poll, which this also stops.
+- Kept: (3) the error line is always in the page, empty when all is well.
+- Kept, changed: (4) the window is 0.3 s, enough for the two events of one return.
+- Partly kept: (5) a 429 test added. Rejected: running `meetings.js` in Node with a fake DOM; the
+  behaviour is checked in the browser, as for the rest of this page.
+- Tests first for these points (second `test(WBS-11.1)` commit, red), then the fix. Two more browser
+  scenarios, on the old code, the first fix and the final fix: (1) an answer asked before the user
+  came back: the first fix keeps the old mark, the final fix asks again at 4.7 s and clears it;
+  (2) `/items` always fails while a job runs, 22 s: the old code asks on every poll and shows no
+  error, the first fix makes 10 requests, the final fix 4, then the error line.
+
+**Checks after the fixes:** `ruff check .` clean; full suite 1878 passed, 45 skipped, 1 failed (the
+Windows-only `test_render_start.py` test that also fails on `project-template`), against a
+temporary PostgreSQL 16 test database. Browser check as above in Edge, all scenarios as expected.
+
 ## Token usage
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
 | 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Antigravity CLI / Gemini (default model) | 19801 | 28395 (thinking_tokens 27304; total_tokens 48196) | 12542 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | #101 |
 | 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Claude Code / claude-opus-5-5 | 128 | 60472 | 16255548 / 184802 | $5.94 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 05:50 (UTC+3) minus the 04:44 reading (total 269402842 − 252901892 = 16500950). Same session also covered pushing PR #100, its PR-number commit and waiting on PR #89 | #101 |
+| 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Antigravity CLI / Gemini (default model) | 23754 | 11327 (thinking_tokens 10101; total_tokens 35081) | 12519 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P4) | #101 |
+| 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Claude Code / claude-opus-5-5 | 88 | 53117 | 7651362 / 86291 | $3.28 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session --json`, session `fef264da`, read 2026-12-24 17:22 (UTC+3) minus the 16:33 reading (total 21899796 − 14108938 = 7790858). P3 and P4 | #101 |
