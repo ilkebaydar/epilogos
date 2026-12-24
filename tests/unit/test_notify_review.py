@@ -285,6 +285,10 @@ def test_no_access_and_gone_are_answers_and_a_bad_request_is_not_retried() -> No
         assert fake_items([{"status": status}]) == {
             "out": out, "calls": 1, "signals": True, "waits": [],
         }, status
+    # Too many requests is tried again.
+    assert fake_items([{"status": 429}, {"status": 200, "items": [{"state": "pending"}]}]) == {
+        "out": {"count": 1}, "calls": 2, "signals": True, "waits": [1000],
+    }
 
 
 def test_a_redirect_to_the_login_page_is_not_retried() -> None:
@@ -308,11 +312,33 @@ def test_the_list_says_when_review_marks_could_not_be_loaded() -> None:
     ]
     html, p = page("/")
     error = p.by_id["review-error"]
-    assert "hidden" in error and error["role"] == "status"
+    # Always in the page (empty when all is well), so screen readers announce the text.
+    assert "hidden" not in error and error["role"] == "status"
     assert html.index('id="review-summary"') < html.index('id="review-error"') \
         < html.index('id="meetings-rows"')
     src = MEETINGS_JS.read_text(encoding="utf-8")
     assert "itemsError(" in src and "itemsFailed" in src
+    assert "$('review-error').hidden" not in src
+
+
+def test_a_meeting_whose_retries_are_used_up_waits_for_the_user_to_come_back() -> None:
+    # 4. No new round of retries on every poll; the old mark is not shown as if it were current.
+    src = MEETINGS_JS.read_text(encoding="utf-8")
+    pending = src.split("function loadPending(", 1)[1].split("\n  }\n", 1)[0]
+    failed = pending.split("if (result.failed) {", 1)[1].split("}", 1)[0]
+    assert "itemsFailed.add(m.id)" in failed and "pendingKnown.add(m.id)" in failed
+    assert "pending.delete(m.id)" in failed
+
+
+def test_an_answer_asked_before_the_user_came_back_is_not_kept() -> None:
+    # 1. A request that started before refresh() may hold the old count: it is asked again.
+    src = MEETINGS_JS.read_text(encoding="utf-8")
+    refresh = src.split("function refresh()", 1)[1].split("\n  }\n", 1)[0]
+    assert "pendingRound += 1" in refresh
+    assert "Date.now() - lastRefresh < 300" in refresh  # pageshow + visibilitychange count once
+    pending = src.split("function loadPending(", 1)[1].split("\n  }\n", 1)[0]
+    assert "const round = pendingRound" in pending
+    assert "round !== pendingRound" in pending
 
 
 def test_the_next_poll_does_not_wait_for_the_items() -> None:
