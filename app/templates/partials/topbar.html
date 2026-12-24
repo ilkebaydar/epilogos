@@ -1,5 +1,7 @@
 {# Top bar (Yunus). User and role are filled by static/js/topbar.js. The mode is a quiet label
-   for every role; role-only links start hidden until topbar.js knows the role. #}
+   for every role; role-only links start hidden until topbar.js knows the role. On a guest page
+   (/upload without an account) topbar.js hides the nav and the user box and shows the Guest chip
+   with Log in / Register instead. #}
 {% set nav = "inline-flex h-[42px] items-center gap-2 rounded-[10px] border px-3.5 text-[15px] font-semibold" %}
 {% set nav_on = nav ~ " border-brand-200 bg-brand-50 text-brand-700" %}
 {% set nav_off = nav ~ " border-transparent text-stone-600 hover:bg-stone-100 hover:text-ink" %}
@@ -10,7 +12,7 @@
     <a href="/" class="flex shrink-0" aria-label="Epilogos home">
       <img src="/static/img/logo.svg" alt="Epilogos" class="h-[30px] w-auto">
     </a>
-    <nav aria-label="Main" class="flex flex-wrap items-center gap-1">
+    <nav aria-label="Main" id="main-nav" class="flex flex-wrap items-center gap-1">
       <a href="/"{{ current('meetings') }} class="{{ nav_on if active == 'meetings' else nav_off }}">
         <svg {{ icon | safe }}><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/></svg>Meetings</a>
       <a href="/upload" data-hide-for="Viewer" hidden{{ current('upload') }}
@@ -23,6 +25,8 @@
          class="{{ nav_on if active == 'admin_jira' else nav_off }}">
         <svg {{ icon | safe }}><path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z"/><path d="M14 5v14" stroke-dasharray="2 2.5"/></svg>Jira</a>
     </nav>
+    <span id="guest-chip" hidden
+          class="inline-flex items-center rounded-full bg-stone-100 px-3 py-1 text-sm font-semibold text-stone-700">Guest</span>
     <div class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
       <span id="mode-badge" title="{{ inference_mode | capitalize }} mode"
             class="inline-flex items-center gap-1.5 text-sm text-stone-500">
@@ -34,6 +38,7 @@
         <svg class="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>
         {%- endif -%}
         {{ inference_mode | capitalize }}<span class="sr-only"> mode</span></span>
+      <div id="user-box" class="flex flex-wrap items-center gap-x-4 gap-y-2">
       <span class="flex items-center gap-2.5">
         <span id="user-avatar"
               class="flex h-9 w-9 items-center justify-center rounded-full bg-brand-700 text-[13px] font-semibold text-white"></span>
@@ -44,6 +49,12 @@
         </span>
       </span>
       <button id="logout" type="button" class="text-sm font-semibold text-brand-700 hover:text-brand-800 hover:underline">Log out</button>
+      </div>
+      <div id="guest-actions" hidden class="flex items-center gap-4">
+        <a id="guest-login" href="/login?next=%2Fupload" class="text-sm font-semibold text-brand-700 hover:text-brand-800 hover:underline">Log in</a>
+        <a id="guest-register" href="/login?next=%2Fupload#register"
+           class="inline-flex h-10 items-center rounded-[10px] bg-brand-700 px-4 text-sm font-semibold text-white hover:bg-brand-800">Register</a>
+      </div>
     </div>
   </div>
 </header>

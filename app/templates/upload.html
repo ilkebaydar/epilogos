@@ -1,5 +1,7 @@
 {% extends "base.html" %}
-{# UI-03 upload. Owner: Yunus (WBS-11.1). FR-07, FR-08, FR-09. The server checks everything again. #}
+{# UI-03 upload. Owner: Yunus (WBS-11.1). FR-07, FR-08, FR-09. The server checks everything again.
+   Guest mode: without an account the form still works; Upload opens #guest-dialog (the same
+   Log in / Register forms as the login page) and the upload starts after logging in. #}
 {% set input = "mt-2 block h-12 w-full rounded-[10px] border border-stone-300 bg-white px-4 text-[15px] focus:border-brand-700 focus:outline-none focus:ring-[3px] focus:ring-brand-100" %}
 {% set limit_size = (max_upload_mb // 1024) ~ " GB" if max_upload_mb % 1024 == 0 else max_upload_mb ~ " MB" %}
 {% set number = "flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-50 text-xs font-semibold text-brand-700" %}
@@ -7,6 +9,10 @@
 {% block content %}
 <nav class="text-sm text-stone-600"><a href="/" class="hover:underline">Meetings</a> / Upload recording</nav>
 <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight">Upload recording</h1>
+
+<p id="guest-notice" hidden class="mt-6 rounded-[10px] border border-sky-200 bg-sky-50 px-4 py-3 text-sky-900">
+  You are looking around as a guest. Pick a recording and press Upload: we will ask you to log in or register first, and your file stays here.
+</p>
 
 <p id="viewer-notice" hidden class="mt-6 rounded-[10px] border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
   Viewers cannot upload recordings. Ask an Admin for the Member role.
@@ -88,5 +94,21 @@
     </p>
   </aside>
 </div>
+
+<dialog id="guest-dialog" aria-labelledby="guest-dialog-title"
+        class="m-auto w-[calc(100%-2rem)] max-w-[460px] rounded-[18px] border border-stone-200 bg-white p-0 text-ink shadow-2xl backdrop:bg-ink/45">
+  <div class="flex flex-col gap-6 p-7 sm:p-8">
+    <div class="flex items-start justify-between gap-4">
+      <div>
+        <h2 id="guest-dialog-title" class="font-display text-2xl font-semibold tracking-tight">Log in to start processing</h2>
+        <p id="guest-dialog-text" class="mt-1.5 text-sm text-stone-600">Your file and title stay on this page. After you log in, the upload starts.</p>
+      </div>
+      <button id="guest-dialog-close" type="button" aria-label="Close" class="-mt-1 text-2xl leading-none text-stone-600 hover:text-ink"><span aria-hidden="true">×</span></button>
+    </div>
+    {% with p="guest-", login_label="Log in and upload", register_label="Register and upload" %}
+    {% include "partials/auth_forms.html" %}
+    {% endwith %}
+  </div>
+</dialog>
 {% endblock %}
-{% block scripts %}<script src="/static/js/upload.js"></script>{% endblock %}
+{% block scripts %}<script src="/static/js/login.js"></script><script src="/static/js/upload.js"></script>{% endblock %}

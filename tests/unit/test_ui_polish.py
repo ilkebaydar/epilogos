@@ -238,7 +238,7 @@ def test_app_pages_have_the_footer(path: str) -> None:
     text = text_of(p, "footer")
     assert "© 2026 Epilogos · BLG 411E, Team 4 Bytes, İTÜ" in text
     assert "v1.0.0" in text
-    assert re.search(r'<a href="/login#register"[^>]*>Privacy notice \(KVKK\)</a>', html)
+    assert re.search(r'<a [^>]*data-open-privacy[^>]*>Privacy notice \(KVKK\)</a>', html)
     assert re.search(
         r'<a href="https://github\.com/ilkebaydar/epilogos"[^>]*>Source on GitHub</a>', html
     )
