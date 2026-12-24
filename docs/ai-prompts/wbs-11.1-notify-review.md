@@ -1,5 +1,5 @@
 # AI log — wbs-11.1-notify-review
-Member: Muhammed Yunus Doğru · WBS: 11.1 · PR: —
+Member: Muhammed Yunus Doğru · WBS: 11.1 · PR: #101
 
 **Roles in this work**
 - Yunus: directed the work and gave the design reference; reviewed every result; approves every
@@ -138,5 +138,5 @@ from the last Edge run.
 
 | Date | Member | WBS ID | Tool / model | Input tokens | Output tokens | Cache read / write | Est. cost or plan usage | Source of the numbers | PR |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Antigravity CLI / Gemini (default model) | 19801 | 28395 (thinking_tokens 27304; total_tokens 48196) | 12542 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | #… |
-| 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Claude Code / claude-opus-5-5 | 128 | 60472 | 16255548 / 184802 | $5.94 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 05:50 (UTC+3) minus the 04:44 reading (total 269402842 − 252901892 = 16500950). Same session also covered pushing PR #100, its PR-number commit and waiting on PR #89 | #… |
+| 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Antigravity CLI / Gemini (default model) | 19801 | 28395 (thinking_tokens 27304; total_tokens 48196) | 12542 / n/a | Google AI Pro plan | `usage` field of the `agy` JSON output (P2) | #101 |
+| 2026-12-24 | Muhammed Yunus Doğru | 11.1 | Claude Code / claude-opus-5-5 | 128 | 60472 | 16255548 / 184802 | $5.94 API-equivalent (ccusage estimate; used through the Claude subscription) | `npx ccusage@latest session`, session `35f57e4d`, read 2026-12-24 05:50 (UTC+3) minus the 04:44 reading (total 269402842 − 252901892 = 16500950). Same session also covered pushing PR #100, its PR-number commit and waiting on PR #89 | #101 |
