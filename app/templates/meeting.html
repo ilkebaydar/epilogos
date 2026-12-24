@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{# UI-05 transcript + player (Yunus, WBS-11.2), Review tab UI-06 (Abdul's partial), UI-09 dialog. #}
+{% block title %}Meeting · Epilogos{% endblock %}
+{% block content %}
+<div id="meeting" data-meeting-id="{{ meeting_id }}">
+  <nav class="text-sm text-stone-500"><a href="/" class="hover:underline">Meetings</a> / <span id="crumb-title"></span></nav>
+  <div class="mt-2 flex flex-wrap items-start justify-between gap-4">
+    <div class="flex flex-wrap items-center gap-4">
+      <h1 id="meeting-title" class="font-display text-3xl font-semibold tracking-tight">Meeting</h1>
+      <span id="status-chip"></span>
+    </div>
+    <button id="share-button" type="button" data-opens="share-dialog" hidden
+            class="rounded-lg border border-stone-300 bg-white px-4 py-2 font-medium hover:bg-stone-50">⇪ Share</button>
+  </div>
+  <p id="meeting-error" role="alert" hidden class="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-red-800"></p>
+
+  <div class="mt-6 flex gap-6 border-b border-stone-200" role="tablist">
+    <button type="button" role="tab" data-tab="transcript"
+            class="border-b-2 border-brand-700 px-1 pb-3 font-medium text-brand-700">Transcript and playback</button>
+    <button type="button" role="tab" data-tab="review"
+            class="border-b-2 border-transparent px-1 pb-3 font-medium text-stone-600">Review items</button>
+  </div>
+
+  <section id="transcript-tab" class="mt-6">
+    <div class="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <div class="space-y-6 lg:sticky lg:top-6 lg:self-start">
+        <div class="rounded-2xl border border-stone-200 bg-white shadow-sm p-5">
+          <div id="player-box"></div>
+          <p id="player-notice" role="status" hidden
+             class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900"></p>
+        </div>
+        <div id="speaker-panel" hidden class="rounded-2xl border border-stone-200 bg-white shadow-sm p-5">
+          <h2 class="font-display text-lg font-semibold tracking-tight">Speakers in this meeting</h2>
+          <ul id="speaker-list" class="mt-3 divide-y divide-stone-100"></ul>
+          <p class="mt-3 text-sm text-stone-500">A new name changes every segment of that speaker in this meeting only.</p>
+        </div>
+      </div>
+      <div class="rounded-2xl border border-stone-200 bg-white shadow-sm p-5">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 class="font-display text-lg font-semibold tracking-tight">Transcript</h2>
+          <p id="transcript-hint" class="text-sm text-stone-500" hidden>Select a line to play from its start</p>
+        </div>
+        <p id="transcript-status" class="mt-4 text-stone-500">Loading the transcript…</p>
+        <ol id="transcript-list" class="mt-2 space-y-1"></ol>
+      </div>
+    </div>
+  </section>
+  <section id="review-tab" class="mt-6" hidden>
+    {% include "partials/review.html" %}
+  </section>
+</div>
+{% include "partials/share_dialog.html" %}
+{% endblock %}
+{% block scripts %}<script src="/static/js/transcript.js"></script>
+<script src="/static/js/meeting.js"></script>{% endblock %}

@@ -1,0 +1,35 @@
+{# UI-06 review tab. Owner: Abdul (WBS-9.2): this partial + static/js/review.js.
+   Included by meeting.html (Yunus); the meeting id is on #meeting[data-meeting-id]. FR-25–FR-28, FR-31–FR-36. #}
+<div id="review-result" role="status" hidden></div>
+<p id="review-error" role="alert" hidden class="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-red-800"></p>
+
+<div class="grid items-start gap-6 lg:grid-cols-3">
+  <div class="lg:col-span-2">
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <div class="flex flex-wrap items-center gap-3">
+        <h2 class="font-display text-xl font-semibold tracking-tight">Action items</h2>
+        <div id="review-counts" class="flex flex-wrap gap-2"></div>
+      </div>
+      <button id="review-export" type="button" data-hide-for="Viewer" hidden disabled
+              class="rounded-lg bg-brand-700 px-5 py-3 font-medium text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50">No approved items to export</button>
+    </div>
+    <p id="review-ai-note" class="mt-4 flex gap-2.5 rounded-[10px] bg-stone-100 px-4 py-3 text-sm text-stone-700">
+      <svg class="mt-0.5 h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></svg>
+      <span>These items were suggested by AI from the transcript. AI can miss or misread things, so check each one before it goes to Jira.</span>
+    </p>
+    <ul id="review-items" aria-label="Action items" class="mt-4 space-y-4">
+      <li class="text-stone-500">Loading…</li>
+    </ul>
+  </div>
+
+  <aside id="review-decisions-panel" aria-labelledby="review-decisions-title" class="rounded-2xl border border-stone-200 bg-white shadow-sm p-6">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 id="review-decisions-title" class="font-display text-xl font-semibold tracking-tight">Decisions</h2>
+      <span class="rounded-full bg-stone-100 px-3 py-1 text-sm text-stone-600">Not exported to Jira</span>
+    </div>
+    <ul id="review-decisions" class="mt-2 divide-y divide-stone-200">
+      <li class="py-4 text-stone-500">Loading…</li>
+    </ul>
+  </aside>
+</div>
+<script src="/static/js/review.js" defer></script>

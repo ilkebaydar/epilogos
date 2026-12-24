@@ -1,0 +1,26 @@
+# Build context for the Dockerfile (issue #52). `COPY . .` copies what is not listed here.
+# compose mounts the project at runtime (`.:/app`); Render builds this Dockerfile from git.
+
+# Secrets: never in an image. The example file documents the settings and stays in.
+.env
+.env.*
+!.env.example
+
+# Local environments, version control and caches
+.venv/
+venv/
+.git/
+**/__pycache__/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local recordings and data
+media/
+uploads/
+tmp/
+sample-videos/
+*.mp4
+*.mkv
+*.wav

@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{# UI-01 login and register. Owner: Yunus (WBS-11.1). No top bar: it would call /api/auth/me.
+   Two columns on large screens (a dark story panel and the forms); they stack on small screens.
+   The forms come from partials/auth_forms.html (also used by the guest dialog on /upload). #}
+{% set steps = [
+  ("Upload the recording", "When the meeting ends, drop in the video. That is all you do."),
+  ("Epilogos listens for you", "It writes down who said what, and hides passwords, keys and e-mail addresses."),
+  ("Tasks and decisions, found", "Action items become Jira tasks. Every decision is listed beside them."),
+  ("Review and send to Jira", "Check them over, then send them to Jira in one click."),
+] %}
+{% block title %}Log in · Epilogos{% endblock %}
+{% block topbar %}{% endblock %}
+{% block footer %}{% endblock %}
+{% block main %}
+<main id="login-layout" class="grid w-full flex-1 lg:grid-cols-2">
+  <section id="login-story" class="flex flex-col gap-12 bg-ink px-6 py-10 text-white sm:px-12 lg:min-h-screen lg:px-16 lg:py-14">
+    <img src="/static/img/logo-dark.svg" alt="Epilogos" class="h-11 w-auto self-start">
+    <div class="flex flex-1 flex-col justify-center gap-8">
+      <p class="max-w-lg font-display text-4xl font-semibold leading-tight tracking-tight lg:text-[44px]">Your meeting is over. Epilogos takes it from here.</p>
+      <ol class="flex max-w-lg flex-col gap-5">
+        {% for title, body in steps %}
+        <li data-login-step class="flex gap-4">
+          <span aria-hidden="true" class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/25 text-sm font-semibold text-brand-100">{{ loop.index }}</span>
+          <span>
+            <span class="block font-semibold">{{ title }}</span>
+            <span class="block text-[15px] text-stone-300">{{ body }}</span>
+          </span>
+        </li>
+        {% endfor %}
+      </ol>
+    </div>
+    <p class="text-[13px] text-stone-400">BLG 411E · Team 4 Bytes</p>
+  </section>
+
+  <section class="flex items-start justify-center px-6 py-10 sm:px-12 lg:items-center lg:py-14">
+    <div id="login-column" class="w-full max-w-md">
+      <h1 id="login-heading" data-register-text="Create your account" class="font-display text-[32px] font-semibold tracking-tight">Welcome back</h1>
+      <p id="login-subheading" data-register-text="Start with your first meeting in a minute." class="mt-1 text-stone-600">Log in to see your meetings.</p>
+
+      <div class="mt-8">{% include "partials/auth_forms.html" %}</div>
+
+      <div class="mt-7 flex items-center gap-3 text-[13px] text-stone-600" aria-hidden="true">
+        <span class="h-px flex-1 bg-stone-200"></span><span id="auth-or">or</span><span class="h-px flex-1 bg-stone-200"></span>
+      </div>
+      <a id="guest-link" href="/upload"
+         class="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-[10px] border border-stone-300 bg-white px-4 py-2.5 text-center font-semibold text-ink hover:bg-stone-50">Look around first, without an account<svg class="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+    </div>
+  </section>
+</main>
+{% include "partials/privacy_notice.html" %}
+{% endblock %}
+{% block scripts %}<script src="/static/js/login.js"></script>{% endblock %}
