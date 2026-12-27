@@ -432,7 +432,7 @@ WER is the share of wrong, missing and added words. DER is the share of speech t
 | Unit (cases) | 1,526 | 1,526 | 1,516 | 0 | 0 | 10 |
 | Black box (IDs) | 82 | 82 | 82 | 0 | 0 | 0 |
 | Additional tests (IDs) | 32 | 30 | 28 | 2 | 0 | 2 |
-| **Total** | **2,045** | **2,043** | **2,031** | **2** | **0** | **12** |
+| **Total (groups overlap)** | **2,045** | **2,043** | **2,031** | **2** | **0** | **12** |
 
 The first row is 346 integration and security and 59 system cases. The groups overlap: many black box and some additional tests are checked by automated cases. The 10 unit cases need benchmark packages or real speech models that CI does not have; they passed in a separate run on `c553e35`. Some additional tests ran on earlier builds (Section 4.3).
 
